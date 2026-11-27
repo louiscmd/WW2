@@ -165,9 +165,11 @@ export async function register(email: string, password: string, username: string
   if (!client) return 'Online accounts are not configured.';
   if (!USERNAME.test(username)) return 'Username: 3 to 20 letters, digits, dots, dashes or underscores.';
   if (password.length < 8) return 'Password: at least 8 characters.';
-  const { data: taken } = await client.from('profiles').select('id').eq('username', username).maybeSingle();
-  if (taken) return 'That username is taken.';
+  const { data: free, error: checkError } = await client.rpc('username_available', { name: username });
+  if (!checkError && free === false) return 'That username is taken.';
   const { error } = await client.auth.signUp({ email, password, options: { data: { username }, emailRedirectTo: location.origin } });
+  // The profile insert fails on a duplicate username that slipped past the check.
+  if (error && /database error saving new user/i.test(error.message)) return 'That username is taken.';
   return error ? explain(error.message) : null;
 }
 

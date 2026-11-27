@@ -45,6 +45,13 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created after insert on auth.users
   for each row execute function public.handle_new_user();
 
+-- Sign-up form: is a username free? (Profiles are not readable before signing in.)
+create or replace function public.username_available(name text) returns boolean
+language sql security definer stable set search_path = public as $$
+  select not exists (select 1 from public.profiles where lower(username) = lower(name));
+$$;
+grant execute on function public.username_available(text) to anon, authenticated;
+
 -- ---------------------------------------------------------------------------------------------
 -- Cloud saves: settings, profile, customisation and campaign progress as JSON documents.
 -- ---------------------------------------------------------------------------------------------

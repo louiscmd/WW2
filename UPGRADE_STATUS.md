@@ -125,9 +125,10 @@ Conclusions:
 
 | Feature | Status | Notes |
 |---|---|---|
-| Database schema | Implemented / Needs testing | `supabase/schema.sql`: profiles (username, public statistics), player_data (cloud saves), friendships, parties, party_members, all with row-level security; sign-up trigger creates the profile. Not yet run against a real project. |
+| Database schema | Implemented | `supabase/schema.sql` was run in the project: profiles (username, public statistics), player_data (cloud saves), friendships, parties, party_members, all with row-level security; a sign-up trigger creates the profile; `username_available()` lets the sign-up form check names. Verified from outside: all five tables exist, a signed-out visitor sees no rows and cannot write. |
+| Auth URLs | Implemented | Site URL `https://ww2-poland-1939.vercel.app`; redirect URLs for the live site and `http://localhost:5173`. |
 | Connection to your project | Implemented | Project URL and publishable key set locally (git-ignored `.env.local`) and in Vercel (production, preview, development). Verified: the game reaches the auth server, and a sign-in with a made-up address is rejected by it ("Invalid login credentials"). |
-| Registration, login, logout, password reset | Needs testing | Waiting for the schema to be run and the auth URLs to be set (see below). No account has been created yet. |
+| Registration, login, logout, password reset | Needs testing | Everything is in place; no account has been created yet, so the first real sign-up (confirmation email, profile row, cloud save) is still to be tried. Supabase's built-in email service only sends a few emails per hour. |
 | Cloud saves with local sync | Needs your Supabase project | Settings, key bindings, profile, customisation and campaign progress; the newer copy wins after sign-in, later changes upload after 2.5 s. |
 | Friends and parties | Needs your Supabase project | Friend requests by username, accept, remove, friends' statistics. Parties: tables only, used once multiplayer exists. |
 | Without configuration | Implemented | The profile screen says accounts are not set up and keeps everything local. No fake login. |
@@ -153,6 +154,6 @@ Conclusions:
 
 ## Summary of what still needs you
 
-- In the Supabase dashboard: run `supabase/schema.sql` (the tables do not exist yet: verified) and set the auth Site URL to the Vercel address (see `docs/ONLINE.md`). Then a first real sign-up can be tested.
+- A first real sign-up on the live site (Player Profile > Create account), to confirm the email link, the profile and the cloud save end to end.
 - Frame rate and feel on your Windows PC (Show FPS in Settings), and sound by ear.
 - Photo-real look, voices and music need art and audio assets; everything here is procedural.
