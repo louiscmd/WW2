@@ -9,6 +9,7 @@ import { AIRCRAFT, aeroFor, findAircraft, isBomber } from '../sim/flight';
 import { CLASS_NAMES, crateOptions, findGrenade, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, WEAPONS } from '../sim/infantry';
 import type { EquipChoice, Soldier } from '../entities/soldier';
 import { TacticalMap } from './tacticalMap';
+import { CAMPAIGN_TITLE, CHARACTERS, CampaignMission, completed, findMission, isUnlocked, markCompleted, MISSIONS } from '../game/campaign';
 import { keyName } from '../core/settings';
 import { TERRAINS } from '../sim/terrain';
 import { Battle, DeployChoice, SpawnState } from '../game/battle';
@@ -23,7 +24,7 @@ export interface UiActions {
   settingsChanged(): void;
 }
 
-type Section = 'play' | 'aircraft' | 'infantry' | 'tanks' | 'multiplayer' | 'missions' | 'vehicles' | 'settings' | 'profile';
+type Section = 'story' | 'play' | 'aircraft' | 'infantry' | 'tanks' | 'multiplayer' | 'missions' | 'vehicles' | 'settings' | 'profile';
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -66,9 +67,9 @@ export class Ui {
   }
 
   // ------------------------------------------------------------------------------------------
-  mainMenu(section: Section = 'play'): void {
+  mainMenu(section: Section = 'story'): void {
     const items: [Section, string][] = [
-      ['play', 'PLAY'], ['aircraft', 'AIRCRAFT'], ['infantry', 'INFANTRY'], ['tanks', 'TANKS'], ['multiplayer', 'MULTIPLAYER'],
+      ['story', 'STORY MODE'], ['play', 'PLAY'], ['aircraft', 'AIRCRAFT'], ['infantry', 'INFANTRY'], ['tanks', 'TANKS'], ['multiplayer', 'MULTIPLAYER'],
       ['missions', 'MISSIONS'], ['vehicles', 'VEHICLES'], ['settings', 'SETTINGS'], ['profile', 'PROFILE'],
     ];
     const el = this.mount(`
@@ -102,7 +103,9 @@ export class Ui {
   }
 
   private section(panel: HTMLElement, s: Section): void {
-    if (s === 'play') {
+    if (s === 'story') {
+      this.storyPanel(panel);
+    } else if (s === 'play') {
       panel.innerHTML = `<h2>Campaign: September 1939</h2><p class="muted">Choose an operation. Each one can be played from the Polish or the German side against AI.</p>${this.missionCards(SCENARIOS)}`;
       this.bindMissionCards(panel);
     } else if (s === 'infantry' || s === 'tanks' || s === 'aircraft') {
@@ -315,6 +318,105 @@ export class Ui {
     });
     obs.observe(document.body, { childList: true, subtree: true });
     render();
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Story mode
+  // ------------------------------------------------------------------------------------------
+  private storyPanel(panel: HTMLElement): void {
+    const done = completed();
+    panel.innerHTML = `<h2>Story Mode</h2>
+      <div class="story-head"><div><div class="story-title">${esc(CAMPAIGN_TITLE)}</div>
+        <p class="muted">Seven missions from the first morning to the last battle, played from the Polish side. The people are fictional; dates, places and events in the historical notes are real. Missions that invent an action say so.</p></div>
+        <div class="story-progress"><b>${done.length}</b> / ${MISSIONS.length}<span>completed</span></div></div>
+      <ol class="timeline">${MISSIONS.map((m, i) => {
+        const open = isUnlocked(i), fin = done.includes(m.id);
+        return `<li class="${open ? '' : 'locked'} ${fin ? 'done' : ''}"><button class="tl" data-story="${m.id}" ${open ? '' : 'disabled'}>
+          <span class="num">${i + 1}</span><span class="tt"><b>${esc(m.title)}</b><span class="muted">${esc(m.date)} · ${esc(m.place)}</span></span>
+          <span class="st">${fin ? 'Completed' : open ? 'Available' : 'Locked'}${m.dramatised.startsWith('Dramatised') ? ' · <span class="tag">Dramatised</span>' : ''}</span></button></li>`;
+      }).join('')}</ol>
+      <h3>Characters</h3>
+      <div class="roster">${Object.values(CHARACTERS).map((c) => `<div class="person"><div class="badge">${esc(c.name.split(' ').slice(-1)[0][0])}</div><div><b>${esc(c.name)}</b><div class="muted">${esc(c.role)}</div><div class="small">${esc(c.bio)}</div></div></div>`).join('')}</div>
+      <p class="muted small">All characters are fictional.</p>`;
+    panel.querySelectorAll<HTMLButtonElement>('[data-story]').forEach((b) => b.addEventListener('click', () => this.storyBriefing(findMission(b.dataset.story!)!)));
+  }
+
+  storyBriefing(m: CampaignMission): void {
+    const idx = MISSIONS.indexOf(m);
+    const el = this.mount(`
+      <div class="briefing">
+        <div class="doc">
+          <div class="date">Mission ${idx + 1} of ${MISSIONS.length} · ${esc(m.date)} · ${esc(m.place)}</div>
+          <h2>${esc(m.title.toUpperCase())}</h2>
+          ${m.intro.map((l) => `<p class="line"><b>${esc(CHARACTERS[l.who]?.name ?? l.who)}</b> <span class="role">(${esc(CHARACTERS[l.who]?.role ?? '')})</span><br>${esc(l.text)}</p>`).join('')}
+          <h3 style="font-family:var(--stencil);font-weight:400;letter-spacing:.08em">Objectives</h3>
+          <ol>${this.objectiveList(m.scenario, m.faction).map((o) => `<li>${esc(o)}</li>`).join('')}</ol>
+          <div class="hist"><b>Historical background.</b> ${esc(m.history)}</div>
+          <div class="dramatised">${esc(m.dramatised)}</div>
+        </div>
+        <div class="side">
+          <canvas id="map" width="360" height="300"></canvas>
+          <p class="muted small">${m.scenario.mode === 'aircraft' ? 'Aircraft mission' : m.scenario.mode === 'tank' ? 'Tank mission' : 'Infantry mission'} · ${Math.round(m.scenario.timeLimitS / 60)} minutes · ${m.scenario.attacker === m.faction ? 'you attack' : 'you defend'}</p>
+          <div class="row" style="margin-top:4px"><button class="btn" id="go">Begin mission</button><button class="btn secondary" id="back">Back</button></div>
+        </div>
+      </div>`, 'screen solid');
+    el.querySelector('#go')!.addEventListener('click', () => {
+      audio.init();
+      this.act.startMission(m.scenario, m.faction);
+    });
+    el.querySelector('#back')!.addEventListener('click', () => this.mainMenu('story'));
+    this.drawMap(el.querySelector<HTMLCanvasElement>('#map')!, m.scenario, m.faction);
+  }
+
+  private objectiveList(sc: ScenarioDef, faction: Faction): string[] {
+    if (sc.mode === 'aircraft') {
+      return faction === Faction.Poland
+        ? ['Take off and intercept the bomber formation.', 'Shoot down at least four bombers.', 'Do not let three bombers release over the junction.', 'Land back at a friendly airfield.']
+        : ['Escort the bombers to the railway junction.'];
+    }
+    const out = sc.zones.map((z) => `${faction === sc.attacker ? 'Capture' : 'Hold'} ${z.name}`);
+    if (faction !== sc.attacker) out.push(`Hold out for ${Math.round(sc.timeLimitS / 60)} minutes or exhaust the enemy's reserves.`);
+    for (const p of sc.protect ?? []) if (p.side === faction) out.push(p.label);
+    if (sc.mode === 'tank') out.push('Knock out four enemy tanks.');
+    return out;
+  }
+
+  /** Campaign debrief: records completion, shows the outcome and offers the next mission. */
+  private storyEnd(b: Battle, onAgain: () => void): void {
+    const m = findMission(b.scenario.campaign!.mission)!;
+    const r = b.mission.result!;
+    const won = r.winner === m.faction;
+    if (won) markCompleted(m.id);
+    const next = MISSIONS[MISSIONS.indexOf(m) + 1];
+    const el = this.mount(`
+      <div class="center debrief">
+        <div class="date muted">${esc(m.date)} · ${esc(m.place)}</div>
+        <h1 class="${won ? 'victory' : 'defeat'}">${won ? 'MISSION ACCOMPLISHED' : 'MISSION FAILED'}</h1>
+        <p class="outro">${esc(won ? m.outro.win : m.outro.lose)}</p>
+        <table class="stats" style="max-width:420px;margin:20px auto">
+          <tr><th>Your kills</th><td>${b.stats.kills}</td></tr><tr><th>Deaths</th><td>${b.stats.deaths}</td></tr>
+          <tr><th>Mission time</th><td>${Math.floor(b.mission.elapsed / 60)} min ${Math.round(b.mission.elapsed % 60)} s</td></tr>
+        </table>
+        <div class="row" style="justify-content:center">
+          ${won && next ? '<button class="btn" id="next">Next mission</button>' : ''}
+          ${won && !next ? '<button class="btn" id="fin">Campaign complete</button>' : ''}
+          <button class="btn ${won ? 'secondary' : ''}" id="a">${won ? 'Play again' : 'Retry'}</button>
+          <button class="btn secondary" id="m">Story menu</button>
+        </div>
+      </div>`, 'screen');
+    el.querySelector('#a')!.addEventListener('click', onAgain);
+    el.querySelector('#next')?.addEventListener('click', () => {
+      this.act.quitToMenu();
+      this.storyBriefing(next);
+    });
+    el.querySelector('#fin')?.addEventListener('click', () => {
+      this.act.quitToMenu();
+      this.mainMenu('story');
+    });
+    el.querySelector('#m')!.addEventListener('click', () => {
+      this.act.quitToMenu();
+      this.mainMenu('story');
+    });
   }
 
   // ------------------------------------------------------------------------------------------
@@ -662,6 +764,10 @@ export class Ui {
   }
 
   end(b: Battle, onAgain: () => void): void {
+    if (b.scenario.campaign) {
+      this.storyEnd(b, onAgain);
+      return;
+    }
     const r = b.mission.result!;
     const won = r.winner === b.playerFaction;
     const acc = b.stats.shots ? Math.round((b.stats.kills / b.stats.shots) * 100) : 0;

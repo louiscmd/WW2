@@ -2,7 +2,7 @@
 // Layout coordinates come from src/sim/terrain.ts so AI, objectives and tests agree with the visuals.
 import { BoxGeometry, CylinderGeometry, Mesh, PlaneGeometry, Vector3 } from 'three';
 import { Faction } from '../sim/ballistics';
-import { BZURA, bzuraRiverZ, COUNTRYSIDE, Vec2, WESTERPLATTE } from '../sim/terrain';
+import { BZURA, bzuraRiverZ, COUNTRYSIDE, Vec2, WARSAW, WESTERPLATTE } from '../sim/terrain';
 import { mat, PALETTE, polishFlagMaterial } from './assets';
 import { Builder } from './builder';
 import { World } from './world';
@@ -373,6 +373,154 @@ export function buildCountryside(w: World): MapLayout {
     spawns: {
       [Faction.Poland]: [{ x: C.airfield.x, z: C.airfield.z }, { x: C.airbase.x, z: C.airbase.z }],
       [Faction.Germany]: [{ x: C.germanAirfield.x, z: C.germanAirfield.z }],
+    },
+  };
+}
+
+// =============================================================================================
+// WARSAW, western district (September 1939). Perimeter blocks of 3-5 storey tenements with
+// courtyards, a square with a church, a tram depot, a park, the railway embankment to the south,
+// and allotment gardens on the western edge where the attack forms up. Street barricades with an
+// overturned tram, sandbags and steel anti-tank obstacles. The plan is invented.
+// =============================================================================================
+const TENEMENT_COLORS = [0xc9b79a, 0xb7a487, 0xd2c3a5, 0xa99a80, 0xbfae8f, 0x9d8f78, 0xc4a98b];
+
+/** Steel anti-tank obstacle ("hedgehog") of three crossed beams. */
+function hedgehog(b: Builder, x: number, z: number): void {
+  const g = b.ground(x, z);
+  const m = mat(0x3a3a36, { metalness: 0.6, roughness: 0.5 });
+  for (let i = 0; i < 3; i++) {
+    const mesh = new Mesh(new BoxGeometry(0.18, 0.18, 2.1), m);
+    mesh.position.set(x, g + 0.75, z);
+    mesh.rotation.set(i === 0 ? 0.8 : i === 1 ? -0.8 : 0, i === 2 ? Math.PI / 2 : 0, i === 2 ? 0.8 : 0);
+    mesh.castShadow = true;
+    b.scene.add(mesh);
+  }
+  b.col.addBox(x, g + 0.7, z, 0.8, 0.7, 0.8, 0, 'steel', true, false);
+}
+
+/** Street barricade across a road: an overturned tram car, sandbags, paving setts, obstacles. */
+function barricade(b: Builder, x: number, z: number, yaw: number, width: number, threat: { x: number; z: number }): void {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const at = (l: number, f: number): [number, number] => [x + l * c + f * s, z - l * s + f * c];
+  // Tram car on its side (red and cream, as Warsaw trams were)
+  const [tx, tz] = at(-width * 0.18, 0);
+  b.box(tx, b.ground(tx, tz), tz, 11, 2.3, 2.6, yaw + 0.05, 0x8e2a22, 'steel', { roll: 0 });
+  b.box(tx, b.ground(tx, tz) + 2.3, tz, 11, 0.5, 2.6, yaw + 0.05, 0xd8cdb0, 'steel');
+  // Sandbags and setts across the rest of the street
+  const [ax, az] = at(width * 0.12, 0), [bx, bz] = at(width * 0.5, 0);
+  b.sandbags(ax, az, bx, bz, threat, 1.25);
+  for (let i = 0; i < 6; i++) {
+    const [px, pz] = at(-width * 0.5 + b.rng.range(0, width), b.rng.range(-4, -2));
+    b.box(px, b.ground(px, pz), pz, b.rng.range(0.8, 1.6), b.rng.range(0.4, 0.8), b.rng.range(0.8, 1.4), b.rng.range(0, 3), 0x6e6a62, 'concrete');
+  }
+  for (let i = 0; i < 4; i++) {
+    const [hx, hz] = at(-width * 0.45 + i * width * 0.3, -9);
+    hedgehog(b, hx, hz);
+  }
+}
+
+export function buildWarsaw(w: World): MapLayout {
+  const A = WARSAW;
+  const b = new Builder(w.scene, w.col, 1939);
+  const west = { x: -1000, z: 100 };
+  const sx = A.streetsX, sz = [-560, ...A.streetsZ, 440];
+  const onAvenue = (x: number, z: number, pad: number): boolean => {
+    for (let i = 0; i + 1 < A.avenue.length; i++) {
+      const p = A.avenue[i], q = A.avenue[i + 1];
+      const vx = q.x - p.x, vz = q.z - p.z;
+      const t = Math.max(0, Math.min(1, ((x - p.x) * vx + (z - p.z) * vz) / (vx * vx + vz * vz)));
+      if (Math.hypot(p.x + vx * t - x, p.z + vz * t - z) < 9 + pad) return true;
+    }
+    return false;
+  };
+  const reserved = (x: number, z: number, pad: number): boolean =>
+    onAvenue(x, z, pad) || Math.hypot(x - A.square.x, z - A.square.z) < A.square.r + pad
+    || (x > A.park.minX - pad && x < A.park.maxX + pad && z > A.park.minZ - pad && z < A.park.maxZ + pad)
+    || Math.hypot(x - A.depot.x, z - A.depot.z) < 45 + pad || Math.hypot(x - A.church.x, z - A.church.z) < 20 + pad
+    || Math.abs(z - A.railZ) < 26 + pad;
+  // Perimeter blocks of tenements
+  for (let i = 0; i + 1 < sx.length; i++) {
+    for (let j = 0; j + 1 < sz.length; j++) {
+      const x0 = sx[i] + 9, x1 = sx[i + 1] - 9, z0 = sz[j] + 9, z1 = sz[j + 1] - 9;
+      const westPart = sx[i] < -200;
+      const place = (x: number, z: number, yaw: number, len: number): void => {
+        if (reserved(x, z, 6)) return;
+        const floors = b.rng.int(3, 5);
+        const color = TENEMENT_COLORS[b.rng.int(0, TENEMENT_COLORS.length - 1)];
+        // Shelling has wrecked part of the western blocks.
+        if (westPart && b.rng.next() < 0.22) b.ruin(x, z, yaw, len, 12, floors * 3.2 * 0.6, color);
+        else b.tenement(x, z, yaw, len, 12, floors, color, b.rng.next() < 0.5 ? 0x5a4a40 : 0x6e3b2c);
+        // Doorway cover on the street side
+        const nx = -Math.sin(yaw), nz = -Math.cos(yaw);
+        b.cover.push({ x: x + Math.cos(yaw) * (len / 2 + 0.8) + nx * 6.8, y: b.ground(x, z), z: z - Math.sin(yaw) * (len / 2 + 0.8) + nz * 6.8, nx: -1, nz: 0, claimedBy: -1 });
+      };
+      // North and south rows face the side streets, west and east rows face the cross streets.
+      for (let x = x0 + 10; x < x1 - 10; x += 24) {
+        if (b.rng.next() < 0.85) place(x, z0 + 6, 0, 22);
+        if (b.rng.next() < 0.85) place(x, z1 - 6, Math.PI, 22);
+      }
+      for (let z = z0 + 22; z < z1 - 22; z += 24) {
+        if (b.rng.next() < 0.8) place(x0 + 6, z, Math.PI / 2, 22);
+        if (b.rng.next() < 0.8) place(x1 - 6, z, -Math.PI / 2, 22);
+      }
+    }
+  }
+  // Buildings lining the avenue (set back from it)
+  for (let i = 0; i + 1 < A.avenue.length; i++) {
+    const p = A.avenue[i], q = A.avenue[i + 1];
+    const len = Math.hypot(q.x - p.x, q.z - p.z);
+    const ux = (q.x - p.x) / len, uz = (q.z - p.z) / len;
+    const yaw = Math.atan2(-uz, ux);
+    for (let d = 14; d < len - 14; d += 26) {
+      for (const side of [-1, 1]) {
+        const x = p.x + ux * d - uz * side * 20, z = p.z + uz * d + ux * side * 20;
+        if (x < A.edgeX + 10 || Math.hypot(x - A.square.x, z - A.square.z) < A.square.r + 14) continue;
+        if (A.streetsX.some((s2) => Math.abs(s2 - x) < 16)) continue;
+        b.tenement(x, z, yaw + (side > 0 ? Math.PI : 0), 22, 12, b.rng.int(4, 5), TENEMENT_COLORS[b.rng.int(0, 6)], 0x5a4a40);
+      }
+    }
+  }
+  // The square with its church and a ring of low walls
+  b.church(A.church.x, A.church.z, 0.1);
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 5) b.sandbags(A.square.x + Math.cos(a) * 30, A.square.z + Math.sin(a) * 30, A.square.x + Math.cos(a + 0.3) * 30, A.square.z + Math.sin(a + 0.3) * 30, west, 0.9);
+  // Tram depot: a long shed with trams inside
+  const D = A.depot;
+  b.hangar(D.x, D.z, Math.PI / 2, 26, 60, 9, 0x7c6a58);
+  for (let i = 0; i < 2; i++) b.box(D.x - 6 + i * 12, b.ground(D.x, D.z), D.z + 8, 2.4, 2.9, 11, 0, 0x8e2a22, 'steel');
+  crates(b, D.x - 30, D.z + 30, 6);
+  // Park
+  for (let x = A.park.minX + 6; x < A.park.maxX; x += 12) for (let z = A.park.minZ + 6; z < A.park.maxZ; z += 12) if (b.rng.next() < 0.7) b.tree(x + b.rng.range(-4, 4), z + b.rng.range(-4, 4), b.rng.range(10, 18), b.rng.next() < 0.6 ? 1 : 2);
+  // Railway embankment
+  railway(b, [{ x: -700, z: A.railZ }, { x: 700, z: A.railZ }]);
+  // Allotment gardens: sheds, fences and fruit trees where the attackers form up
+  for (let i = 0; i < 26; i++) {
+    const x = b.rng.range(-690, A.edgeX - 15), z = b.rng.range(-520, 520);
+    if (Math.abs(z - A.railZ) < 30) continue;
+    if (b.rng.next() < 0.45) b.house(x, z, b.rng.range(0, 3), b.rng.range(3, 5), b.rng.range(3, 4), 2.3, PALETTE.wood, PALETTE.roofTile, 'wood');
+    else b.tree(x, z, b.rng.range(5, 9), 1);
+  }
+  for (let z = -500; z < 500; z += 60) b.fence(A.edgeX - 30, z, A.edgeX - 30, z + 40);
+  // Barricades: on the avenue (first line), at the side streets of the western edge, before the square
+  barricade(b, A.barricade.x, A.barricade.z, -0.08, 18, west);
+  for (const z of A.streetsZ) barricade(b, A.streetsX[1] + 2, z, 0, 10, west);
+  barricade(b, A.square.x - A.square.r - 12, A.square.z + 6, -0.15, 18, west);
+  for (const z of [-60, 0, 60, 160]) hedgehog(b, A.edgeX + 10, z);
+  // Defensive sandbag nests in the first block
+  b.sandbags(A.streetsX[1] - 6, 40, A.streetsX[1] - 6, 70, west);
+  b.sandbags(A.streetsX[1] - 6, 130, A.streetsX[1] - 6, 160, west);
+  crates(b, A.polishBase.x - 10, A.polishBase.z + 10, 8);
+  crates(b, A.germanBase.x + 12, A.germanBase.z - 8, 8);
+  flagPole(b, A.polishBase.x + 14, A.polishBase.z - 6);
+  b.finish();
+  w.cover = b.cover;
+  w.footprints.push(...b.footprints);
+  w.finalize(b.trees, new Vector3(A.polishBase.x, 33, A.polishBase.z));
+  w.buildNav(2, 0.45);
+  return {
+    spawns: {
+      [Faction.Poland]: [A.polishBase, { x: A.polishBase.x - 20, z: A.polishBase.z + 30 }],
+      [Faction.Germany]: [A.germanBase, { x: A.germanBase.x + 20, z: A.germanBase.z - 40 }],
     },
   };
 }

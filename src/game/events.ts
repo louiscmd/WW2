@@ -72,7 +72,7 @@ export function barrage(b: Battle, center: { x: number; z: number }, radius: num
 }
 
 /** Distant gunfire: a rumble and a flash beyond the battlefield. */
-function distantGuns(b: Battle, bearingDeg: number, distance: number): void {
+export function distantGuns(b: Battle, bearingDeg: number, distance: number): void {
   const pp = b.playerPosition() ?? new Vector3();
   const a = ((bearingDeg + (Math.random() - 0.5) * 40) * Math.PI) / 180;
   const p = new Vector3(pp.x + Math.sin(a) * distance, 0, pp.z - Math.cos(a) * distance);
@@ -87,7 +87,7 @@ function distantGuns(b: Battle, bearingDeg: number, distance: number): void {
 }
 
 /** A building smoulders: a smoke column for the rest of the mission. */
-function smoke(b: Battle, x: number, z: number, scale = 1.5, seconds = 3600): void {
+export function smoke(b: Battle, x: number, z: number, scale = 1.5, seconds = 3600): void {
   const p = new Vector3(x, b.world.heightAt(x, z) + 4, z);
   b.effects.burn(() => p, seconds, 'smoke', scale);
 }

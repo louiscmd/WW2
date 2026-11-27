@@ -1,7 +1,7 @@
 // Builds static map content: every visual box can also register a collider, and static geometry is
 // merged per material so a whole map renders in a few dozen draw calls.
 import {
-  BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Scene, Vector3,
+  BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, Quaternion, Scene, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng } from '../core/math';
@@ -226,6 +226,55 @@ export class Builder {
     // gable ends
     this.add(new BoxGeometry(w - 0.02, rh * 0.95, d * 0.5), mat(wallColor), x, g + 0.3 + h + rh * 0.45, z, yaw);
     this.col.addBox(x, g + 0.3 + h + rh / 2, z, w / 2, rh / 2, d / 4, yaw, 'wood');
+  }
+
+  /**
+   * City tenement (kamienica): a multi-storey block with a window grid on both long facades,
+   * shop windows and a gateway on the ground floor, a cornice and a low roof. Windows are single
+   * quads so a whole district stays light on triangles.
+   */
+  tenement(x: number, z: number, yaw: number, w: number, d: number, floors: number, wallColor: number, roofColor: number): void {
+    this.footprint(x, z, w, d, yaw);
+    const g = this.ground(x, z) - 0.3;
+    const fh = 3.3;
+    const h = floors * fh + 0.9;
+    this.box(x, g, z, w, h, d, yaw, wallColor, 'brick');
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const glass = mat(PALETTE.glass, { roughness: 0.25, metalness: 0.2 });
+    const lit = mat(0x6b5a3a, { roughness: 0.6 });
+    const shop = mat(0x2f2b26);
+    const cols = Math.max(2, Math.floor(w / 3.1));
+    for (const side of [1, -1]) {
+      const lz = side * (d / 2 + 0.02);
+      for (let f = 0; f < floors; f++) {
+        for (let i = 0; i < cols; i++) {
+          const lx = -w / 2 + (i + 0.5) * (w / cols);
+          const ground = f === 0;
+          const ww = ground ? (i === Math.floor(cols / 2) ? 2.4 : 1.7) : 1.0;
+          const hh = ground ? 2.3 : 1.6;
+          const ly = 0.3 + f * fh + (ground ? 1.35 : 1.75);
+          const m = ground ? shop : this.rng.next() < 0.06 ? lit : glass;
+          this.add(new PlaneGeometry(ww, hh), m, x + lx * c + lz * s, g + ly, z - lx * s + lz * c, yaw + (side < 0 ? Math.PI : 0));
+        }
+      }
+      // Floor band above the ground floor
+      this.add(new PlaneGeometry(w, 0.25), mat(0x8a7d68), x + lz * 1.001 * s, g + 0.3 + fh, z + lz * 1.001 * c, yaw + (side < 0 ? Math.PI : 0));
+    }
+    // Cornice and a low hipped roof
+    const dark = new Color(wallColor).multiplyScalar(0.75).getHex();
+    this.add(new BoxGeometry(w + 0.5, 0.4, d + 0.5), mat(dark), x, g + h, z, yaw);
+    const pitch = 0.38, half = d / 2 + 0.2;
+    const slab = half / Math.cos(pitch), rh = Math.tan(pitch) * half;
+    for (const side of [-1, 1]) {
+      const lz = (side * half) / 2;
+      this.add(new BoxGeometry(w + 0.2, 0.15, slab), mat(roofColor), x + lz * s, g + h + 0.2 + rh / 2, z + lz * c, yaw, side * pitch, 0);
+    }
+    this.add(new BoxGeometry(w - 0.1, rh * 0.95, d * 0.5), mat(dark), x, g + h + 0.2 + rh * 0.45, z, yaw);
+    // Chimneys
+    for (let i = 0; i < 2; i++) {
+      const lx = (i ? 1 : -1) * w * 0.3;
+      this.add(new BoxGeometry(0.7, 1.4, 0.7), mat(0x7a4a3a), x + lx * c, g + h + rh + 0.6, z - lx * s, yaw);
+    }
   }
 
   /**

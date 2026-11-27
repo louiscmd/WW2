@@ -26,7 +26,7 @@ import { ProjectileSystem } from '../entities/projectiles';
 import { Soldier } from '../entities/soldier';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
-import { buildBzura, buildCountryside, buildWesterplatte, MapLayout } from '../world/maps';
+import { buildBzura, buildCountryside, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps';
 import { World } from '../world/world';
 import { SupplyCrate } from '../entities/crate';
 import { WheeledVehicle } from '../entities/vehicle';
@@ -158,7 +158,8 @@ export class Battle implements BattleContext {
     this.effects = new Effects(this.world.scene);
     this.grenades = new GrenadeSystem(this.world.scene);
     this.debris = new DebrisSystem(this.world.scene, this.effects, this.world.heightAt, this.world.terrain.waterLevel);
-    this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world) : buildCountryside(this.world);
+    this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
+      : scenario.map === 'warsaw' ? buildWarsaw(this.world) : buildCountryside(this.world);
     this.mission = new Mission({ attacker: scenario.attacker, timeLimitS: scenario.timeLimitS, tickets: { ...scenario.tickets }, sequential: true });
     for (const z of scenario.zones) this.mission.addCapture(z, opponent(scenario.attacker));
     if (scenario.mode === 'aircraft') {
@@ -166,10 +167,11 @@ export class Battle implements BattleContext {
       this.mission.addDestroy('town', 'Bomb the railway junction (3 bomb runs)', Faction.Germany, 3);
     }
     if (scenario.mode === 'tank') this.mission.addDestroy('armour', 'Knock out 4 enemy tanks', scenario.attacker, 4);
+    for (const p of scenario.protect ?? []) this.mission.addProtect(p.id, p.label, p.side, p.maxLosses);
     this.setupSpawns();
     this.populate();
     this.populateVehicles();
-    this.events = new EventDirector(eventsFor(this));
+    this.events = new EventDirector([...(scenario.baseEvents === false ? [] : eventsFor(this)), ...(scenario.extraEvents ?? [])]);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -517,6 +519,17 @@ export class Battle implements BattleContext {
         this.spawnAISoldier(def, p ? new Vector3(p.x, this.world.col.heightAt(p.x, p.z), p.z) : undefined);
       }
       for (let i = 0; i < this.forceSize(sc.attacker); i++) this.spawnAISoldier(sc.attacker);
+      // Armour supporting an infantry mission
+      for (const [f, ids] of Object.entries(sc.extraTanks ?? {})) {
+        const fac = Number(f) as Faction;
+        const base = sc.spawns.find((x) => x.faction === fac && x.kind === 'base') ?? this.layout.spawns[fac][0];
+        const zone = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
+        ids.forEach((id, i) => {
+          const p = new Vector3(base.x + (i - (ids.length - 1) / 2) * 16, 0, base.z + (i % 2) * 14);
+          const t = this.spawnTank(fac, id, p, this.faceToward(p, zone), true);
+          t.tag = 'armour';
+        });
+      }
     } else if (sc.mode === 'tank') {
       const plBase = this.layout.spawns[Faction.Poland][0];
       const deBase = this.scenario.zones[1];
@@ -663,6 +676,22 @@ export class Battle implements BattleContext {
   private populateVehicles(): void {
     const sc = this.scenario;
     const PL = Faction.Poland, DE = Faction.Germany;
+    if (sc.motorPool || sc.convoys) {
+      for (const v of sc.motorPool ?? []) this.spawnVehicle(v.faction, v.id, v.x, v.z, v.yaw);
+      for (const c of sc.convoys ?? []) {
+        const before = this.vehicles.length;
+        this.convoy(c.faction, c.ids, c.route, c.cargo, c.kmh);
+        if (c.tag) for (const v of this.vehicles.slice(before)) if (v.spec.kind === 'truck') v.tag = c.tag;
+      }
+      return;
+    }
+    if (sc.map === 'warsaw') {
+      this.spawnVehicle(PL, 'pf621', 600, -30, Math.PI / 2);
+      this.spawnVehicle(PL, 'pf508', 580, -95, Math.PI / 2);
+      this.spawnVehicle(DE, 'opelblitz', -640, 200, -Math.PI / 2);
+      this.spawnVehicle(DE, 'bmwr12', -620, 110, -Math.PI / 2);
+      return;
+    }
     if (sc.map === 'westerplatte') {
       const W = WESTERPLATTE;
       this.spawnVehicle(PL, 'pf621', W.polishBase.x + 14, W.polishBase.z + 10, 0.4);

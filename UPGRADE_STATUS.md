@@ -98,6 +98,19 @@ Conclusions:
 | Ambient activity | Partial | Distant gunfire with flashes beyond the battlefield, smoke columns (Nowy Port, the village, the manor), convoys on the move. No non-combat routines yet (soldiers idling, smoking, digging). |
 | Westerplatte expansion | Implemented / Needs assets | Added Guardhouses No. 3 and No. 4, outposts by the wall, on the railway and at the beach, the wrecked NCO house, three trench lines (parapet, parados, duckboards and fire-step cover points), more wire, sandbags and crates, a Guardhouse No. 4 spawn. Trenches are built up rather than dug because the terrain grid is 4 m. |
 
-## Priority 4 to 5, Parts 13 to 15
+## Priority 4: Story mode "The September Campaign – Poland 1939"
+
+| Feature | Status | Notes |
+|---|---|---|
+| Campaign structure | Implemented | Seven missions in historical order, unlocked one after another: First Day (air), Westerplatte, Railway Gate, Bzura (tanks), Retreat, Defend Warsaw, Last Resistance. Story Mode is the first entry of the main menu. |
+| Named characters | Implemented | Seven fictional characters (pilot, NCO, officers, a machine gunner who carries the Bzura-Warsaw arc, a volunteer first-aid worker in Warsaw, a battalion commander at the end), marked as fictional in the game. |
+| Briefings, dialogue, events | Implemented | Briefing with character lines, objectives, historical background and a dramatisation label. In-mission radio dialogue on timers and conditions (gate lost, bombers shot down, bridge taken, last lorry across), mission-specific barrages, smoke and distant guns. |
+| Historical accuracy | Implemented | Historical notes stick to facts (dates, units, outcomes). Missions that invent an action are labelled "Dramatised" (Railway Gate, Retreat, Defend Warsaw, Last Resistance); the others say the characters are fictional and what is compressed. |
+| Progression and saves | Implemented | Completion is saved (browser storage, will sync with the online account once set up); debrief with outcome text, next mission, retry. Verified by forcing a mission win. |
+| New Warsaw map | Implemented / Needs assets | Western district with perimeter blocks of 3-5 storey tenements (window grids, shop fronts, cornices), a square with a church, a tram depot, a park, the railway embankment, allotments, barricades with an overturned tram, sandbags and steel obstacles. German tanks support the attack. Invented street plan. |
+| Mission variety | Partial | Missions reuse the capture/hold/protect objective types. No mission-specific cutscenes or voice acting (text radio only). |
+| Performance note | Needs testing | Warsaw: about 770k triangles and 1 100 draw calls from a street view on the M4 (soldier and vehicle models are many small meshes; merging them is a planned optimisation). |
+
+## Priority 5, Parts 13 to 15
 
 Not started yet in this checkpoint. Tracked in later sections as they are implemented.

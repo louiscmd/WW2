@@ -453,7 +453,80 @@ export const countrysideTerrain: TerrainDef = {
   lakes: C.lakes,
 };
 
+// =============================================================================================
+// WARSAW, WESTERN DISTRICT (inspired by the defence of the city's western districts in September
+// 1939; street plan and buildings are invented). X = east (city centre), Z = south.
+// The attackers form up in the allotment gardens on the western edge.
+// =============================================================================================
+export const WARSAW = {
+  /** North-south streets (x) and east-west side streets (z). */
+  streetsX: [-520, -400, -270, -140, 0, 130, 260, 390, 520],
+  streetsZ: [-330, -190, 230, 360],
+  avenue: pl([-700, 120], [-460, 104], [-330, 92], [-140, 58], [100, 10], [300, -26], [520, -50], [700, -60]),
+  square: { x: 100, z: 10, r: 52 },
+  park: { minX: -392, maxX: -278, minZ: -322, maxZ: -198 },
+  barricade: { x: -330, z: 92 },
+  depot: { x: 430, z: -150 },
+  church: { x: 190, z: -95 },
+  railZ: 470,
+  edgeX: -575,
+  polishBase: { x: 620, z: -60 },
+  germanBase: { x: -650, z: 150 },
+};
+
+const WA_ROADS: Road[] = [
+  { kind: 'asphalt', width: 18, points: WARSAW.avenue },
+  ...WARSAW.streetsX.map((x) => ({ kind: 'cobble' as RoadKind, width: 11, points: pl([x, -560], [x, 440]) })),
+  ...WARSAW.streetsZ.map((z) => ({ kind: 'cobble' as RoadKind, width: 10, points: pl([WARSAW.edgeX, z], [690, z]) })),
+  { kind: 'dirt', width: 4, points: pl([-700, 260], [WARSAW.edgeX, 230]) },
+  { kind: 'dirt', width: 4, points: pl([-690, -140], [WARSAW.edgeX, -190]) },
+];
+
+export const warsawTerrain: TerrainDef = {
+  id: 'warsaw',
+  name: 'Warsaw, western district',
+  minX: -700, maxX: 700, minZ: -580, maxZ: 580,
+  cell: 4,
+  waterLevel: -30,
+  margin: 2200,
+  horizon: 9000,
+  sandyShore: false,
+  height(x, z) {
+    let h = 32 + 1.2 * fbm(x / 400, z / 400, 61, 3);
+    // Railway embankment along the south
+    h += 3.2 * (1 - smoothstep(8, 22, Math.abs(z - WARSAW.railZ)));
+    return h;
+  },
+  surface(x, z, h) {
+    void h;
+    if (roadEdgeDistance(WA_ROADS, x, z).d < 0) return 'road';
+    if (x > WARSAW.edgeX && this.forest(x, z) < 0.3) return 'concrete';
+    if (this.forest(x, z) > 0.35) return 'forest';
+    return x < WARSAW.edgeX ? 'fieldA' : 'grass';
+  },
+  forest(x, z) {
+    const P = WARSAW.park;
+    if (x > P.minX && x < P.maxX && z > P.minZ && z < P.maxZ) return 0.65;
+    if (x < WARSAW.edgeX - 60) return 0.25 * smoothstep(0.2, 0.5, fbm(x / 90, z / 90, 67, 2));
+    return 0;
+  },
+  farmland(x, z) {
+    // Allotment gardens west of the built-up area
+    return x < WARSAW.edgeX - 20 ? 0.85 * (1 - smoothstep(0.3, 0.55, fbm(x / 90, z / 90, 67, 2))) * smoothstep(-700, -650, x) : 0;
+  },
+  urban(x, z) {
+    const P = WARSAW.park;
+    if (x > P.minX && x < P.maxX && z > P.minZ && z < P.maxZ) return 0.1;
+    return x > WARSAW.edgeX ? 0.85 : 0.1 * smoothstep(WARSAW.edgeX - 40, WARSAW.edgeX, x) + (Math.abs(z - WARSAW.railZ) < 10 ? 0.4 : 0);
+  },
+  roads: WA_ROADS.map((r) => r.points),
+  typedRoads: WA_ROADS,
+  rails: [pl([-720, WARSAW.railZ], [720, WARSAW.railZ])],
+  lakes: [],
+};
+
 export const TERRAINS: Record<string, TerrainDef> = {
+  warsaw: warsawTerrain,
   westerplatte: westerplatteTerrain,
   bzura: bzuraTerrain,
   countryside: countrysideTerrain,

@@ -2,9 +2,11 @@
 import { Faction } from '../sim/ballistics';
 import { BZURA, COUNTRYSIDE, WESTERPLATTE } from '../sim/terrain';
 import type { Atmosphere } from '../world/world';
+import type { Vec2 } from '../sim/terrain';
+import type { ScriptedEvent } from './events';
 
 export type BattleMode = 'infantry' | 'aircraft' | 'tank';
-export type MapId = 'westerplatte' | 'bzura' | 'countryside';
+export type MapId = 'westerplatte' | 'bzura' | 'countryside' | 'warsaw';
 
 export type SpawnKind = 'base' | 'fob' | 'position' | 'village' | 'airfield' | 'staging';
 
@@ -45,6 +47,21 @@ export interface ScenarioDef {
   zones: { id: string; name: string; x: number; z: number; radius: number; captureTime: number }[];
   spawns: SpawnDef[];
   historical: string;
+  // ---- Optional (story mode) ----
+  /** Mission-specific scripted events (dialogue, barrages). */
+  extraEvents?: ScriptedEvent[];
+  /** false = drop the map's default event script. */
+  baseEvents?: boolean;
+  /** Infantry missions: AI tanks per side, starting at the side's main base. */
+  extraTanks?: Record<number, string[]>;
+  /** Replaces the map's default AI convoys (empty = none). */
+  convoys?: { faction: Faction; ids: string[]; route: Vec2[]; cargo: number; kmh: number; tag?: string }[];
+  /** Replaces the map's default parked vehicles (empty = none). */
+  motorPool?: { faction: Faction; id: string; x: number; z: number; yaw: number }[];
+  /** "Do not lose more than n" objectives (tagged combatants). */
+  protect?: { id: string; label: string; side: Faction; maxLosses: number }[];
+  /** Set for story-mode missions. */
+  campaign?: { id: string; mission: string };
 }
 
 const DAWN: Atmosphere = {
@@ -55,11 +72,21 @@ const MORNING: Atmosphere = {
   sunAzimuth: 120, sunElevation: 26, sunColor: 0xfff0dc, sunIntensity: 2.8, fogColor: 0xa7b3bb, fogDensity: 0.0008,
   turbidity: 6, rayleigh: 1.6, exposure: 0.5, shadowRange: 90,
 };
+export const OVERCAST: Atmosphere = {
+  sunAzimuth: 200, sunElevation: 18, sunColor: 0xe6e2da, sunIntensity: 1.7, fogColor: 0x9a9e9f, fogDensity: 0.0012,
+  turbidity: 10, rayleigh: 3, exposure: 0.55, shadowRange: 80,
+};
+/** A burning city: low sun through smoke. */
+export const SMOKE: Atmosphere = {
+  sunAzimuth: 250, sunElevation: 14, sunColor: 0xffb070, sunIntensity: 2.2, fogColor: 0x8f8478, fogDensity: 0.0024,
+  turbidity: 12, rayleigh: 2.6, exposure: 0.58, shadowRange: 70,
+};
 const AFTERNOON: Atmosphere = {
   sunAzimuth: 220, sunElevation: 34, sunColor: 0xfff4e4, sunIntensity: 3.0, fogColor: 0xa9bacb, fogDensity: 0.000045,
   turbidity: 4, rayleigh: 1.4, exposure: 0.5, shadowRange: 120,
 };
 
+export { DAWN, MORNING, AFTERNOON };
 const W = WESTERPLATTE;
 
 export const SCENARIOS: ScenarioDef[] = [

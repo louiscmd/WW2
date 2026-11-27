@@ -94,3 +94,24 @@ describe('AI grenade throw', () => {
     expect(s.grenades).toBe(0);
   });
 });
+
+describe('story mode campaign', async () => {
+  const { MISSIONS, CHARACTERS } = await import('../src/game/campaign');
+  it('has the seven missions in order, each playable from the Polish side', () => {
+    expect(MISSIONS.map((m) => m.title)).toEqual(['First Day', 'Westerplatte', 'Railway Gate', 'Bzura', 'Retreat', 'Defend Warsaw', 'Last Resistance']);
+    for (const m of MISSIONS) {
+      expect(m.scenario.playable).toEqual([Faction.Poland]);
+      expect(m.scenario.campaign?.mission).toBe(m.id);
+      expect(m.history.length).toBeGreaterThan(80);
+      expect(m.dramatised.length).toBeGreaterThan(10);
+      for (const c of m.characters) expect(CHARACTERS[c]).toBeDefined();
+      for (const l of m.intro) expect(CHARACTERS[l.who]).toBeDefined();
+    }
+  });
+
+  it('labels invented actions as dramatised', () => {
+    for (const id of ['railway-gate', 'retreat', 'warsaw', 'kock']) {
+      expect(MISSIONS.find((m) => m.id === id)!.dramatised.startsWith('Dramatised')).toBe(true);
+    }
+  });
+});
