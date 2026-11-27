@@ -76,7 +76,15 @@ Conclusions:
 | Ctrl+W in the browser | Partial | In fullscreen (default when playing) Chrome and Edge lock the keyboard, so Ctrl+W goes to the game. In a normal window browsers keep Ctrl+W; rebind crouch or use C. Not testable on your Windows PC from here. |
 | Configurable key bindings | Implemented | Settings, Key bindings: every action for infantry, tank and aircraft; click and press a key or mouse button; conflicts inside a group are flagged; reset to defaults. The pause screen shows your keys. |
 | Settings additions | Implemented | Ultra graphics, AI density (Low x0.6 to Ultra x2.4, applied to both sides), individual realism options (enemy/friendly markers, crosshair, flight assists, damage, tank auto-ranging), crouch mode, fullscreen. |
-| Usable wheeled vehicles | Not implemented | Next. |
+| Usable wheeled vehicles | Implemented / Needs assets | Polski Fiat 621 L truck, Polski Fiat 508/III Łazik, Sokół 1000 with sidecar, Opel Blitz, Horch 901, BMW R 12 with sidecar. Procedural low-poly models (wheels turn and steer, seated crew figures). |
+| Vehicle driving | Implemented | Power, mass and drag per vehicle (each reaches its historical road speed, verified by test); slower on fields, forest and sand; braking; turning circle; sliding when too fast for a bend; reverse gear. Chase and seat cameras. Engine starts with the throttle or I. |
+| Seats | Implemented | Driver and passenger seats (truck bed, sidecar, rear seats). F to get in or out (only below 3 m/s), number keys to change seat. |
+| Fuel | Implemented | Tank size and consumption per vehicle; a holed tank leaks; out of fuel stops the engine. |
+| Vehicle damage | Implemented | Engine, each tyre, fuel tank, body. Rifle bullets pass through the thin body and can hit the people inside (verified: driver wounded). Crashes damage the vehicle and occupants. Fire from fuel hits burns the vehicle out. Running over soldiers. |
+| Vehicle repair | Implemented | Engineers repair engine, tyres, fuel leaks and body with a repair kit (H). |
+| Motor pools | Implemented | Westerplatte: Polish truck at the depot, German trucks, car and motorcycle at the assembly area. Bzura: both bases. Air map: at all three airfields. |
+| AI convoys | Implemented | Bzura: a German convoy (motorcycle and two trucks) drives up the east road to the village; a Polish truck column brings infantry to the forest edge. Drivers keep station, slow for bends, drive around obstacles, halt when ambushed, and the troops in the back dismount and fight (verified). Air map: the German supply column is now 12 real crewed vehicles that can be strafed. |
+| Vehicle machine guns | Not implemented | Sidecar and truck MG positions are not crewed yet. |
 
 ## Priority 3 to 5, Parts 13 to 15
 

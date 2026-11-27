@@ -45,20 +45,6 @@ function flagPole(b: Builder, x: number, z: number): void {
   b.scene.add(flag);
 }
 
-function truck(b: Builder, x: number, z: number, yaw: number, color: number): void {
-  const g = b.ground(x, z);
-  const c = Math.cos(yaw), s = Math.sin(yaw);
-  const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
-  let [px, pz] = at(1.4, 0);
-  b.box(px, g + 0.6, pz, 2.2, 1.5, 2.1, yaw, color, 'steel');
-  [px, pz] = at(-1.2, 0);
-  b.box(px, g + 0.9, pz, 3.4, 0.9, 2.2, yaw, color, 'wood');
-  b.add(new BoxGeometry(3.3, 1.2, 2.15), mat(0x5c5a48, { roughness: 1 }), px, g + 2.4, pz, yaw);
-  for (const [lx, lz] of [[1.6, 1], [1.6, -1], [-1.6, 1], [-1.6, -1]]) {
-    const [wx, wz] = at(lx, lz);
-    b.add(new CylinderGeometry(0.45, 0.45, 0.3, 10), mat(0x1d1d1b), wx, g + 0.45, wz, yaw, 0, Math.PI / 2);
-  }
-}
 
 function crates(b: Builder, x: number, z: number, n: number): void {
   for (let i = 0; i < n; i++) {
@@ -173,9 +159,6 @@ export function buildWesterplatte(w: World): MapLayout {
 
   // German assembly area beyond the wall.
   const GB = W.germanBase;
-  truck(b, GB.x - 15, GB.z + 10, 0.2, 0x4e5347);
-  truck(b, GB.x + 8, GB.z + 14, -0.1, 0x4e5347);
-  truck(b, GB.x + 30, GB.z + 6, 0.4, 0x4e5347);
   crates(b, GB.x - 5, GB.z - 8, 8);
   for (let i = 0; i < 4; i++) b.house(GB.x - 160 + i * 28, GB.z + 70, 0, 12, 9, 4, PALETTE.plaster, PALETTE.roofTile);
   // Railway embankment houses / sheds near the gate (outside).
@@ -254,7 +237,6 @@ export function buildBzura(w: World): MapLayout {
   const M = Z.manor;
   b.house(M.x, M.z, 0.1, 26, 14, 7, 0xd9d0bb, 0x4b4a46, 'brick');
   // Polish assembly area
-  truck(b, Z.polishBase.x + 10, Z.polishBase.z, 0.3, 0x5b5c3c);
   crates(b, Z.polishBase.x - 15, Z.polishBase.z + 10, 6);
   b.forest(12, -1180, 1180, -1180, 1180, 0.4);
   b.finish();
@@ -337,14 +319,7 @@ export function buildCountryside(w: World): MapLayout {
     if (b.rng.next() < 0.6) b.church(v.x + 30, v.z - 40, b.rng.range(0, 1));
   }
 
-  // ---- German supply column halted on the road west of the front ----
-  for (let i = 0; i < C.germanColumn.length - 1; i++) {
-    const a = C.germanColumn[i], c = C.germanColumn[i + 1];
-    for (let t = 0.1; t < 0.9; t += 0.22) {
-      const x = a.x + (c.x - a.x) * t, z = a.z + (c.z - a.z) * t;
-      truck(b, x, z, Math.atan2(-(c.z - a.z), c.x - a.x), 0x4e5347);
-    }
-  }
+  // The German supply column on the road west of the front is made of real vehicles (Battle).
   // Artillery park near the German airfield
   for (let i = 0; i < 4; i++) {
     const x = C.germanAirfield.x + 500 + i * 25, z = C.germanAirfield.z + 420;

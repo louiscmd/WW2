@@ -17,6 +17,7 @@ import { ViewModel } from './viewmodel';
 export type TankCam = 'third' | 'gunner' | 'driver' | 'commander';
 export type PlayerRequest = { kind: 'crate'; crate: SupplyCrate } | { kind: 'map' };
 export type AirCam = 'cockpit' | 'chase' | 'free' | 'gunner';
+export type VehCam = 'chase' | 'seat';
 
 export class PlayerController {
   readonly camera: PerspectiveCamera;
@@ -24,6 +25,8 @@ export class PlayerController {
   thirdPerson = false;
   tankCam: TankCam = 'third';
   airCam: AirCam = 'chase';
+  vehCam: VehCam = 'chase';
+  private lookIdle = 0;
   private camYaw = 0;
   private camPitch = -0.1;
   private stickX = 0;
@@ -54,6 +57,7 @@ export class PlayerController {
     this.thirdPerson = false;
     this.tankCam = 'third';
     this.airCam = 'chase';
+    this.vehCam = 'chase';
     this.stickX = this.stickY = 0;
     this.chasePos.set(0, 0, 0);
     this.camYaw = 0;
@@ -68,6 +72,7 @@ export class PlayerController {
     this.healOption = null;
     this.binocularView = false;
     if (b.playerSoldier && !b.playerSoldier.inVehicle) this.soldier(dt, b, input, b.playerSoldier);
+    else if (b.playerVehicle) this.wheeled(dt, b, input);
     else if (b.playerTank) this.tank(dt, b, input);
     else if (b.playerAircraft) this.aircraft(dt, b, input);
     const fwd = this.camera.getWorldDirection(this.tmp);
@@ -248,6 +253,29 @@ export class PlayerController {
         });
       }
     }
+    for (const v of b.vehicles) {
+      if (!v.alive || v.faction !== s.faction) continue;
+      const range = v.spec.length * 0.75 + 1.5;
+      const moving = Math.abs(v.drive.speed) > 3;
+      const seat = v.freeSeat(!v.hasDriver);
+      const label = seat === v.driverSeat ? `DRIVE ${v.spec.name.toUpperCase()}` : `GET IN ${v.spec.name.toUpperCase()}`;
+      opts.push({
+        label, pos: v.center, range, enabled: !moving && seat >= 0, reason: moving ? 'Vehicle moving' : 'No free seat',
+        run: () => { if (b.tryEnterVehicle(v)) this.reset(); },
+      });
+      const d = v.damage;
+      if (s.repairKits > 0 && (d.engine < 1 || d.tyres.some((t) => t < 1) || d.fuelLeak > 0 || d.body < 1)) {
+        heal.push({
+          label: `REPAIR ${v.spec.name.toUpperCase()}`, pos: v.center, range, enabled: !d.onFire, reason: 'On fire', action: 'heal',
+          run: () => {
+            if (s.busy > 0 || !v.repair(0.6)) return;
+            s.repairKits--;
+            s.busy = 4;
+            s.busyLabel = `Repairing ${v.spec.name}`;
+          },
+        });
+      }
+    }
     for (const a of b.aircraft) {
       if (!a.alive || a.faction !== s.faction || a.playerSeat >= 0 || !a.state.onGround) continue;
       const moving = a.state.vel.length() > 3;
@@ -275,6 +303,74 @@ export class PlayerController {
     const r = this.request;
     this.request = null;
     return r;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  private wheeled(dt: number, b: Battle, input: Input): void {
+    const v = b.playerVehicle!;
+    const s = b.playerSoldier!;
+    const driver = b.playerSeat === v.driverSeat;
+    if (this.camOwner !== v) {
+      this.camOwner = v;
+      this.camYaw = v.yaw;
+      this.camPitch = -0.15;
+    }
+    const sens = settings.sensitivity * 0.01;
+    this.camYaw -= input.mouseDX * sens;
+    this.camPitch = clamp(this.camPitch - input.mouseDY * sens * (settings.invertY ? -1 : 1), -70 * DEG, 50 * DEG);
+    // The chase camera swings back behind the vehicle when the mouse is left alone.
+    this.lookIdle = input.mouseDX !== 0 || input.mouseDY !== 0 ? 0 : this.lookIdle + dt;
+    if (this.vehCam === 'chase' && this.lookIdle > 1.2 && Math.abs(v.drive.speed) > 2) {
+      this.camYaw += wrapRad(v.yaw - this.camYaw) * Math.min(1, dt * 1.8);
+      this.camPitch += (-0.15 - this.camPitch) * Math.min(1, dt * 1.5);
+    }
+    if (s.alive && v.alive) {
+      if (driver) {
+        const thr = input.axis(key('back'), key('forward'));
+        // Pressing the throttle with the engine off cranks it.
+        if (thr !== 0 && !v.drive.engineOn && v.damage.engine > 0 && v.drive.fuel > 0) v.drive.engineOn = true;
+        v.input.throttle = thr;
+        v.input.steer = input.axis(key('right'), key('left'));
+        v.input.brake = input.isDown(key('jump'));
+        if (input.wasPressed(key('engine'))) v.drive.engineOn = !v.drive.engineOn;
+        if (!v.drive.engineOn) this.interactHint = v.damage.engine <= 0 ? 'ENGINE WRECKED' : v.drive.fuel <= 0 ? 'OUT OF FUEL' : `[${keyName('forward')}] or [${keyName('engine')}] start engine`;
+      }
+      // Change seats with the number keys.
+      for (let n = 0; n < v.seats.length && n < 6; n++) {
+        if (n === b.playerSeat || !input.wasPressed(key(`slot${n + 1}` as Action))) continue;
+        const o = v.seats[n];
+        if (o === null || o === false) b.boardVehicle(v, n);
+      }
+      if (input.wasPressed(key('camera'))) this.vehCam = this.vehCam === 'chase' ? 'seat' : 'chase';
+      if (input.wasPressed(key('map'))) this.request = { kind: 'map' };
+      if (input.wasPressed(key('interact'))) {
+        if (b.tryExitVehicle()) {
+          this.reset();
+          return;
+        }
+        this.note(b, 'Too fast to get out');
+      }
+      if (Math.abs(v.drive.speed) < 3 && !this.interactHint) this.interactHint = `[${keyName('interact')}] Get out`;
+    }
+    v.showFigures(this.vehCam === 'chase');
+    // Camera
+    const look = new Quaternion().setFromEuler(new Euler(this.camPitch, this.camYaw, 0, 'YXZ'));
+    if (this.vehCam === 'chase') {
+      const pivot = v.pos.clone().add(new Vector3(0, v.spec.height * 0.7, 0));
+      const dist = 4 + v.spec.length;
+      this.camera.position.copy(pivot).add(new Vector3(0, 0, dist).applyQuaternion(look)).add(new Vector3(0, 1.0, 0));
+      const g = b.world.col.heightAt(this.camera.position.x, this.camera.position.z) + 0.6;
+      if (this.camera.position.y < g) this.camera.position.y = g;
+      this.camera.quaternion.copy(look);
+    } else {
+      const eye = v.seatWorld(b.playerSeat).add(new Vector3(0, 0.72, 0).applyQuaternion(v.quat));
+      this.camera.position.copy(eye);
+      const rel = clamp(wrapRad(this.camYaw - v.yaw), -2.4, 2.4);
+      this.camYaw = v.yaw + rel;
+      this.camera.quaternion.copy(v.quat).multiply(new Quaternion().setFromEuler(new Euler(this.camPitch, rel, 0, 'YXZ')));
+    }
+    this.camera.fov = lerp(this.camera.fov, settings.fov, Math.min(1, dt * 8));
+    this.camera.updateProjectionMatrix();
   }
 
   // -------------------------------------------------------------------------------------------

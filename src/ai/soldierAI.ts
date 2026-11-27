@@ -357,7 +357,7 @@ export class SoldierAI {
       s.pitch += clamp(wantPitch - s.pitch, -turn, turn);
       const err = Math.abs(wrapRad(wantYaw - s.yaw)) + Math.abs(wantPitch - s.pitch);
       const w = s.weapon;
-      const canHurt = this.target.kind === 'soldier' || w.munition.penetrationMm > 12;
+      const canHurt = this.target.kind === 'soldier' || this.target.kind === 'vehicle' || w.munition.penetrationMm > 12;
       const clear = this.lineOfFireClear(ctx, eye, this.target.center, dist);
       if (this.reaction <= 0 && err < 3 * DEG && canHurt && clear && this.shotWait <= 0 && s.busy <= 0) {
         if (w.spec.mode === 'auto') {

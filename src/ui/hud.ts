@@ -97,6 +97,7 @@ export class Hud {
     this.killFeed(b);
     this.radioLog(b);
     if (b.playerSoldier && !b.playerSoldier.inVehicle) this.infantry(b, pc);
+    else if (b.playerVehicle) this.vehicleHud(b, pc);
     else if (b.playerTank) this.tankHud(b, pc);
     else if (b.playerAircraft) this.airHud(b, pc, cam);
 
@@ -186,6 +187,49 @@ export class Hud {
       this.text(use, W - 20, yT, 11, DIM, 'right');
     }
     if (pc.notice && b.time - pc.noticeTime < 2) this.text(pc.notice.toUpperCase(), W - 20, yT - 56, 13, '#f0d38a', 'right', true);
+  }
+
+  /** Wheeled vehicle: speed, fuel, engine, tyres, seat and the controls. */
+  private vehicleHud(b: Battle, pc: PlayerController): void {
+    const v = b.playerVehicle!;
+    const s = b.playerSoldier;
+    const H = this.h;
+    const d = v.damage;
+    const x = 24, y0 = H - 168;
+    const g = this.g;
+    g.fillStyle = 'rgba(16,16,12,0.55)';
+    g.fillRect(x - 10, y0 - 18, 300, 166);
+    this.text(v.spec.name.toUpperCase(), x, y0, 14, INK, 'left', true);
+    this.text(`Seat: ${v.spec.seats[b.playerSeat]?.name ?? '-'}${v.seats.length > 1 ? `   (${keyName('slot1')}–${v.seats.length} change seat)` : ''}`, x, y0 + 18, 11, DIM);
+    const kmh = Math.abs(v.drive.speed * 3.6);
+    this.text(`${kmh.toFixed(0)}`, x, y0 + 48, 30, INK, 'left', true);
+    this.text(`km/h${v.drive.speed < -0.3 ? '  REVERSE' : ''}`, x + 62, y0 + 54, 12, DIM);
+    this.text('FUEL', x, y0 + 80, 11, DIM);
+    this.bar(x + 44, y0 + 75, 150, 9, v.fuelFraction, v.fuelFraction < 0.15 ? RED : '#b9b08f');
+    this.text(`${v.drive.fuel.toFixed(0)} l${d.fuelLeak > 0 ? '  LEAKING' : ''}`, x + 202, y0 + 80, 11, d.fuelLeak > 0 ? RED : DIM);
+    const eng = d.engine <= 0 ? 'WRECKED' : !v.drive.engineOn ? 'OFF' : d.engine < 0.5 ? 'DAMAGED' : 'RUNNING';
+    this.text(`ENGINE ${eng}`, x, y0 + 98, 11, d.engine < 0.5 ? RED : DIM, 'left', true);
+    // Tyres
+    const tyres = v.spec.kind === 'motorcycle' ? [0, 2] : [0, 1, 2, 3];
+    // Tyre diagram, front at the top: red = flat.
+    for (const i of tyres) {
+      g.fillStyle = d.tyres[i] > 0 ? 'rgba(185,176,143,0.9)' : RED;
+      g.fillRect(x + 150 + (v.spec.kind === 'motorcycle' ? 7 : (i % 2) * 14), y0 + 90 + Math.floor(i / 2) * 14, 8, 11);
+    }
+    this.text('TYRES', x + 186, y0 + 98, 11, DIM);
+    this.bar(x, y0 + 112, 194, 6, Math.max(0, d.body), d.body < 0.35 ? RED : '#8c8770');
+    this.text('BODY', x + 202, y0 + 115, 11, DIM);
+    if (d.onFire) this.text('FIRE! GET OUT', this.w / 2, this.h * 0.3, 22, RED, 'center', true);
+    if (s && s.alive && s.injury.health < s.injury.maxHealth) {
+      this.bar(x, y0 + 130, 194, 6, s.injury.health / s.injury.maxHealth, s.injury.health < 35 ? RED : '#b9b08f');
+      this.text('YOU', x + 202, y0 + 133, 11, s.injury.bleedPerSecond > 0 ? RED : DIM);
+    }
+    const driver = b.playerSeat === v.driverSeat;
+    const help = driver
+      ? `${keyName('forward')}/${keyName('back')} throttle · ${keyName('left')}/${keyName('right')} steer · ${keyName('jump')} brake · ${keyName('engine')} engine · ${keyName('camera')} camera · ${keyName('interact')} get out`
+      : `Mouse look · ${keyName('camera')} camera · ${keyName('interact')} get out`;
+    this.text(help, this.w / 2, this.h - 18, 11, DIM, 'center');
+    void pc;
   }
 
   private iconGun(cx: number, cy: number, cat: string): void {

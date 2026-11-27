@@ -28,6 +28,10 @@ import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/type
 import { buildBzura, buildCountryside, buildWesterplatte, MapLayout } from '../world/maps';
 import { World } from '../world/world';
 import { SupplyCrate } from '../entities/crate';
+import { WheeledVehicle } from '../entities/vehicle';
+import { findWheeled } from '../sim/vehicles';
+import { ConvoyAI } from '../ai/convoyAI';
+import { BZURA, WESTERPLATTE, Vec2 } from '../sim/terrain';
 import { ScenarioDef, SpawnDef } from './scenarios';
 
 export interface KillEvent {
@@ -76,6 +80,8 @@ export class Battle implements BattleContext {
   soldiers: Soldier[] = [];
   tanks: Tank[] = [];
   aircraft: Aircraft[] = [];
+  vehicles: WheeledVehicle[] = [];
+  readonly convoyAI = new Map<WheeledVehicle, ConvoyAI>();
   readonly soldierAI = new Map<Soldier, SoldierAI>();
   readonly tankAI = new Map<Tank, TankAI>();
   readonly planeAI = new Map<Aircraft, AircraftAI>();
@@ -99,6 +105,9 @@ export class Battle implements BattleContext {
   playerSoldier: Soldier | null = null;
   playerTank: Tank | null = null;
   playerAircraft: Aircraft | null = null;
+  /** Wheeled vehicle the player sits in (the soldier stays playerSoldier, inVehicle). */
+  playerVehicle: WheeledVehicle | null = null;
+  playerSeat = -1;
   playerDeadAt = -1;
   lastDeploy: DeployChoice | null = null;
   hitMarker = 0;
@@ -140,6 +149,7 @@ export class Battle implements BattleContext {
     if (scenario.mode === 'tank') this.mission.addDestroy('armour', 'Knock out 4 enemy tanks', scenario.attacker, 4);
     this.setupSpawns();
     this.populate();
+    this.populateVehicles();
   }
 
   // ------------------------------------------------------------------------------------------
@@ -150,6 +160,7 @@ export class Battle implements BattleContext {
     for (const t of this.tanks) yield t;
     for (const a of this.aircraft) yield a;
     for (const g of this.aaGuns) yield g;
+    for (const v of this.vehicles) yield v;
   }
 
   fire(p: ProjectileSpawn): void {
@@ -497,6 +508,111 @@ export class Battle implements BattleContext {
     }
   }
 
+  // ------------------------------------------------------------------------------------------
+  // Wheeled vehicles
+  // ------------------------------------------------------------------------------------------
+  /** Nearest spot near (x, z) where a vehicle of this size fits. */
+  private vehicleSpot(x: number, z: number, w: number, l: number, yaw: number): { x: number; z: number } {
+    const col = this.world.col;
+    for (let r = 0; r < 40; r += 3) {
+      for (let k = 0; k < (r === 0 ? 1 : 8); k++) {
+        const px = x + Math.cos(k * 0.785) * r, pz = z + Math.sin(k * 0.785) * r;
+        const y = col.heightAt(px, pz);
+        if (y < this.world.terrain.waterLevel + 0.2) continue;
+        if (!col.overlapsFootprint(px, pz, w / 2 + 0.3, l / 2 + 0.3, yaw, y + 0.3, y + 2.5, true)) return { x: px, z: pz };
+      }
+    }
+    return { x, z };
+  }
+
+  spawnVehicle(f: Faction, id: string, x: number, z: number, yaw: number, crew = false): WheeledVehicle {
+    const v = new WheeledVehicle(findWheeled(id), f);
+    const p = this.vehicleSpot(x, z, v.spec.width, v.spec.length, yaw);
+    v.place(p.x, p.z, yaw, this);
+    if (crew) v.seats[v.driverSeat] = true;
+    v.showFigures(true);
+    this.world.scene.add(v.model);
+    this.vehicles.push(v);
+    return v;
+  }
+
+  /** A column of AI-driven vehicles along a route; the troops in the back dismount when it halts. */
+  private convoy(f: Faction, ids: string[], route: Vec2[], cargo: number, kmh: number): void {
+    const a = route[0], b = route[1];
+    const yaw = Math.atan2(-(b.x - a.x), -(b.z - a.z));
+    const dx = -Math.sin(yaw), dz = -Math.cos(yaw);
+    let leader: WheeledVehicle | null = null;
+    ids.forEach((id, i) => {
+      const v = this.spawnVehicle(f, id, a.x - dx * i * 22, a.z - dz * i * 22, yaw, true);
+      v.drive.engineOn = true;
+      v.cargo = v.spec.cargoSeats > 0 ? cargo : 0;
+      if (v.spec.seats.length > 1 && v.spec.kind !== 'truck') v.seats[1] = true;
+      const ai = new ConvoyAI(v, route, leader, kmh, (veh) => this.dismount(veh));
+      this.convoyAI.set(v, ai);
+      leader = v;
+    });
+  }
+
+  /** Troops get out of a halted truck and join the fight. */
+  private dismount(v: WheeledVehicle): void {
+    const n = Math.min(v.cargo, 10);
+    v.cargo = 0;
+    const back = v.forward().multiplyScalar(-(v.spec.length / 2 + 1.5));
+    for (let i = 0; i < n; i++) {
+      const p = v.pos.clone().add(back).add(new Vector3(this.rng.range(-3, 3), 0, this.rng.range(-3, 3)));
+      const free = this.world.nav?.nearestFree(p.x, p.z, 8) ?? { x: p.x, z: p.z };
+      this.spawnAISoldier(v.faction, new Vector3(free.x, this.world.col.heightAt(free.x, free.z), free.z));
+    }
+    if (v.faction === this.playerFaction) this.say('Driver', `${v.spec.name}: troops dismounted.`);
+  }
+
+  private populateVehicles(): void {
+    const sc = this.scenario;
+    const PL = Faction.Poland, DE = Faction.Germany;
+    if (sc.map === 'westerplatte') {
+      const W = WESTERPLATTE;
+      this.spawnVehicle(PL, 'pf621', W.polishBase.x + 14, W.polishBase.z + 10, 0.4);
+      this.spawnVehicle(DE, 'opelblitz', W.germanBase.x - 15, W.germanBase.z + 12, Math.PI / 2 + 0.2);
+      this.spawnVehicle(DE, 'opelblitz', W.germanBase.x + 8, W.germanBase.z + 16, Math.PI / 2 - 0.1);
+      this.spawnVehicle(DE, 'bmwr12', W.germanBase.x - 14, W.germanBase.z - 10, Math.PI / 2);
+      this.spawnVehicle(DE, 'horch901', W.germanBase.x + 18, W.germanBase.z + 8, Math.PI / 2);
+    } else if (sc.map === 'bzura') {
+      const B = BZURA;
+      // Motor pools
+      this.spawnVehicle(PL, 'pf621', B.polishBase.x + 30, B.polishBase.z - 10, Math.PI);
+      this.spawnVehicle(PL, 'pf508', B.polishBase.x - 20, B.polishBase.z + 6, Math.PI);
+      this.spawnVehicle(PL, 'sokol1000', B.polishBase.x - 32, B.polishBase.z + 2, Math.PI);
+      this.spawnVehicle(DE, 'opelblitz', B.germanBase.x + 30, B.germanBase.z + 14, 0);
+      this.spawnVehicle(DE, 'horch901', B.germanBase.x - 18, B.germanBase.z + 10, 0);
+      this.spawnVehicle(DE, 'bmwr12', B.germanBase.x - 30, B.germanBase.z + 4, 0);
+      if (sc.mode !== 'aircraft') {
+        // German reinforcements come up the east road to the village; Polish infantry is trucked forward.
+        this.convoy(DE, ['bmwr12', 'opelblitz', 'opelblitz'], [{ x: 1150, z: 420 }, { x: 900, z: 400 }, { x: 600, z: 380 }, { x: 300, z: 325 }, { x: 170, z: 290 }], 6, 32);
+        this.convoy(PL, ['pf621', 'pf621'], [{ x: -60, z: -1150 }, { x: -52, z: -900 }, { x: -44, z: -680 }], 6, 28);
+      }
+    } else if (sc.map === 'countryside') {
+      const C = COUNTRYSIDE;
+      // Motor pools at the airfields
+      this.spawnVehicle(PL, 'pf621', C.airfield.x + 200, C.airfield.z - 120, 0);
+      this.spawnVehicle(PL, 'pf508', C.airfield.x + 230, C.airfield.z - 118, 0);
+      this.spawnVehicle(PL, 'sokol1000', C.airfield.x + 250, C.airfield.z - 116, 0);
+      this.spawnVehicle(PL, 'pf621', C.airbase.x + 260, C.airbase.z - 150, 0);
+      this.spawnVehicle(DE, 'opelblitz', C.germanAirfield.x - 200, C.germanAirfield.z + 150, Math.PI);
+      this.spawnVehicle(DE, 'horch901', C.germanAirfield.x - 230, C.germanAirfield.z + 148, Math.PI);
+      this.spawnVehicle(DE, 'bmwr12', C.germanAirfield.x - 250, C.germanAirfield.z + 146, Math.PI);
+      // The German supply column halted on the road west of the front: crewed trucks, a ground target.
+      const col = C.germanColumn;
+      for (let i = 0; i < col.length - 1; i++) {
+        const a = col[i], c = col[i + 1];
+        const yaw = Math.atan2(-(c.x - a.x), -(c.z - a.z));
+        for (let t = 0.15; t < 0.9; t += 0.35) {
+          const v = this.spawnVehicle(DE, i % 2 ? 'opelblitz' : t < 0.3 ? 'horch901' : 'opelblitz', a.x + (c.x - a.x) * t, a.z + (c.z - a.z) * t, yaw, true);
+          v.tag = 'column';
+        }
+      }
+    }
+  }
+
   /** Radio / HUD message. */
   say(from: string, text: string): void {
     this.radio.push({ time: this.time, from, text });
@@ -528,6 +644,8 @@ export class Battle implements BattleContext {
     this.playerSoldier = null;
     this.playerTank = null;
     this.playerAircraft = null;
+    this.playerVehicle = null;
+    this.playerSeat = -1;
     const sc = this.scenario;
     if (sc.mode === 'aircraft') {
       const id = choice.vehicle ?? (choice.faction === Faction.Poland ? 'pzl_p11c' : 'bf109e1');
@@ -582,12 +700,12 @@ export class Battle implements BattleContext {
     this.stopEngine();
   }
 
-  startEngine(kind: 'aircraft' | 'tank'): void {
+  startEngine(kind: 'aircraft' | 'tank' | 'vehicle'): void {
     this.stopEngine();
-    const owner = kind === 'aircraft' ? this.playerAircraft : this.playerTank;
+    const owner = kind === 'aircraft' ? this.playerAircraft : kind === 'tank' ? this.playerTank : this.playerVehicle;
     if (!owner) return;
     const radial = kind === 'aircraft' && (this.playerAircraft!.spec.id.startsWith('pzl') || this.playerAircraft!.spec.id === 'do17z');
-    this.engine = audio.engine(kind === 'tank' ? 'tank' : radial ? 'radial' : 'inline');
+    this.engine = audio.engine(kind === 'tank' || (kind === 'vehicle' && this.playerVehicle!.spec.kind === 'truck') ? 'tank' : radial ? 'radial' : 'inline');
     this.engineOwner = owner;
   }
 
@@ -601,6 +719,15 @@ export class Battle implements BattleContext {
   tryEnterVehicle(target?: Combatant): boolean {
     const s = this.playerSoldier;
     if (!s || !s.alive) return false;
+    for (const v of this.vehicles) {
+      if (target && v !== target) continue;
+      if (!v.alive || v.faction !== s.faction || Math.abs(v.drive.speed) > 3) continue;
+      if (v.pos.distanceTo(s.pos) > v.spec.length * 0.75 + 1.5) continue;
+      const seat = v.freeSeat(!v.hasDriver);
+      if (seat < 0) continue;
+      this.boardVehicle(v, seat);
+      return true;
+    }
     for (const t of this.tanks) {
       if (target && t !== target) continue;
       if (!t.alive || t.faction !== s.faction || t.playerControlled) continue;
@@ -631,7 +758,42 @@ export class Battle implements BattleContext {
     return false;
   }
 
+  /** Puts the player soldier into a seat of a wheeled vehicle. */
+  boardVehicle(v: WheeledVehicle, seat: number): void {
+    const s = this.playerSoldier!;
+    if (this.playerVehicle && this.playerSeat >= 0) this.playerVehicle.seats[this.playerSeat] = null;
+    v.seats[seat] = s;
+    s.inVehicle = true;
+    s.model.root.visible = false;
+    this.playerVehicle = v;
+    this.playerSeat = seat;
+    if (!profile.vehiclesUsed.includes(v.spec.id)) profile.vehiclesUsed.push(v.spec.id);
+    this.startEngine('vehicle');
+  }
+
   tryExitVehicle(): boolean {
+    const v = this.playerVehicle;
+    if (v && this.playerSoldier) {
+      if (Math.abs(v.drive.speed) > 3) return false;
+      const s = this.playerSoldier;
+      const seatPos = v.seatWorld(this.playerSeat);
+      const side = new Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)).multiplyScalar((v.spec.seats[this.playerSeat].pos[0] < 0 ? -1 : 1) * (v.spec.width / 2 + 0.9));
+      const p = seatPos.add(side);
+      const free = this.world.nav?.nearestFree(p.x, p.z, 4) ?? { x: p.x, z: p.z };
+      s.spawnAt(free.x, this.world.col.heightAt(free.x, free.z), free.z, v.yaw);
+      s.vel.set(0, 0, 0);
+      s.inVehicle = false;
+      s.model.root.visible = true;
+      v.seats[this.playerSeat] = null;
+      if (this.playerSeat === v.driverSeat) {
+        v.input.throttle = 0;
+        v.input.brake = true;
+      }
+      this.playerVehicle = null;
+      this.playerSeat = -1;
+      this.stopEngine();
+      return true;
+    }
     const t = this.playerTank;
     if (t && t.alive && Math.abs(t.drive.speed) < 2) {
       const s = t.occupant ?? this.spawnSoldier(t.faction, InfantryClass.Engineer);
@@ -697,6 +859,11 @@ export class Battle implements BattleContext {
     for (const t of this.tanks) t.update(dt, this);
     for (const a of this.aircraft) a.update(dt, this);
     for (const g of this.aaGuns) g.update(dt, this);
+    for (const ai of this.convoyAI.values()) ai.update(dt, this);
+    for (const v of this.vehicles) {
+      v.update(dt, this);
+      if (v !== this.playerVehicle) v.showFigures(true);
+    }
     this.debris.update(dt);
     this.grenades.update(dt, this);
     for (const c of this.crates) c.update(dt);
@@ -770,6 +937,11 @@ export class Battle implements BattleContext {
       if (this.engineOwner === this.playerAircraft && this.playerAircraft) {
         const s = this.playerAircraft.state;
         this.engine.set(s.pos, s.engineRunning ? 0.3 + 0.7 * s.throttleActual : 0, s.engineRunning ? 0.4 + 0.6 * s.throttleActual : 0);
+      } else if (this.engineOwner === this.playerVehicle && this.playerVehicle) {
+        const v = this.playerVehicle;
+        const on = v.alive && v.drive.engineOn;
+        const rpm = Math.min(1, 0.22 + Math.abs(v.input.throttle) * 0.35 + Math.abs(v.drive.speed) / (v.spec.maxRoadKmh / 3.6) * 0.6);
+        this.engine.set(v.pos, on ? rpm : 0, on ? 0.3 + Math.abs(v.input.throttle) * 0.5 : 0);
       } else if (this.engineOwner === this.playerTank && this.playerTank) {
         const t = this.playerTank;
         const rpm = Math.min(1, 0.25 + Math.abs(t.throttle) * 0.5 + Math.abs(t.drive.speed) / 12);
@@ -906,7 +1078,8 @@ export class Battle implements BattleContext {
   }
 
   playerPosition(): Vector3 | null {
-    if (this.playerSoldier) return this.playerSoldier.pos;
+    if (this.playerSoldier && !this.playerSoldier.inVehicle) return this.playerSoldier.pos;
+    if (this.playerVehicle) return this.playerVehicle.pos;
     if (this.playerTank) return this.playerTank.pos;
     if (this.playerAircraft) return this.playerAircraft.pos;
     return null;
