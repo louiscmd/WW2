@@ -20,6 +20,11 @@ export class AudioSystem {
   private readonly listener = new Vector3();
   private volume = 0.8;
   private ambienceStarted = false;
+  /** Low-pass on everything heard from inside a vehicle (0 = outside, 1 = closed tank). */
+  private interior!: BiquadFilterNode;
+  private interiorAmount = 0;
+  /** Returns true when something solid stands between the listener and a sound source. */
+  private occluder: ((listener: Vector3, src: Vector3) => boolean) | null = null;
 
   get ready(): boolean {
     return this.ctx !== null;
@@ -41,11 +46,26 @@ export class AudioSystem {
     comp.ratio.value = 5;
     this.master.connect(comp).connect(this.ctx.destination);
     this.sfx = this.ctx.createGain();
-    this.sfx.connect(this.master);
+    this.interior = this.ctx.createBiquadFilter();
+    this.interior.type = 'lowpass';
+    this.interior.frequency.value = 20000;
+    this.sfx.connect(this.interior).connect(this.master);
     const len = this.ctx.sampleRate * 2;
     this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+
+  /** Battle sets this so shots and explosions behind walls and hills sound muffled. */
+  setOccluder(fn: ((listener: Vector3, src: Vector3) => boolean) | null): void {
+    this.occluder = fn;
+  }
+
+  /** Muffling inside a vehicle: 0 outside, about 0.3 in an open cockpit, 0.8 inside a tank. */
+  setInterior(amount: number): void {
+    if (!this.ctx || Math.abs(amount - this.interiorAmount) < 0.01) return;
+    this.interiorAmount = amount;
+    this.interior.frequency.setTargetAtTime(20000 * Math.pow(0.06, amount), this.ctx.currentTime, 0.15);
   }
 
   setVolume(v: number): void {
@@ -132,10 +152,57 @@ export class AudioSystem {
     const delay = Math.min(3, dist / SPEED_OF_SOUND);
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.value = Math.max(500, 16000 / (1 + dist / 120));
+    let freq = Math.max(500, 16000 / (1 + dist / 120));
     const p = this.panner(pos, ref);
-    lp.connect(p).connect(this.sfx);
+    // Occlusion: a wall or a hill in between takes the edge off and lowers the level.
+    if (this.occluder && dist > 3 && dist < 700 && this.occluder(this.listener, pos)) {
+      freq = Math.max(280, freq * 0.22);
+      const g = ctx.createGain();
+      g.gain.value = 0.55;
+      lp.connect(g).connect(p).connect(this.sfx);
+    } else lp.connect(p).connect(this.sfx);
+    lp.frequency.value = freq;
     return [lp, ctx.currentTime + delay + 0.005];
+  }
+
+  /** One footstep: the sound depends on the ground (grass, road, sand, wood, mud). */
+  footstep(surface: string, pos: Vector3, gain: number): void {
+    if (!this.ctx || pos.distanceTo(this.listener) > 35) return;
+    const [out, t] = this.chain(pos, 1.2);
+    const g = gain * (0.85 + Math.random() * 0.3);
+    if (surface === 'road' || surface === 'concrete') {
+      this.burst(out, t, 'bandpass', 2400 + Math.random() * 600, 2.5, 0.22 * g, 0.001, 0.045);
+      this.thump(out, t, 160, 80, 0.12 * g, 0.05);
+    } else if (surface === 'wood') {
+      this.thump(out, t, 120, 60, 0.3 * g, 0.09);
+      this.burst(out, t, 'bandpass', 900, 2, 0.12 * g, 0.002, 0.06);
+    } else if (surface === 'sand') {
+      this.burst(out, t, 'highpass', 2500, 0.5, 0.12 * g, 0.01, 0.14);
+    } else if (surface === 'mud') {
+      this.burst(out, t, 'lowpass', 600, 1.5, 0.25 * g, 0.01, 0.16);
+      this.thump(out, t, 90, 50, 0.15 * g, 0.08);
+    } else {
+      // grass, fields, forest floor
+      this.burst(out, t, 'bandpass', 1500 + Math.random() * 800, 0.8, 0.14 * g, 0.004, 0.1);
+      this.burst(out, t + 0.03, 'highpass', 4000, 0.5, 0.05 * g, 0.004, 0.06);
+    }
+  }
+
+  /** Field radio: a crackle and a short tone before a message. */
+  radio(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.burst(this.master, t, 'bandpass', 1800, 2.5, 0.12, 0.003, 0.18);
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = 1150;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.05, t + 0.13);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.21);
+    o.connect(g).connect(this.master);
+    o.start(t + 0.12);
+    o.stop(t + 0.25);
   }
 
   shot(kind: ShotKind, pos: Vector3): void {

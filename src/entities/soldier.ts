@@ -248,6 +248,7 @@ export class Soldier implements Combatant {
   lod = 0;
   private animAcc = 0;
   private animFrame = 0;
+  private stepAcc = 0;
 
   readonly pos = new Vector3();
   readonly vel = new Vector3();
@@ -482,6 +483,18 @@ export class Soldier implements Combatant {
       this.onGround = false;
     }
     this.updateCenter();
+    // Footsteps: stride by gait; the player always, others when near enough to be heard.
+    const v = Math.hypot(this.vel.x, this.vel.z);
+    if (this.onGround && v > 0.5 && (this.isPlayer || this.lod === 0)) {
+      this.stepAcc += v * dt;
+      const stride = this.sprinting ? 1.7 : this.stance === 'crouch' ? 0.85 : 1.25;
+      if (this.stepAcc > stride) {
+        this.stepAcc = 0;
+        const onObject = ground > col.heightAt(this.pos.x, this.pos.z) + 0.25;
+        const surf = onObject ? 'wood' : t.surface(this.pos.x, this.pos.z, this.pos.y);
+        audio.footstep(surf, this.pos, (this.isPlayer ? 0.7 : 1) * (this.sprinting ? 1.3 : this.stance === 'crouch' ? 0.5 : 1));
+      }
+    }
   }
 
   setStance(s: Stance, ctx?: BattleContext): void {

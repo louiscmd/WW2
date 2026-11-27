@@ -140,6 +140,18 @@ Conclusions:
 | 3D soldier or aircraft | Implemented | The landing page shows your customised soldier at ease in the barracks (or your aircraft in the hangar, or your tank in the garage: "Show on the main menu" in Customization), with your name, account state and statistics at the top. |
 | Multiplayer | Not implemented | The screen says so plainly. |
 
-## Priority 5
+## Priority 5: polish
 
-Not started yet in this checkpoint.
+| Feature | Status | Notes |
+|---|---|---|
+| Footsteps | Implemented / Needs testing | Procedural steps by ground (grass and fields, road and paving, wood and floors, sand, mud), stride by gait; the player's and nearby soldiers'. Written and running without errors; not judged by ear yet. |
+| Sound occlusion | Implemented / Needs testing | Shots and explosions behind walls, buildings or hills (within 700 m) are muffled and quieter, using the same line-of-sight test as the AI. |
+| Vehicle interiors | Implemented / Needs testing | Outside sound is muffled inside: most in a closed tank, some in a truck cab or enclosed cockpit, little in the open-cockpit P.11c and P.7a or an open car. |
+| Radio | Implemented | Crackle and tone before each radio message. Text only, no voice acting. |
+| Voice acting, music | Not implemented | Needs recorded assets. |
+
+## Summary of what still needs you
+
+- Your Supabase **Project URL** and **anon (publishable) key**, then running `supabase/schema.sql` (see `docs/ONLINE.md`), so accounts can be tested for real.
+- Frame rate and feel on your Windows PC (Show FPS in Settings), and sound by ear.
+- Photo-real look, voices and music need art and audio assets; everything here is procedural.

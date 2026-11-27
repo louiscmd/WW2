@@ -172,6 +172,8 @@ export class Battle implements BattleContext {
     this.populate();
     this.populateVehicles();
     this.events = new EventDirector([...(scenario.baseEvents === false ? [] : eventsFor(this)), ...(scenario.extraEvents ?? [])]);
+    const up = new Vector3(0, 0.4, 0);
+    audio.setOccluder((l, src) => !this.world.col.lineOfSight(l, src.clone().add(up)));
   }
 
   // ------------------------------------------------------------------------------------------
@@ -765,6 +767,7 @@ export class Battle implements BattleContext {
 
   /** Radio / HUD message. */
   say(from: string, text: string): void {
+    if (from !== 'You') audio.radio();
     this.radio.push({ time: this.time, from, text });
     if (this.radio.length > 6) this.radio.shift();
   }
@@ -1261,6 +1264,8 @@ export class Battle implements BattleContext {
 
   dispose(): void {
     this.stopEngine();
+    audio.setOccluder(null);
+    audio.setInterior(0);
     this.world.scene.traverse((o) => {
       const m = o as unknown as { geometry?: { dispose(): void } };
       m.geometry?.dispose();

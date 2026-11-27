@@ -77,6 +77,12 @@ export class PlayerController {
     else if (b.playerAircraft) this.aircraft(dt, b, input);
     const fwd = this.camera.getWorldDirection(this.tmp);
     audio.setListener(this.camera.position, fwd);
+    // Inside a vehicle the battle sounds muffled: a closed tank most, an open cockpit or car least.
+    let interior = 0;
+    if (b.playerTank && !(b.playerSoldier && !b.playerSoldier.inVehicle)) interior = this.tankCam === 'third' ? 0.1 : 0.75;
+    else if (b.playerAircraft) interior = this.airCam === 'cockpit' || this.airCam === 'gunner' ? (b.playerAircraft.spec.id === 'pzl_p11c' || b.playerAircraft.spec.id === 'pzl_p7a' ? 0.3 : 0.45) : 0;
+    else if (b.playerVehicle && this.vehCam === 'seat') interior = b.playerVehicle.spec.kind === 'truck' ? 0.4 : 0.1;
+    audio.setInterior(interior);
   }
 
   // -------------------------------------------------------------------------------------------

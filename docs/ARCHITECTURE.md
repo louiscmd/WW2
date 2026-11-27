@@ -39,3 +39,15 @@ Rules for this stage:
 - **No fake online.** Local, LAN and public online play stay clearly separated in the UI, and nothing claims to be online until it really is.
 
 Steam and Epic Online Services don't fit a browser game well. Steam requires a desktop build; EOS has no official browser SDK. They become relevant only if the game is later wrapped as a desktop app (e.g. Electron) for Steam.
+
+
+## Realism overhaul additions
+
+- `game/interact.ts`: one "press F" option at a time, chosen by distance and view direction (crates, vehicles, treating, repairing).
+- `game/events.ts`: event director for timed and conditional battle events (barrages, air raids, radio lines, smoke), used by maps and story missions.
+- `game/campaign.ts`: story-mode missions as scenario overrides plus characters, briefings and dialogue; progress in `campaignSave`.
+- `ai/squad.ts`: squads over `SoldierAI` (contact sharing, bounding fire teams, suppression, regrouping); `ai/convoyAI.ts` for AI drivers.
+- `sim/vehicles.ts` + `entities/vehicle.ts`: wheeled vehicles (drive model, fuel, damage, seats).
+- `ui/tacticalMap.ts`: staff map rendered from terrain data; `ui/preview.ts`: 3D barracks/hangar/garage stage behind the menus.
+- `online/account.ts`: optional Supabase accounts; local saves stay the source of truth when offline, with a newest-wins sync.
+- Battle time scheduling (`Battle.later`) replaces browser timers so pauses and simulation stepping stay consistent.

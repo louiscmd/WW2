@@ -1,6 +1,8 @@
 # Development status
 
-_Last updated: 27 November 2026, end of milestone 1._
+_Last updated: 27 November 2026. Milestone 1 is described below. The realism overhaul that followed
+(performance, terrain, air theatre, spawns, crates, map, vehicles, squads, story mode, customisation,
+accounts, main menu, sound) is tracked feature by feature in [UPGRADE_STATUS.md](UPGRADE_STATUS.md)._
 
 Platform decision: the original brief named Unreal Engine 5. The development machine has no Unreal Engine or Xcode and about 3 GB of free disk space, and the owner chose a **web game** instead. The stack is TypeScript, Three.js (rendering), Vite (dev server and build) and Vitest (tests). The simulation code is engine-independent, so it could be ported if the project ever moves to a native engine.
 
