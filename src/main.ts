@@ -8,14 +8,12 @@ import { quality } from './core/quality';
 import { Faction } from './sim/ballistics';
 import { Battle, DeployChoice } from './game/battle';
 import { PlayerController } from './game/player';
-import { findScenario, ScenarioDef, SCENARIOS } from './game/scenarios';
+import { ScenarioDef, SCENARIOS } from './game/scenarios';
 import { Hud } from './ui/hud';
 import { Ui } from './ui/menus';
-import { World } from './world/world';
-import { buildWesterplatte } from './world/maps';
-import { TERRAINS } from './sim/terrain';
 import type { SupplyCrate } from './entities/crate';
 import { TacticalMap } from './ui/tacticalMap';
+import { account, configured, initAccount } from './online/account';
 import { key } from './core/settings';
 
 type State = 'menu' | 'deploy' | 'playing' | 'paused' | 'ended' | 'crate' | 'map';
@@ -30,8 +28,6 @@ class Game {
   readonly player: PlayerController;
   battle: Battle | null = null;
   state: State = 'menu';
-  private menuWorld: World | null = null;
-  private menuT = 0;
   private last = performance.now();
   private fpsAcc = 0;
   private fpsN = 0;
@@ -69,8 +65,9 @@ class Game {
     });
     this.applySettings();
     this.resize();
-    this.buildMenuWorld();
+    this.ui.accountLine = () => (account.user ? `Online · ${account.username ?? ''}` : configured() ? 'Not signed in' : 'Local profile');
     this.ui.mainMenu();
+    void initAccount();
     requestAnimationFrame(() => this.frame());
   }
 
@@ -79,7 +76,6 @@ class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q.pixelRatioCap) * q.renderScale);
     this.renderer.shadowMap.enabled = q.shadows;
     this.battle?.world.applyQuality();
-    this.menuWorld?.applyQuality();
     audio.setVolume(settings.volume);
     this.resize();
   }
@@ -92,13 +88,6 @@ class Game {
     this.hud.resize(w, h);
   }
 
-  private buildMenuWorld(): void {
-    const sc = findScenario('westerplatte');
-    this.menuWorld = new World(TERRAINS.westerplatte, sc.atmosphere, this.renderer);
-    buildWesterplatte(this.menuWorld);
-    this.renderer.toneMappingExposure = sc.atmosphere.exposure;
-  }
-
   // ------------------------------------------------------------------------------------------
   startMission(sc: ScenarioDef, faction: Faction): void {
     const loading = this.ui.loading(`LOADING ${sc.title.toUpperCase()}...`);
@@ -106,7 +95,6 @@ class Game {
     window.setTimeout(() => {
       this.battle?.dispose();
       this.battle = new Battle(sc, this.renderer);
-      this.menuWorld = null;
       this.faction = faction;
       this.renderer.toneMappingExposure = sc.atmosphere.exposure;
       this.player.reset();
@@ -234,7 +222,6 @@ class Game {
     this.battle?.dispose();
     this.battle = null;
     this.state = 'menu';
-    this.buildMenuWorld();
     this.ui.mainMenu();
   }
 
@@ -262,22 +249,12 @@ class Game {
   private tick(dt: number): void {
     const b = this.battle;
     if (this.state === 'menu' || !b) {
+      // Menus: the 3D barracks / hangar / garage with the player's soldier, aircraft or tank.
       this.hud.clear();
-      if (this.menuWorld) {
-        this.menuT += dt;
-        const t = this.menuT * 0.03;
-        if (this.debugView) {
-          this.camera.position.set(this.debugView[0], this.debugView[1], this.debugView[2]);
-          this.camera.lookAt(this.debugView[3], this.debugView[4], this.debugView[5]);
-        } else {
-          this.camera.position.set(220 + Math.cos(t) * 260, 38, 260 + Math.sin(t) * 160);
-          this.camera.lookAt(new Vector3(0, 6, 120));
-        }
-        this.camera.fov = 60;
-        this.camera.updateProjectionMatrix();
-        this.menuWorld.update(dt, this.camera.position, new Vector3(60, 0, 180), this.camera.far);
-        this.renderer.render(this.menuWorld.scene, this.camera);
-      }
+      const st = this.ui.stage;
+      st.update(dt, this.camera.aspect);
+      this.renderer.toneMappingExposure = st.exposure;
+      this.renderer.render(st.scene, st.camera);
       return;
     }
     if (this.state === 'playing' && this.input.rawPressed('Escape')) this.pause();

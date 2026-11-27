@@ -3,12 +3,12 @@
 import { Vector3, WebGLRenderer } from 'three';
 import { audio, EngineHandle } from '../core/audio';
 import { Rng } from '../core/math';
-import { profile, saveProfile, settings } from '../core/settings';
+import { customization, profile, saveProfile, settings, SoldierLook } from '../core/settings';
 import { aiDensity } from '../core/quality';
 import { Faction, factionName, opponent } from '../sim/ballistics';
 import { AIRCRAFT, findAircraft, isBomber } from '../sim/flight';
 import { findTank } from '../sim/armor';
-import { InfantryClass } from '../sim/infantry';
+import { crateOptions, findWeapon, InfantryClass } from '../sim/infantry';
 import { Mission } from '../sim/objectives';
 import { COUNTRYSIDE, TERRAINS } from '../sim/terrain';
 import { AircraftAI, TankAI } from '../ai/vehicleAI';
@@ -373,9 +373,9 @@ export class Battle implements BattleContext {
     return Math.atan2(-(to.x - from.x), -(to.z - from.z));
   }
 
-  spawnSoldier(f: Faction, cls: InfantryClass, at?: Vector3, spawnId?: string): Soldier {
+  spawnSoldier(f: Faction, cls: InfantryClass, at?: Vector3, spawnId?: string, look?: SoldierLook): Soldier {
     const names = f === Faction.Poland ? POLISH_NAMES : GERMAN_NAMES;
-    const s = new Soldier(f, cls, `${this.rng.pick(names)}`);
+    const s = new Soldier(f, cls, `${this.rng.pick(names)}`, look);
     const p = at ?? this.spawnPoint(f, spawnId);
     const target = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
     s.spawnAt(p.x, p.y, p.z, this.faceToward(p, target));
@@ -477,8 +477,8 @@ export class Battle implements BattleContext {
     }
   }
 
-  private spawnTank(f: Faction, id: string, at: Vector3, yaw: number, ai: boolean): Tank {
-    const t = new Tank(findTank(id), f);
+  private spawnTank(f: Faction, id: string, at: Vector3, yaw: number, ai: boolean, camo = 0): Tank {
+    const t = new Tank(findTank(id), f, camo);
     t.place(at.x, at.z, yaw, this);
     t.autoRange = true;
     this.world.scene.add(t.model);
@@ -494,7 +494,8 @@ export class Battle implements BattleContext {
   }
 
   spawnAircraft(f: Faction, id: string, ai: boolean, role: 'fighter' | 'escort' | 'bomber', pos: Vector3, heading: number, speed: number): Aircraft {
-    const a = new Aircraft(findAircraft(id), f);
+    // AI aircraft wear the standard scheme; the player's uses the hangar choice.
+    const a = new Aircraft(findAircraft(id), f, ai ? 0 : undefined);
     if (speed > 0) a.placeInAir(pos, heading, speed);
     else a.placeOnGround(new Vector3(pos.x, this.world.heightAt(pos.x, pos.z), pos.z), heading);
     a.debris = this.debris;
@@ -816,6 +817,8 @@ export class Battle implements BattleContext {
         a.controls.brakes = 1;
         this.say('Ground crew', 'Chocks away. Press I to start the engine, then open the throttle.');
       }
+      const lo = customization.aircraftLoadout?.[id];
+      if (lo) a.applyLoadout(lo.fuel, lo.bombs);
       a.playerSeat = 0;
       a.name = `${profile.callsign} (${a.spec.name})`;
       this.playerAircraft = a;
@@ -826,7 +829,8 @@ export class Battle implements BattleContext {
     if (sc.mode === 'tank' && choice.vehicle) {
       const p = this.spawnPoint(choice.faction, choice.spawnId);
       const target = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
-      const t = this.spawnTank(choice.faction, choice.vehicle, p, this.faceToward(p, target), false);
+      const t = this.spawnTank(choice.faction, choice.vehicle, p, this.faceToward(p, target), false, customization.tankCamo[choice.vehicle] ?? 0);
+      t.applyAmmoMix(customization.tankAmmo?.[choice.vehicle] ?? 0);
       t.playerControlled = true;
       t.name = `${profile.callsign} (${t.spec.name})`;
       t.autoRange = settings.realismOptions.autoRange;
@@ -834,8 +838,13 @@ export class Battle implements BattleContext {
       this.startEngine('tank');
       return;
     }
-    const s = this.spawnSoldier(choice.faction, choice.cls, undefined, choice.spawnId);
+    const s = this.spawnSoldier(choice.faction, choice.cls, undefined, choice.spawnId, structuredClone(customization.soldier[choice.faction] ?? undefined));
     s.isPlayer = true;
+    // Preferred weapon from the customisation screen, if this class may carry it.
+    const pref = customization.weapons?.[`${choice.faction}:${choice.cls}`];
+    if (pref && crateOptions(choice.faction, choice.cls).primary.includes(pref) && pref !== s.weapon.spec.id) {
+      s.equip({ ...s.currentEquipment(), primary: pref, ammo: findWeapon(pref).munition });
+    }
     s.name = profile.callsign;
     this.playerSoldier = s;
     // AI of the same faction near the player form a squad led by a player squad leader.

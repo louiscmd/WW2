@@ -7,6 +7,7 @@ import { clamp, lerp } from '../core/math';
 import type { WeaponSpec } from '../sim/infantry';
 import { Faction } from '../sim/ballistics';
 import { mat, PALETTE } from '../world/assets';
+import { FACES, pickIndex, UNIFORMS } from '../sim/uniforms';
 import type { Soldier } from '../entities/soldier';
 
 export class ViewModel {
@@ -43,8 +44,8 @@ export class ViewModel {
 
   private buildItem(slot: number, s: Soldier): void {
     this.item.clear();
-    const skin = mat(PALETTE.skin);
-    const sleeve = mat(s.faction === Faction.Poland ? PALETTE.plUniform : PALETTE.deUniform);
+    const skin = mat(pickIndex(FACES, s.look.face).skin);
+    const sleeve = mat(pickIndex(UNIFORMS[s.faction], s.look.uniform).color);
     const add = (geo: BoxGeometry | CylinderGeometry, m: ReturnType<typeof mat>, x: number, y: number, z: number, rx = 0, rz = 0): Mesh => {
       const mesh = new Mesh(geo, m);
       mesh.position.set(x, y, z);
@@ -84,13 +85,14 @@ export class ViewModel {
     }
   }
 
-  private build(spec: WeaponSpec, faction: Faction): void {
+  private build(spec: WeaponSpec, faction: Faction, uniformColor: number, skinColor: number): void {
     this.gun.clear();
     this.bolt.clear();
     const wood = mat(PALETTE.wood, { roughness: 0.6 });
     const steel = mat(0x2a2b2d, { metalness: 0.75, roughness: 0.35 });
-    const skin = mat(PALETTE.skin);
-    const sleeve = mat(faction === Faction.Poland ? PALETTE.plUniform : PALETTE.deUniform);
+    const skin = mat(skinColor);
+    const sleeve = mat(uniformColor);
+    void faction;
     const box = (w: number, h: number, d: number, m: typeof wood, x: number, y: number, z: number, parent: Object3D = this.gun): Mesh => {
       const mesh = new Mesh(new BoxGeometry(w, h, d), m);
       mesh.position.set(x, y, z);
@@ -158,10 +160,12 @@ export class ViewModel {
 
   update(dt: number, s: Soldier, aspect: number, fov: number): void {
     const w = s.weapon;
-    const key = w.spec.id + s.faction;
+    const uni = pickIndex(UNIFORMS[s.faction], s.look.uniform).color;
+    const skinC = pickIndex(FACES, s.look.face).skin;
+    const key = `${w.spec.id}${s.faction}:${uni}:${skinC}`;
     if (key !== this.specId) {
       this.specId = key;
-      this.build(w.spec, s.faction);
+      this.build(w.spec, s.faction, uni, skinC);
     }
     const itemKey = `${s.slot}:${s.grenadeId}:${s.repairKits > 0}:${s.faction}`;
     if (!s.weaponInHand && itemKey !== this.itemKey) {

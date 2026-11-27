@@ -296,6 +296,15 @@ export class Aircraft implements Combatant {
 
   private readonly bombMeshes: Mesh[] = [];
 
+  /** Loadout chosen in the hangar: fuel fraction and bombs (mass changes the flight model). */
+  applyLoadout(fuel: number, bombs: boolean): void {
+    this.state.fuelKg = this.spec.fuelKg * Math.max(0.3, Math.min(1, fuel));
+    if (!bombs) {
+      this.state.bombsRemaining = this.state.bombsRemaining.map(() => 0);
+      for (const m of this.bombMeshes) m.visible = false;
+    }
+  }
+
   private addProp(parent: Object3D, x: number, y: number, z: number, radius: number): void {
     const hub = new Group();
     hub.position.set(x, y, z);

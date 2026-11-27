@@ -4,7 +4,8 @@ import {
   BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SphereGeometry, Vector3,
 } from 'three';
 import { audio, ShotKind } from '../core/audio';
-import { settings } from '../core/settings';
+import { settings, SoldierLook } from '../core/settings';
+import { FACES, HEADGEAR, pickIndex, UNIFORMS } from '../sim/uniforms';
 import { clamp, DEG, GRAVITY, lerp } from '../core/math';
 import { blastDamage, Faction, findMunition, impactDamage, Munition, penetrateMaterial } from '../sim/ballistics';
 import {
@@ -62,7 +63,28 @@ const geo = {
   stock: new BoxGeometry(0.06, 0.09, 0.75),
   barrel: new CylinderGeometry(0.012, 0.012, 0.5, 6).rotateX(Math.PI / 2),
   pack: new BoxGeometry(0.34, 0.36, 0.14),
+  bag: new BoxGeometry(0.17, 0.2, 0.09),
+  canister: new CylinderGeometry(0.055, 0.055, 0.26, 10),
+  cross: new BoxGeometry(0.07, 0.07, 0.01),
+  coat: new BoxGeometry(0.5, 0.5, 0.32).translate(0, -0.25, 0),
+  moustache: new BoxGeometry(0.09, 0.02, 0.02),
+  capBand: new CylinderGeometry(0.12, 0.12, 0.08, 12),
+  capTop: new BoxGeometry(0.24, 0.05, 0.24),
+  visor: new BoxGeometry(0.16, 0.02, 0.08),
+  sideCap: new BoxGeometry(0.11, 0.09, 0.25),
+  leaf: new BoxGeometry(0.09, 0.03, 0.06),
 };
+
+/** Varied but mostly regulation appearance for AI soldiers. */
+export function randomLook(rng: () => number = Math.random): SoldierLook {
+  const r = rng();
+  return {
+    uniform: r < 0.75 ? 0 : r < 0.95 ? 1 : 2,
+    headgear: rng() < 0.12 ? 1 : rng() < 0.05 ? 2 : 0,
+    equipment: { pack: rng() < 0.8, breadBag: true, gasMask: rng() < 0.9, medBag: false },
+    face: Math.floor(rng() * FACES.length),
+  };
+}
 
 class SoldierModel {
   readonly root = new Group();
@@ -75,11 +97,14 @@ class SoldierModel {
   readonly gun = new Group();
   private phase = 0;
 
-  constructor(faction: Faction, gunLength: number) {
+  constructor(faction: Faction, gunLength: number, look: SoldierLook) {
     const pl = faction === Faction.Poland;
-    const uniform = mat(pl ? PALETTE.plUniform : PALETTE.deUniform);
+    const uni = pickIndex(UNIFORMS[faction], look.uniform);
+    const hg = pickIndex(HEADGEAR[faction], look.headgear);
+    const face = pickIndex(FACES, look.face);
+    const uniform = mat(uni.color);
     const helmet = mat(pl ? PALETTE.plHelmet : PALETTE.deHelmet, { roughness: 0.6, metalness: 0.2 });
-    const skin = mat(PALETTE.skin);
+    const skin = mat(face.skin);
     const boots = mat(PALETTE.boots);
     const leather = mat(PALETTE.leather);
     const wood = mat(PALETTE.wood);
@@ -108,14 +133,39 @@ class SoldierModel {
     add(this.upper, geo.torso, uniform, 0, 0.3, 0);
     add(this.upper, geo.belt, leather, 0, 0.02, 0);
     for (const px of [-0.15, -0.05, 0.05, 0.15]) add(this.upper, geo.pouch, leather, px, 0.06, -0.16);
-    add(this.upper, geo.pack, pl ? mat(0x5a5634) : mat(0x4c4a3a), 0, 0.36, 0.2);
+    const eq = look.equipment;
+    if (eq.pack) add(this.upper, geo.pack, pl ? mat(0x5a5634) : mat(0x4c4a3a), 0, 0.36, 0.2);
+    if (eq.breadBag) add(this.upper, geo.bag, pl ? mat(0x6e6a48) : mat(0x6a6a58), -0.25, -0.04, 0.06);
+    if (eq.gasMask) {
+      if (pl) add(this.upper, geo.bag, mat(0x5c5a3c), 0.25, -0.02, 0.05);
+      else add(this.upper, geo.canister, mat(0x4e5548, { metalness: 0.4 }), 0.12, 0.0, 0.17);
+    }
+    if (eq.medBag) {
+      add(this.upper, geo.bag, mat(0xd8d2c2), -0.25, 0.1, -0.02);
+      add(this.upper, geo.cross, mat(0xb3262b), -0.25, 0.1, -0.075);
+    }
+    if (uni.coat) add(this.hips, geo.coat, uniform, 0, 0.06, 0.02);
     add(this.upper, geo.head, skin, 0, 0.72, 0);
-    if (pl) {
+    if (face.moustache) add(this.upper, geo.moustache, mat(0x3a2c20), 0, 0.68, -0.11);
+    if (hg.kind === 'helmetPL') {
       add(this.upper, geo.domePL, helmet, 0, 0.75, 0);
       add(this.upper, geo.brimPL, helmet, 0, 0.75, 0);
-    } else {
+    } else if (hg.kind === 'helmetDE') {
       add(this.upper, geo.domeDE, helmet, 0, 0.76, 0);
       add(this.upper, geo.skirtDE, helmet, 0, 0.73, 0.01);
+    } else if (hg.kind === 'capPL') {
+      add(this.upper, geo.capBand, uniform, 0, 0.8, 0);
+      add(this.upper, geo.capTop, uniform, 0, 0.86, 0).rotation.y = Math.PI / 4;
+      add(this.upper, geo.visor, mat(0x2a241c), 0, 0.79, -0.12);
+    } else {
+      add(this.upper, geo.sideCap, uniform, 0, 0.83, 0.01);
+    }
+    if (hg.foliage) {
+      const leaf = mat(0x4f5f2e, { roughness: 1 });
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        add(this.upper, geo.leaf, leaf, Math.cos(a) * 0.13, 0.82 + (i % 2) * 0.04, Math.sin(a) * 0.13).rotation.set(i, i * 2, 0);
+      }
     }
     const mkArm = (x: number): Object3D => {
       const o = new Object3D();
@@ -143,6 +193,18 @@ class SoldierModel {
       barrel.scale.z = len / 1.1;
       barrel.position.z = -0.35 * (len / 1.1) - 0.2;
     }
+  }
+
+  /** "Order arms": standing at ease, rifle upright at the right side (menus). */
+  restPose(): void {
+    this.hips.position.y = 0.92;
+    this.legL.rotation.set(0, 0, 0.03);
+    this.legR.rotation.set(0, 0, -0.03);
+    this.upper.rotation.set(0, 0, 0);
+    this.armR.rotation.set(0.05, 0, 0.12);
+    this.armL.rotation.set(0.02, 0, -0.08);
+    this.gun.rotation.set(Math.PI / 2, 0, 0);
+    this.gun.position.set(0.36, -0.42, -0.1);
   }
 
   animate(dt: number, speed: number, stance: Stance, aimPitch: number, alive: boolean, deathT: number, sprint: boolean): void {
@@ -220,13 +282,14 @@ export class Soldier implements Combatant {
   lastDamageDir = new Vector3();
   inVehicle = false;
   readonly model: SoldierModel;
+  readonly look: SoldierLook;
   readonly center = new Vector3();
   readonly boundRadius = 1.1;
   /** Recoil applied to the view (player) or aim (AI), decays each frame. */
   recoil = 0;
   private triggerHeldLast = false;
 
-  constructor(faction: Faction, cls: InfantryClass, name?: string) {
+  constructor(faction: Faction, cls: InfantryClass, name?: string, look?: SoldierLook) {
     this.faction = faction;
     this.cls = cls;
     this.loadout = findLoadout(faction, cls);
@@ -241,7 +304,9 @@ export class Soldier implements Combatant {
     this.grenadeId = opts.grenades[0];
     this.grenades = Math.min(2, opts.maxGrenades);
     this.binoculars = opts.binoculars;
-    this.model = new SoldierModel(faction, this.weapons[0].spec.lengthM);
+    this.look = look ?? randomLook();
+    if (cls === InfantryClass.Medic && !look) this.look.equipment.medBag = true;
+    this.model = new SoldierModel(faction, this.weapons[0].spec.lengthM, this.look);
   }
 
   get weapon(): WeaponState {

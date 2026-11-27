@@ -10,6 +10,7 @@ import {
 } from '../sim/armor';
 import { findWeapon, WeaponSpec } from '../sim/infantry';
 import { mat, tankCrossMaterial } from '../world/assets';
+import { tankScheme } from '../world/liveries';
 import type { Soldier } from './soldier';
 import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
 import { HitBox, rayBoxes } from './vehicleUtil';
@@ -64,8 +65,12 @@ export class Tank implements Combatant {
   private recoilAnim = 0;
   private readonly zeroCache = new Map<string, number>();
 
-  constructor(spec: TankSpec, faction: Faction) {
+  /** Camouflage scheme index (liveries.ts). */
+  readonly camo: number;
+
+  constructor(spec: TankSpec, faction: Faction, camo = 0) {
     this.spec = spec;
+    this.camo = camo;
     this.faction = faction;
     this.name = spec.name;
     this.damage = newTankDamage(spec);
@@ -92,7 +97,7 @@ export class Tank implements Combatant {
   private buildModel(): void {
     const s = this.spec;
     const W = s.width, L = s.length;
-    const body = mat(s.color, { roughness: 0.75, metalness: 0.25 });
+    const body = tankScheme(s, this.camo).material;
     const dark = mat(0x26241f, { roughness: 0.9 });
     const steel = mat(0x3a3b3a, { metalness: 0.6, roughness: 0.5 });
     const add = (parent: Object3D, m: Mesh): Mesh => {
@@ -341,6 +346,15 @@ export class Tank implements Combatant {
     dir.normalize();
     ctx.fire({ origin, velocity: dir.multiplyScalar(this.mg.muzzleVelocity), munition: this.mgMunition, source: this, tracer: this.mgAmmo % 4 === 0, ignore: [this] });
     audio.shot('mg', origin);
+  }
+
+  /** Ammunition mix chosen in the garage: 0 standard, 1 more AP, 2 more HE (30 % shifted). */
+  applyAmmoMix(mix: number): void {
+    if (this.ammo.length < 2 || !mix) return;
+    const from = mix === 1 ? 1 : 0, to = mix === 1 ? 0 : 1;
+    const n = Math.round(this.ammo[from] * 0.3);
+    this.ammo[from] -= n;
+    this.ammo[to] += n;
   }
 
   repair(amount: number): boolean {

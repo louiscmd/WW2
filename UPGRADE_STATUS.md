@@ -111,6 +111,35 @@ Conclusions:
 | Mission variety | Partial | Missions reuse the capture/hold/protect objective types. No mission-specific cutscenes or voice acting (text radio only). |
 | Performance note | Needs testing | Warsaw: about 770k triangles and 1 100 draw calls from a street view on the M4 (soldier and vehicle models are many small meshes; merging them is a planned optimisation). |
 
-## Priority 5, Parts 13 to 15
+## Part 13: barracks, hangar, garage and customisation
 
-Not started yet in this checkpoint. Tracked in later sections as they are implemented.
+| Feature | Status | Notes |
+|---|---|---|
+| 3D previews | Implemented / Needs assets | Barracks room (bunks, rifle rack, lamp), aircraft hangar (arched roof, daylight), vehicle garage (brick, workbench, drums). Drag to rotate, wheel to zoom, slow turntable when idle. Same model classes as in battle. |
+| Soldier customisation | Implemented | Per side: class, preferred weapon (only weapons the class may carry), uniform (field uniform, faded, greatcoat), headgear (helmet, helmet with foliage, field cap: rogatywka wz. 37 or Feldmütze M34), face, equipment (backpack, bread bag, gas mask, medical bag). Verified that the deployed soldier carries the chosen weapon and wears the chosen headgear; first-person sleeves follow the uniform. AI soldiers get varied, mostly regulation looks. |
+| Aircraft customisation | Implemented | Paint scheme (Polish 1939 standard or weathered, German RLM 70/71 splinter or RLM 70), fuel load 30-100 %, bombs on or off; take-off mass and wing loading shown and used by the flight model (verified: half fuel, no bombs on the PZL.23B). |
+| Tank customisation | Implemented | Camouflage (Polish 1936 three-tone or khaki, German grey-and-brown or grey) on the real model; ammunition mix standard, more AP or more HE (verified on the 7TP). |
+| Specifications | Implemented | The aircraft, armour and weapon tables moved to Customization > Specifications. |
+
+## Part 14: online accounts (Supabase)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Database schema | Implemented / Needs testing | `supabase/schema.sql`: profiles (username, public statistics), player_data (cloud saves), friendships, parties, party_members, all with row-level security; sign-up trigger creates the profile. Not yet run against a real project. |
+| Registration, login, logout, password reset | Needs your Supabase project | Client code and screens are written and the form was checked against an unreachable placeholder server (errors are shown). Real sign-up and sign-in have not been tested because the project URL and public key are not set. |
+| Cloud saves with local sync | Needs your Supabase project | Settings, key bindings, profile, customisation and campaign progress; the newer copy wins after sign-in, later changes upload after 2.5 s. |
+| Friends and parties | Needs your Supabase project | Friend requests by username, accept, remove, friends' statistics. Parties: tables only, used once multiplayer exists. |
+| Without configuration | Implemented | The profile screen says accounts are not set up and keeps everything local. No fake login. |
+| Credentials | Implemented | Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (public key) from environment variables; `.env*` files are git-ignored; no service-role key anywhere. Setup steps in `docs/ONLINE.md`. |
+
+## Part 15: main menu
+
+| Feature | Status | Notes |
+|---|---|---|
+| New main menu | Implemented | STORY MODE, MULTIPLAYER, INFANTRY, AIRCRAFT, TANKS, CUSTOMIZATION, PLAYER PROFILE, SETTINGS. |
+| 3D soldier or aircraft | Implemented | The landing page shows your customised soldier at ease in the barracks (or your aircraft in the hangar, or your tank in the garage: "Show on the main menu" in Customization), with your name, account state and statistics at the top. |
+| Multiplayer | Not implemented | The screen says so plainly. |
+
+## Priority 5
+
+Not started yet in this checkpoint.

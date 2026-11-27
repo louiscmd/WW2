@@ -1,8 +1,13 @@
 // DOM menus: main menu (with all sections), briefing, deploy (faction/class/vehicle), pause and end screens.
 import { audio } from '../core/audio';
 import {
-  Action, ACTION_GROUPS, ACTION_LABELS, applyRealismPreset, bindingConflicts, codeName, DEFAULT_BINDINGS, key, profile, REALISM_PRESETS, saveProfile, saveSettings, settings,
+  Action, ACTION_GROUPS, ACTION_LABELS, applyRealismPreset, bindingConflicts, codeName, customization, DEFAULT_BINDINGS, key, profile, REALISM_PRESETS,
+  saveCustomization, saveProfile, saveSettings, settings,
 } from '../core/settings';
+import { PreviewStage } from './preview';
+import { acceptFriend, account, addFriend, configured, listFriends, login, logout, register, removeFriend, resetPassword, syncNow } from '../online/account';
+import { FACES, HEADGEAR, UNIFORMS } from '../sim/uniforms';
+import { AIRCRAFT_SCHEMES, TANK_SCHEMES } from '../world/liveries';
 import { Faction, factionName, findMunition, opponent } from '../sim/ballistics';
 import { TANKS } from '../sim/armor';
 import { AIRCRAFT, aeroFor, findAircraft, isBomber } from '../sim/flight';
@@ -24,7 +29,7 @@ export interface UiActions {
   settingsChanged(): void;
 }
 
-type Section = 'story' | 'play' | 'aircraft' | 'infantry' | 'tanks' | 'multiplayer' | 'missions' | 'vehicles' | 'settings' | 'profile';
+type Section = 'customization' | 'story' | 'play' | 'aircraft' | 'infantry' | 'tanks' | 'multiplayer' | 'missions' | 'vehicles' | 'settings' | 'profile';
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -32,6 +37,8 @@ export class Ui {
   private readonly root: HTMLElement;
   private readonly act: UiActions;
   private screen: HTMLElement | null = null;
+  /** 3D barracks / hangar / garage rendered behind the menus. */
+  readonly stage = new PreviewStage();
 
   constructor(root: HTMLElement, actions: UiActions) {
     this.root = root;
@@ -67,22 +74,161 @@ export class Ui {
   }
 
   // ------------------------------------------------------------------------------------------
-  mainMenu(section: Section = 'story'): void {
+  /**
+   * Main menu. Without a section: the landing page, with the player's soldier (or aircraft or tank)
+   * standing in the 3D barracks (hangar, garage) to the right, and the player name at the top.
+   */
+  mainMenu(section?: Section): void {
+    if (section === 'customization') {
+      this.customization();
+      return;
+    }
     const items: [Section, string][] = [
-      ['story', 'STORY MODE'], ['play', 'PLAY'], ['aircraft', 'AIRCRAFT'], ['infantry', 'INFANTRY'], ['tanks', 'TANKS'], ['multiplayer', 'MULTIPLAYER'],
-      ['missions', 'MISSIONS'], ['vehicles', 'VEHICLES'], ['settings', 'SETTINGS'], ['profile', 'PROFILE'],
+      ['story', 'STORY MODE'], ['multiplayer', 'MULTIPLAYER'], ['infantry', 'INFANTRY'], ['aircraft', 'AIRCRAFT'], ['tanks', 'TANKS'],
+      ['customization', 'CUSTOMIZATION'], ['profile', 'PLAYER PROFILE'], ['settings', 'SETTINGS'],
     ];
+    const landing = !section;
+    const won = profile.missionsWon, kills = profile.kills;
     const el = this.mount(`
-      <div class="menu-wrap">
+      <div class="menu-wrap ${landing ? 'landing' : ''}">
         <div>
           <div class="brand"><h1>WORLD WAR II<span>POLAND 1939</span></h1><p>Wrzesień 1939 · Infantry · Air · Armour</p></div>
           <nav class="main">${items.map(([k, l]) => `<button data-s="${k}" class="${k === section ? 'active' : ''}">${l}</button>`).join('')}</nav>
         </div>
-        <section class="panel" id="panel"></section>
-      </div>`);
+        ${landing ? `<div class="stage-area" id="stage"><div class="userbox"><div class="callsign">${esc(profile.callsign)}</div><div class="muted">${this.accountLine()} · ${kills} kills · ${won} missions won</div></div>
+          <div class="stage-hint muted">Drag to rotate · wheel to zoom · change the look in Customization</div></div>` : '<section class="panel" id="panel"></section>'}
+      </div>`, landing ? 'screen clear' : 'screen');
     el.querySelectorAll<HTMLButtonElement>('nav.main button').forEach((b) => b.addEventListener('click', () => this.mainMenu(b.dataset.s as Section)));
-    const panel = el.querySelector<HTMLElement>('#panel')!;
-    this.section(panel, section);
+    this.showcase(landing ? 0.32 : 0);
+    if (landing) this.stage.attach(el.querySelector<HTMLElement>('#stage')!);
+    else this.section(el.querySelector<HTMLElement>('#panel')!, section);
+  }
+
+  /** One line about the online account (filled in by the accounts module). */
+  accountLine: () => string = () => 'Local profile';
+
+  /** Puts the chosen showcase subject on the 3D stage. */
+  private showcase(shift: number): void {
+    const c = customization;
+    this.stage.detach();
+    this.stage.shift = shift;
+    if (c.showcase === 'aircraft') this.stage.showAircraft(c.aircraft, findAircraft(c.aircraft).side);
+    else if (c.showcase === 'tank') this.stage.showTank(c.tank, TANKS.find((t) => t.id === c.tank)?.side ?? Faction.Poland);
+    else this.stage.showSoldier(c.faction as Faction, c.infantryClass as InfantryClass);
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Customization: barracks, hangar and garage
+  // ------------------------------------------------------------------------------------------
+  customization(tab: 'soldier' | 'aircraft' | 'tank' | 'specs' = 'soldier'): void {
+    const c = customization;
+    const faction = c.faction as Faction;
+    const opt = (key: string, label: string, sel: boolean, note = ''): string =>
+      `<button class="opt ${sel ? 'selected' : ''}" data-k="${key}" title="${esc(note)}"><span>${esc(label)}</span>${note ? `<small>${esc(note)}</small>` : ''}</button>`;
+    let body = '';
+    if (tab === 'soldier') {
+      const cls = c.infantryClass as InfantryClass;
+      const look = c.soldier[faction];
+      const weapons = crateOptions(faction, cls).primary;
+      const curW = c.weapons?.[`${faction}:${cls}`] ?? findLoadout(faction, cls).primary;
+      body = `
+        <h3>Class</h3><div class="opts">${INFANTRY_CLASSES.map((k) => opt(`cls:${k}`, CLASS_NAMES[k], k === cls)).join('')}</div>
+        <h3>Weapon</h3><div class="opts">${weapons.map((w) => opt(`wpn:${w}`, findWeapon(w).name, w === curW, `${findWeapon(w).muzzleVelocity} m/s · ${findWeapon(w).weightKg} kg`)).join('')}</div>
+        <h3>Uniform</h3><div class="opts">${UNIFORMS[faction].map((u, i) => opt(`uni:${i}`, u.name, i === look.uniform, u.note)).join('')}</div>
+        <h3>Headgear</h3><div class="opts">${HEADGEAR[faction].map((h, i) => opt(`hg:${i}`, h.name, i === look.headgear, h.note)).join('')}</div>
+        <h3>Face</h3><div class="opts">${FACES.map((f, i) => opt(`face:${i}`, f.name, i === look.face)).join('')}</div>
+        <h3>Equipment</h3><div class="opts">${(['pack', 'breadBag', 'gasMask', 'medBag'] as const).map((k) => opt(`eq:${k}`, { pack: 'Backpack', breadBag: 'Bread bag', gasMask: 'Gas mask', medBag: 'Medical bag' }[k], look.equipment[k])).join('')}</div>`;
+    } else if (tab === 'aircraft') {
+      const list = AIRCRAFT.filter((a) => Battle.aircraftChoices(faction).includes(a.id));
+      if (!list.some((a) => a.id === c.aircraft)) c.aircraft = list[0].id;
+      const a = findAircraft(c.aircraft);
+      const paint = c.aircraftPaint[a.id] ?? 0;
+      const lo = c.aircraftLoadout?.[a.id] ?? { fuel: 1, bombs: true };
+      const bombKg = a.bombs.reduce((s2, b) => s2 + findMunition(b.munition).massKg * b.count, 0);
+      const mass = a.emptyMass + aeroFor(a).payloadFixedKg + a.fuelKg * lo.fuel + (lo.bombs ? bombKg : 0);
+      body = `
+        <h3>Aircraft</h3><div class="opts">${list.map((x) => opt(`air:${x.id}`, x.name, x.id === a.id, `${x.maxSpeedKmh} km/h`)).join('')}</div>
+        <h3>Paint scheme</h3><div class="opts">${AIRCRAFT_SCHEMES[faction].map((p, i) => opt(`paint:${i}`, p.name, i === paint, p.note)).join('')}</div>
+        <h3>Loadout</h3>
+        <div class="form"><label for="fuel">Fuel ${Math.round(lo.fuel * 100)} %</label><input id="fuel" type="range" min="0.3" max="1" step="0.05" value="${lo.fuel}"></div>
+        ${a.bombs.length ? `<div class="opts">${opt('bombs:1', `Bombs (${Math.round(bombKg)} kg)`, lo.bombs)}${opt('bombs:0', 'No bombs', !lo.bombs)}</div>` : ''}
+        <p class="muted small">Take-off mass ${Math.round(mass)} kg · wing loading ${Math.round(mass / a.wingArea)} kg/m². Less fuel and no bombs climb and turn better; the flight model uses this mass.</p>`;
+    } else if (tab === 'tank') {
+      const list = TANKS.filter((t) => t.side === faction);
+      if (!list.some((t) => t.id === c.tank)) c.tank = list[0].id;
+      const t = TANKS.find((x) => x.id === c.tank)!;
+      const camo = c.tankCamo[t.id] ?? 0;
+      const mix = c.tankAmmo?.[t.id] ?? 0;
+      body = `
+        <h3>Vehicle</h3><div class="opts">${list.map((x) => opt(`tank:${x.id}`, x.name, x.id === t.id, `${x.massT} t · ${x.armor.hullFront} mm`)).join('')}</div>
+        <h3>Camouflage</h3><div class="opts">${TANK_SCHEMES[faction].map((p, i) => opt(`camo:${i}`, p.name, i === camo, p.note)).join('')}</div>
+        ${t.ammo.length >= 2 ? `<h3>Ammunition</h3><div class="opts">${['Standard', 'More armour-piercing', 'More high-explosive'].map((n, i) => opt(`mix:${i}`, n, i === mix)).join('')}</div>
+        <p class="muted small">${t.ammo.map((x) => `${esc(findMunition(x.munition).name)} × ${x.count}`).join(' · ')} (standard). The mix moves 30 % between the two.</p>` : '<p class="muted small">Machine-gun armed: no ammunition choice.</p>'}`;
+    } else {
+      body = '<div id="specs"></div>';
+    }
+    const el = this.mount(`
+      <div class="custom">
+        <div class="custom-panel">
+          <div class="row" style="margin:0 0 10px;justify-content:space-between"><h2 style="margin:0">Customization</h2><button class="btn secondary" id="back">Back</button></div>
+          <div class="tabs">${(['soldier', 'aircraft', 'tank', 'specs'] as const).map((t) => `<button class="tab ${t === tab ? 'active' : ''}" data-tab="${t}">${{ soldier: 'Barracks', aircraft: 'Hangar', tank: 'Garage', specs: 'Specifications' }[t]}</button>`).join('')}</div>
+          ${tab !== 'specs' ? `<div class="faction-pick" style="margin:8px 0">${[Faction.Poland, Faction.Germany].map((f) => `<button class="card ${f === faction ? 'selected' : ''}" data-f="${f}"><div class="k">${f === Faction.Poland ? 'WOJSKO POLSKIE' : 'WEHRMACHT'}</div></button>`).join('')}</div>` : ''}
+          ${body}
+          ${tab !== 'specs' ? `<div class="row"><button class="btn secondary" id="showcase">${c.showcase === (tab === 'tank' ? 'tank' : tab) ? 'Shown on the main menu' : 'Show on the main menu'}</button></div>` : ''}
+          <p class="muted small">Your choices are saved and used in battle: the soldier you deploy, the aircraft you fly and the tank you command look and carry exactly this.</p>
+        </div>
+        <div class="stage-area" id="stage"><div class="stage-hint muted">Drag to rotate · wheel to zoom</div></div>
+      </div>`, tab === 'specs' ? 'screen' : 'screen clear');
+    const save = (): void => {
+      saveCustomization();
+      this.customization(tab);
+    };
+    el.querySelector('#back')!.addEventListener('click', () => this.mainMenu());
+    el.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => this.customization(b.dataset.tab as typeof tab)));
+    el.querySelectorAll<HTMLButtonElement>('[data-f]').forEach((b) => b.addEventListener('click', () => {
+      c.faction = Number(b.dataset.f);
+      save();
+    }));
+    el.querySelector('#showcase')?.addEventListener('click', () => {
+      c.showcase = tab === 'tank' ? 'tank' : tab === 'aircraft' ? 'aircraft' : 'soldier';
+      save();
+    });
+    el.querySelectorAll<HTMLButtonElement>('[data-k]').forEach((b) => b.addEventListener('click', () => {
+      const [k, v] = b.dataset.k!.split(':');
+      const look = c.soldier[faction];
+      c.weapons ??= {};
+      c.aircraftLoadout ??= {};
+      c.tankAmmo ??= {};
+      if (k === 'cls') c.infantryClass = Number(v);
+      else if (k === 'wpn') c.weapons[`${faction}:${c.infantryClass}`] = v;
+      else if (k === 'uni') look.uniform = Number(v);
+      else if (k === 'hg') look.headgear = Number(v);
+      else if (k === 'face') look.face = Number(v);
+      else if (k === 'eq') look.equipment[v as 'pack'] = !look.equipment[v as 'pack'];
+      else if (k === 'air') c.aircraft = v;
+      else if (k === 'paint') c.aircraftPaint[c.aircraft] = Number(v);
+      else if (k === 'bombs') c.aircraftLoadout[c.aircraft] = { ...(c.aircraftLoadout[c.aircraft] ?? { fuel: 1, bombs: true }), bombs: v === '1' };
+      else if (k === 'tank') c.tank = v;
+      else if (k === 'camo') c.tankCamo[c.tank] = Number(v);
+      else if (k === 'mix') c.tankAmmo[c.tank] = Number(v);
+      save();
+    }));
+    el.querySelector<HTMLInputElement>('#fuel')?.addEventListener('change', (e) => {
+      c.aircraftLoadout ??= {};
+      c.aircraftLoadout[c.aircraft] = { ...(c.aircraftLoadout[c.aircraft] ?? { fuel: 1, bombs: true }), fuel: Number((e.target as HTMLInputElement).value) };
+      save();
+    });
+    if (tab === 'specs') {
+      this.vehicles(el.querySelector<HTMLElement>('#specs')!);
+      return;
+    }
+    // Stage: what is being customised, offset to the right of the panel.
+    this.stage.detach();
+    this.stage.shift = 0.22;
+    if (tab === 'aircraft') this.stage.showAircraft(c.aircraft, faction);
+    else if (tab === 'tank') this.stage.showTank(c.tank, faction);
+    else this.stage.showSoldier(faction, c.infantryClass as InfantryClass);
+    this.stage.attach(el.querySelector<HTMLElement>('#stage')!);
   }
 
   private missionCards(list: ScenarioDef[]): string {
@@ -145,21 +291,77 @@ export class Ui {
     } else if (s === 'settings') {
       this.settingsForm(panel);
     } else if (s === 'profile') {
-      panel.innerHTML = `<h2>Profile</h2>
-        <p><span class="tag">Local profile</span> <span class="muted">Stored in this browser only. Online accounts are not implemented yet.</span></p>
-        <div class="form">
-          <label for="cs">Callsign</label><input type="text" id="cs" maxlength="20" value="${esc(profile.callsign)}">
-        </div>
-        <table class="stats" style="max-width:520px;margin-top:20px">
-          <tr><th>Kills</th><td>${profile.kills}</td></tr>
-          <tr><th>Aircraft shot down</th><td>${profile.aircraftKills}</td></tr>
-          <tr><th>Tanks knocked out</th><td>${profile.tankKills}</td></tr>
-          <tr><th>Deaths</th><td>${profile.deaths}</td></tr>
-          <tr><th>Missions won / played</th><td>${profile.missionsWon} / ${profile.missionsPlayed}</td></tr>
-        </table>`;
-      panel.querySelector<HTMLInputElement>('#cs')!.addEventListener('change', (e) => {
-        profile.callsign = (e.target as HTMLInputElement).value.trim().slice(0, 20) || 'Kapral';
-        saveProfile();
+      this.profilePanel(panel);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Player profile and online account
+  // ------------------------------------------------------------------------------------------
+  private profilePanel(panel: HTMLElement, mode: 'signin' | 'register' | 'reset' = 'signin', msg = ''): void {
+    const stats = `<table class="stats" style="max-width:520px;margin-top:12px">
+      <tr><th>Kills</th><td>${profile.kills}</td></tr>
+      <tr><th>Aircraft shot down</th><td>${profile.aircraftKills}</td></tr>
+      <tr><th>Tanks knocked out</th><td>${profile.tankKills}</td></tr>
+      <tr><th>Deaths</th><td>${profile.deaths}</td></tr>
+      <tr><th>Missions won / played</th><td>${profile.missionsWon} / ${profile.missionsPlayed}</td></tr>
+      <tr><th>Story mode</th><td>${completed().length} / ${MISSIONS.length} missions</td></tr>
+      <tr><th>Aircraft flown</th><td>${profile.aircraftFlown.length}</td></tr><tr><th>Vehicles driven</th><td>${profile.vehiclesUsed.length}</td></tr>
+    </table>`;
+    const callsign = `<div class="form" style="margin-top:12px"><label for="cs">Callsign</label><input type="text" id="cs" maxlength="20" value="${esc(profile.callsign)}" ${account.user ? 'disabled' : ''}></div>`;
+    let accountHtml = '';
+    if (!configured()) {
+      accountHtml = `<div class="notice"><b>Online accounts are not set up in this build.</b> Your profile, settings, customisation and campaign progress are saved in this browser only. Registration and sign-in appear here once the game is connected to its account server.</div>`;
+    } else if (!account.user) {
+      accountHtml = `
+        <div class="tabs"><button class="tab ${mode === 'signin' ? 'active' : ''}" data-am="signin">Sign in</button><button class="tab ${mode === 'register' ? 'active' : ''}" data-am="register">Create account</button><button class="tab ${mode === 'reset' ? 'active' : ''}" data-am="reset">Forgot password</button></div>
+        <form class="form auth" id="auth" autocomplete="on">
+          ${mode === 'register' ? '<label for="un">Username</label><input id="un" type="text" required minlength="3" maxlength="20" autocomplete="username">' : ''}
+          <label for="em">Email</label><input id="em" type="email" required autocomplete="email">
+          ${mode !== 'reset' ? `<label for="pw">Password</label><input id="pw" type="password" required minlength="8" autocomplete="${mode === 'register' ? 'new-password' : 'current-password'}">` : ''}
+          <span></span><button class="btn" type="submit">${mode === 'signin' ? 'Sign in' : mode === 'register' ? 'Create account' : 'Send reset email'}</button>
+        </form>
+        <p class="muted small">Signing in keeps your progress, settings and customisation in your account and on every device you play on.</p>`;
+    } else {
+      const ago = account.lastSync ? `${Math.round((Date.now() - account.lastSync) / 1000)} s ago` : 'not yet';
+      accountHtml = `
+        <div class="notice ok"><b>Signed in as ${esc(account.username ?? '')}</b> (${esc(account.user.email ?? '')})<br>
+          <span class="muted">${account.syncing ? 'Syncing…' : `Cloud save: last synced ${ago}`}</span>${account.error ? `<br><span class="warn">${esc(account.error)}</span>` : ''}</div>
+        <div class="row"><button class="btn secondary" id="sync">Sync now</button><button class="btn secondary" id="out">Sign out</button></div>
+        <h3>Friends</h3>
+        <form class="row" id="addf" style="margin-top:6px"><input id="fname" type="text" placeholder="Username" maxlength="20" class="txt"><button class="btn secondary" type="submit">Send request</button></form>
+        <div id="friends" class="muted small">Loading…</div>
+        <p class="muted small">Parties and inviting friends into a battle will arrive with multiplayer.</p>`;
+    }
+    panel.innerHTML = `<h2>Player Profile</h2>${msg ? `<p class="${msg.startsWith('✓') ? 'okmsg' : 'warn'}">${esc(msg)}</p>` : ''}${accountHtml}<h3>Statistics</h3>${callsign}${stats}`;
+    panel.querySelector<HTMLInputElement>('#cs')?.addEventListener('change', (e) => {
+      profile.callsign = (e.target as HTMLInputElement).value.trim().slice(0, 20) || 'Kapral';
+      saveProfile();
+    });
+    panel.querySelectorAll<HTMLButtonElement>('[data-am]').forEach((b) => b.addEventListener('click', () => this.profilePanel(panel, b.dataset.am as typeof mode)));
+    panel.querySelector<HTMLFormElement>('#auth')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = (id: string): string => panel.querySelector<HTMLInputElement>(`#${id}`)?.value.trim() ?? '';
+      const err = mode === 'register' ? await register(v('em'), panel.querySelector<HTMLInputElement>('#pw')!.value, v('un'))
+        : mode === 'reset' ? await resetPassword(v('em')) : await login(v('em'), panel.querySelector<HTMLInputElement>('#pw')!.value);
+      const ok = mode === 'register' ? '✓ Account created. Check your email to confirm it, then sign in.' : mode === 'reset' ? '✓ If the address has an account, a reset link is on its way.' : '';
+      if (panel.isConnected) this.profilePanel(panel, err ? mode : 'signin', err ?? ok);
+    });
+    panel.querySelector('#sync')?.addEventListener('click', () => void syncNow().then(() => panel.isConnected && this.profilePanel(panel)));
+    panel.querySelector('#out')?.addEventListener('click', () => void logout().then(() => panel.isConnected && this.profilePanel(panel, 'signin', '✓ Signed out. Your progress stays in this browser.')));
+    panel.querySelector<HTMLFormElement>('#addf')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = await addFriend(panel.querySelector<HTMLInputElement>('#fname')!.value);
+      if (panel.isConnected) this.profilePanel(panel, 'signin', err ?? '✓ Friend request sent.');
+    });
+    const fbox = panel.querySelector<HTMLElement>('#friends');
+    if (fbox) {
+      void listFriends().then((list) => {
+        if (!fbox.isConnected) return;
+        fbox.innerHTML = list.length ? `<table class="stats">${list.map((f) => `<tr><td>${esc(f.username)}</td><td>${f.status === 'accepted' ? `${f.kills} kills · ${f.missionsWon} wins` : f.status === 'pending-in' ? 'wants to be your friend' : 'request sent'}</td>
+          <td>${f.status === 'pending-in' ? `<button class="btn secondary" data-acc="${f.id}">Accept</button>` : ''}<button class="btn secondary" data-rm="${f.id}">${f.status === 'accepted' ? 'Remove' : 'Cancel'}</button></td></tr>`).join('')}</table>` : 'No friends yet.';
+        fbox.querySelectorAll<HTMLButtonElement>('[data-acc]').forEach((b) => b.addEventListener('click', () => void acceptFriend(b.dataset.acc!).then(() => this.profilePanel(panel))));
+        fbox.querySelectorAll<HTMLButtonElement>('[data-rm]').forEach((b) => b.addEventListener('click', () => void removeFriend(b.dataset.rm!).then(() => this.profilePanel(panel))));
       });
     }
   }

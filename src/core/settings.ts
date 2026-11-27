@@ -119,6 +119,14 @@ export interface Customization {
   aircraftPaint: Record<string, number>;
   tank: string;
   tankCamo: Record<string, number>;
+  /** Preferred primary weapon per "faction:class". */
+  weapons: Record<string, string>;
+  /** Aircraft loadout: fuel fraction and whether bombs are carried. */
+  aircraftLoadout: Record<string, { fuel: number; bombs: boolean }>;
+  /** Tank ammunition mix: 0 standard, 1 more AP, 2 more HE. */
+  tankAmmo: Record<string, number>;
+  /** What the main menu shows: the soldier, the aircraft or the tank. */
+  showcase: 'soldier' | 'aircraft' | 'tank';
 }
 
 export interface CampaignSave {
@@ -139,6 +147,7 @@ const DEFAULT_PROFILE: Profile = {
 };
 const DEFAULT_CUSTOM: Customization = {
   faction: 1, infantryClass: 0, soldier: { 1: DEFAULT_LOOK(), 2: DEFAULT_LOOK() }, aircraft: 'pzl_p11c', aircraftPaint: {}, tank: '7tp', tankCamo: {},
+  weapons: {}, aircraftLoadout: {}, tankAmmo: {}, showcase: 'soldier',
 };
 const DEFAULT_CAMPAIGN: CampaignSave = { completed: {}, difficulty: 'realistic', lastPlayed: null };
 
