@@ -2,6 +2,7 @@
 // aircraft and tank engines, wind and distant artillery. Distant sounds arrive late (speed of sound) and
 // lose their high frequencies, which sells the scale of the battlefield.
 import { Vector3 } from 'three';
+import { buildSoundBank, ImpactKind, SoundBank, Space } from './soundbank';
 
 export type ShotKind = 'rifle' | 'pistol' | 'smg' | 'mg' | 'atRifle' | 'aircraftGun' | 'cannon' | 'tankGun';
 
@@ -19,12 +20,21 @@ export class AudioSystem {
   private noise!: AudioBuffer;
   private readonly listener = new Vector3();
   private volume = 0.8;
+  /** Time of the last loud nearby sound (birds fall silent). */
+  private lastLoud = -1e9;
   private ambienceStarted = false;
   /** Low-pass on everything heard from inside a vehicle (0 = outside, 1 = closed tank). */
   private interior!: BiquadFilterNode;
   private interiorAmount = 0;
   /** Returns true when something solid stands between the listener and a sound source. */
   private occluder: ((listener: Vector3, src: Vector3) => boolean) | null = null;
+  /** Pre-rendered sounds (gunshots, cracks, impacts, explosions, reverb). */
+  private bank: SoundBank | null = null;
+  private reverb!: ConvolverNode;
+  private reverbIn!: GainNode;
+  private space: Space | null = null;
+  /** Milliseconds it took to render the bank (for profiling). */
+  bankMs = 0;
 
   get ready(): boolean {
     return this.ctx !== null;
@@ -50,10 +60,83 @@ export class AudioSystem {
     this.interior.type = 'lowpass';
     this.interior.frequency.value = 20000;
     this.sfx.connect(this.interior).connect(this.master);
+    const t0 = performance.now();
+    this.bank = buildSoundBank(this.ctx);
+    this.bankMs = performance.now() - t0;
+    this.reverbIn = this.ctx.createGain();
+    this.reverb = this.ctx.createConvolver();
+    const wet = this.ctx.createGain();
+    wet.gain.value = 0.55;
+    this.reverbIn.connect(this.reverb).connect(wet).connect(this.interior);
+    this.setSpace('field');
     const len = this.ctx.sampleRate * 2;
     this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+
+  /** Reverberation of the surroundings (open field, forest, town, inside a building). */
+  setSpace(space: Space): void {
+    if (!this.ctx || !this.bank || this.space === space) return;
+    this.space = space;
+    this.reverb.buffer = this.bank.space[space];
+  }
+
+  /**
+   * Plays a bank sample at a position: speed-of-sound delay, distance low-pass, occlusion, panning, and a
+   * send into the reverb that grows with distance (far sounds are mostly reflections).
+   */
+  /** Where the listener (camera) is. */
+  get listenerPos(): Vector3 {
+    return this.listener;
+  }
+
+  private play(buf: AudioBuffer, pos: Vector3, gain: number, ref: number, opts: { send?: number; delay?: boolean; rate?: number; lp?: number; hrtf?: boolean } = {}): void {
+    const ctx = this.ctx!;
+    const dist = pos.distanceTo(this.listener);
+    const t = ctx.currentTime + (opts.delay === false ? 0 : Math.min(3, dist / SPEED_OF_SOUND)) + 0.005;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = opts.rate ?? 1;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    let f = opts.lp ?? Math.max(700, 18000 / (1 + dist / 150));
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    if (this.occluder && dist > 3 && dist < 700 && this.occluder(this.listener, pos)) {
+      f = Math.max(300, f * 0.2);
+      g.gain.value *= 0.5;
+    }
+    lp.frequency.value = f;
+    const p = this.panner(pos, ref);
+    if (opts.hrtf) p.panningModel = 'HRTF';
+    src.connect(lp).connect(g).connect(p).connect(this.sfx);
+    const send = ctx.createGain();
+    send.gain.value = (opts.send ?? 0.25) * Math.min(1, 0.35 + dist / 300);
+    g.connect(send).connect(this.reverbIn);
+    src.start(t);
+  }
+
+  private pick<T>(list: T[]): T {
+    return list[Math.floor(Math.random() * list.length)];
+  }
+
+  /** A bullet passing the listener: supersonic crack (above about 343 m/s) and a whiz when very close or slow. */
+  bulletPass(point: Vector3, miss: number, speed: number): void {
+    if (!this.ctx || !this.bank) return;
+    if (speed > 360 && miss < 12) this.play(this.pick(this.bank.crack), point, Math.min(1.2, 1.1 / (0.6 + miss * 0.35)), 1, { delay: false, send: 0.15, rate: 0.95 + Math.random() * 0.1, lp: 20000, hrtf: true });
+    if (miss < 1.8 || speed < 360) this.play(this.pick(this.bank.whiz), point, Math.min(0.6, 0.5 / (0.4 + miss)), 1, { delay: false, send: 0.05, rate: 0.85 + Math.random() * 0.3, lp: 20000, hrtf: true });
+  }
+
+  /** Bullet striking a surface: a sound per material. */
+  impactOn(pos: Vector3, material: ImpactKind): void {
+    if (!this.ctx || !this.bank || pos.distanceTo(this.listener) > 120) return;
+    this.play(this.pick(this.bank.impact[material]), pos, material === 'metal' ? 0.5 : 0.7, 1.5, { send: 0.12, rate: 0.9 + Math.random() * 0.2 });
+  }
+
+  ricochet(pos: Vector3): void {
+    if (!this.ctx || !this.bank || pos.distanceTo(this.listener) > 150) return;
+    this.play(this.pick(this.bank.ricochet), pos, 0.6, 2, { send: 0.2, rate: 0.85 + Math.random() * 0.3 });
   }
 
   /** Battle sets this so shots and explosions behind walls and hills sound muffled. */
@@ -209,6 +292,18 @@ export class AudioSystem {
     if (!this.ctx) return;
     const dist = pos.distanceTo(this.listener);
     if (dist > 4000) return;
+    if (this.bank) {
+      // Close report (crack, blast, thump) fading into the distant rumble with range.
+      const big = kind === 'tankGun' || kind === 'cannon' || kind === 'atRifle';
+      const near = Math.max(0, Math.min(1, 1 - (dist - 40) / (big ? 900 : 450)));
+      const far = Math.max(0, Math.min(1, (dist - 60) / 300));
+      const loud = big ? 1.6 : kind === 'pistol' || kind === 'smg' ? 0.8 : 1.1;
+      const rate = 0.94 + Math.random() * 0.12;
+      if (dist < 400) this.lastLoud = performance.now();
+      if (near > 0.01) this.play(this.pick(this.bank.gun[kind]), pos, loud * near, big ? 12 : 6, { send: 0.3, rate });
+      if (far > 0.01) this.play(this.pick(this.bank.gunFar[kind]), pos, loud * far * 1.4, big ? 60 : 30, { send: 0.6, rate, lp: big ? 900 : 1400 });
+      return;
+    }
     const [out, t] = this.chain(pos, kind === 'pistol' || kind === 'smg' ? 3 : 6);
     switch (kind) {
       case 'pistol':
@@ -242,6 +337,18 @@ export class AudioSystem {
 
   explosion(pos: Vector3, kg: number): void {
     if (!this.ctx) return;
+    if (this.bank) {
+      const kind = kg < 2 ? 'grenade' : kg < 12 ? 'shell' : kg < 45 ? 'heavy' : 'bomb';
+      const dist = pos.distanceTo(this.listener);
+      const near = Math.max(0, Math.min(1, 1 - (dist - 60) / (500 + kg * 20)));
+      const far = Math.max(0, Math.min(1, (dist - 80) / 400));
+      const loud = { grenade: 1.2, shell: 1.5, heavy: 1.8, bomb: 2.2 }[kind];
+      const ref = { grenade: 10, shell: 18, heavy: 28, bomb: 45 }[kind];
+      if (dist < 1500) this.lastLoud = performance.now();
+      if (near > 0.01) this.play(this.pick(this.bank.blast[kind]), pos, loud * near, ref, { send: 0.45, rate: 0.95 + Math.random() * 0.1 });
+      if (far > 0.01) this.play(this.bank.blastFar[kind][0], pos, loud * far * 1.5, ref * 4, { send: 0.7, lp: 700 });
+      return;
+    }
     const size = Math.min(2.2, 0.6 + Math.cbrt(kg) * 0.5);
     const [out, t] = this.chain(pos, 10 * size);
     this.burst(out, t, 'lowpass', 1800, 0.5, 1.5 * size, 0.003, 0.35 * size);
@@ -380,6 +487,52 @@ export class AudioSystem {
     g.gain.value = 0.05 * intensity;
     n.connect(f).connect(g).connect(this.master);
     n.start();
+    // Wind: noise through a slowly wandering band-pass, with gusts.
+    const wind = this.noiseSource();
+    const wf = ctx.createBiquadFilter();
+    wf.type = 'bandpass';
+    wf.frequency.value = 500;
+    wf.Q.value = 0.5;
+    const wg = ctx.createGain();
+    wg.gain.value = 0.02 * intensity;
+    wind.connect(wf).connect(wg).connect(this.master);
+    wind.start();
+    const gust = (): void => {
+      if (!this.ctx) return;
+      const t = ctx.currentTime;
+      wg.gain.setTargetAtTime((0.012 + Math.random() * 0.035) * intensity, t, 1.5);
+      wf.frequency.setTargetAtTime(300 + Math.random() * 700, t, 2);
+      window.setTimeout(gust, 2500 + Math.random() * 4000);
+    };
+    gust();
+    // Birds sing while nothing has been fired nearby for a while.
+    const bird = (): void => {
+      if (!this.ctx) return;
+      if (performance.now() - this.lastLoud > 20000) {
+        const t = ctx.currentTime;
+        const base = 2600 + Math.random() * 1800;
+        const notes = 2 + Math.floor(Math.random() * 5);
+        const pos = new Vector3(this.listener.x + (Math.random() - 0.5) * 60, this.listener.y + 8, this.listener.z + (Math.random() - 0.5) * 60);
+        const p = this.panner(pos, 6);
+        p.connect(this.sfx);
+        for (let i = 0; i < notes; i++) {
+          const o = ctx.createOscillator();
+          o.type = 'sine';
+          const t0 = t + i * (0.09 + Math.random() * 0.08);
+          o.frequency.setValueAtTime(base * (1 + Math.random() * 0.2), t0);
+          o.frequency.exponentialRampToValueAtTime(base * (0.75 + Math.random() * 0.5), t0 + 0.07);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t0);
+          g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.08);
+          o.connect(g).connect(p);
+          o.start(t0);
+          o.stop(t0 + 0.1);
+        }
+      }
+      window.setTimeout(bird, 1500 + Math.random() * 5000);
+    };
+    window.setTimeout(bird, 2000);
     const rumble = (): void => {
       if (!this.ctx) return;
       const t = ctx.currentTime;

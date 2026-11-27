@@ -470,6 +470,10 @@ export class Battle implements BattleContext {
     this.lodTimer -= dt;
     if (this.lodTimer <= 0) {
       this.lodTimer = 0.5;
+      // Reverberation of the listener's surroundings.
+      const L = audio.listenerPos;
+      const up = this.world.col.raycast(L, new Vector3(0, 1, 0), 8, { opaqueOnly: true });
+      audio.setSpace(up ? 'interior' : this.scenario.map === 'warsaw' ? 'urban' : this.world.terrain.forest(L.x, L.z) > 0.35 ? 'forest' : 'field');
       const pp = this.playerPosition() ?? (this.mission.activeCapture?.zone ? new Vector3(this.mission.activeCapture.zone.def.x, 0, this.mission.activeCapture.zone.def.z) : null);
       for (const [s, ai] of this.soldierAI) {
         const d = pp ? Math.hypot(s.pos.x - pp.x, s.pos.z - pp.z) : 0;

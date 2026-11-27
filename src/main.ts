@@ -335,4 +335,4 @@ class Game {
 
 const game = new Game();
 // Debug/test hook (used by automated browser checks; harmless for players).
-(window as unknown as { __game: unknown }).__game = { game, SCENARIOS, Faction };
+(window as unknown as { __game: unknown }).__game = { game, SCENARIOS, Faction, audio };

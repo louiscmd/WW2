@@ -2,6 +2,7 @@
 // hits are resolved against the static world (with material penetration) and against entities.
 import { Color, Vector3 } from 'three';
 import { audio } from '../core/audio';
+import type { ImpactKind } from '../core/soundbank';
 import { pointSegmentDistance } from '../core/math';
 import { isExplosive, Munition, penetrateMaterial, ProjectileState, stepProjectile } from '../sim/ballistics';
 import type { Faction } from '../sim/ballistics';
@@ -16,6 +17,18 @@ interface Projectile extends ProjectileState {
   color: Color;
   ignore: Set<Combatant>;
   alive: boolean;
+  /** The crack has been played for the listener. */
+  heard?: boolean;
+}
+
+/** Sound of a bullet strike by surface. */
+function impactSound(material: string, terrainSurface: string | null): ImpactKind {
+  if (terrainSurface) return terrainSurface === 'sand' ? 'sand' : 'dirt';
+  if (material === 'steel') return 'metal';
+  if (material === 'wood' || material === 'foliage') return 'wood';
+  if (material === 'brick' || material === 'concrete' || material === 'glass') return 'masonry';
+  if (material === 'sand' || material === 'sandbag') return 'sand';
+  return 'dirt';
 }
 
 const TRACER_PL = new Color(1.0, 0.45, 0.25);
@@ -103,6 +116,7 @@ export class ProjectileSystem {
         const hit = best.c.raycast(origin, dir, bestT + 0.01)!;
         const velocity = p.vel.clone();
         const resp = best.c.onProjectile(hit, p.m, velocity, p.source, ctx);
+        if (!isExplosive(p.m)) audio.impactOn(hit.point, best.c.kind === 'soldier' ? 'flesh' : 'metal');
         if (resp.feedback) ctx.reportHit(p.source, best.c, resp.feedback);
         if (resp.stop) {
           p.alive = false;
@@ -121,6 +135,7 @@ export class ProjectileSystem {
       const speed = p.vel.length();
       if (stat.water) {
         ctx.effects.splash(stat.point, p.m.kind === 'bomb' ? 4 : p.m.diameterMm >= 20 ? 1.5 : 0.5);
+        if (!isExplosive(p.m)) audio.impactOn(stat.point, 'water');
         p.alive = false;
         if (p.m.kind === 'bomb') ctx.explode(stat.point, p.m.explosiveKg * 0.6, p.source);
         return;
@@ -131,7 +146,7 @@ export class ProjectileSystem {
       if (!isExplosive(p.m)) {
         ctx.effects.dust(stat.point, dustColor, p.m.diameterMm >= 20 ? 2 : 0.6);
         if (HARD.has(stat.material)) ctx.effects.sparks(stat.point);
-        audio.impact(stat.point, HARD.has(stat.material));
+        audio.impactOn(stat.point, impactSound(stat.material, stat.terrain ? ctx.world.terrain.surface(stat.point.x, stat.point.z, stat.point.y) : null));
       }
       if (pen.penetrated && !isExplosive(p.m)) {
         p.vel.multiplyScalar(pen.residualVelocity / Math.max(speed, 1));
@@ -146,6 +161,7 @@ export class ProjectileSystem {
       if (stat.terrain && !isExplosive(p.m) && p.m.kind !== 'bomb' && cosI < 0.12 && speed > 200 && ctx.rng.next() < 0.6) {
         p.vel.reflect(stat.normal).multiplyScalar(0.5);
         p.pos.copy(stat.point).addScaledVector(stat.normal, 0.05);
+        audio.ricochet(stat.point);
         return;
       }
       p.alive = false;
@@ -156,12 +172,29 @@ export class ProjectileSystem {
 
   private nearMisses(p: Projectile, a: Vector3, ctx: BattleContext): void {
     if (p.m.kind === 'bomb') return;
+    // The crack is heard where the bullet passes the listener, once, at its closest approach.
+    if (!p.heard && !ctx.isPlayer(p.source)) {
+      const L = audio.listenerPos;
+      const seg = p.pos.clone().sub(a);
+      const len2 = seg.lengthSq();
+      if (len2 > 1e-6) {
+        const t = L.clone().sub(a).dot(seg) / len2;
+        if (t > 0 && t <= 1) {
+          const closest = a.clone().addScaledVector(seg, t);
+          const miss = closest.distanceTo(L);
+          if (miss < 12) {
+            p.heard = true;
+            audio.bulletPass(closest, miss, p.vel.length());
+          }
+        }
+      }
+    }
     for (const s of this.suppressible) {
       if (s.faction === p.faction) continue;
       const d = pointSegmentDistance(s.center, a, p.pos);
       if (d < 3) {
         s.suppress(p.m.diameterMm >= 20 ? 0.35 : 0.12);
-        if (s.isPlayer && d < 2) audio.nearMiss(p.pos);
+
       }
     }
     void ctx;

@@ -410,7 +410,7 @@ export class Tank implements Combatant {
     const res = evaluateArmorHit(m, speed, this.armorFor(zone), angle, this.rng.next());
     if (res.outcome === 'ricochet') {
       const v = velocity.clone().reflect(hit.normal).multiplyScalar(0.55);
-      audio.impact(hit.point, true);
+      audio.ricochet(hit.point);
       return { stop: false, velocity: v, feedback: m.diameterMm >= 7.9 && m.kind !== 'bullet' ? 'Ricochet' : undefined };
     }
     if (res.outcome === 'blocked') {
