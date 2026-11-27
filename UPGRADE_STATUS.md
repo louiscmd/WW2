@@ -126,7 +126,8 @@ Conclusions:
 | Feature | Status | Notes |
 |---|---|---|
 | Database schema | Implemented / Needs testing | `supabase/schema.sql`: profiles (username, public statistics), player_data (cloud saves), friendships, parties, party_members, all with row-level security; sign-up trigger creates the profile. Not yet run against a real project. |
-| Registration, login, logout, password reset | Needs your Supabase project | Client code and screens are written and the form was checked against an unreachable placeholder server (errors are shown). Real sign-up and sign-in have not been tested because the project URL and public key are not set. |
+| Connection to your project | Implemented | Project URL and publishable key set locally (git-ignored `.env.local`) and in Vercel (production, preview, development). Verified: the game reaches the auth server, and a sign-in with a made-up address is rejected by it ("Invalid login credentials"). |
+| Registration, login, logout, password reset | Needs testing | Waiting for the schema to be run and the auth URLs to be set (see below). No account has been created yet. |
 | Cloud saves with local sync | Needs your Supabase project | Settings, key bindings, profile, customisation and campaign progress; the newer copy wins after sign-in, later changes upload after 2.5 s. |
 | Friends and parties | Needs your Supabase project | Friend requests by username, accept, remove, friends' statistics. Parties: tables only, used once multiplayer exists. |
 | Without configuration | Implemented | The profile screen says accounts are not set up and keeps everything local. No fake login. |
@@ -152,6 +153,6 @@ Conclusions:
 
 ## Summary of what still needs you
 
-- Your Supabase **Project URL** and **anon (publishable) key**, then running `supabase/schema.sql` (see `docs/ONLINE.md`), so accounts can be tested for real.
+- In the Supabase dashboard: run `supabase/schema.sql` (the tables do not exist yet: verified) and set the auth Site URL to the Vercel address (see `docs/ONLINE.md`). Then a first real sign-up can be tested.
 - Frame rate and feel on your Windows PC (Show FPS in Settings), and sound by ear.
 - Photo-real look, voices and music need art and audio assets; everything here is procedural.
