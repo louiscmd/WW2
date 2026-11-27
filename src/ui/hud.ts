@@ -77,6 +77,10 @@ export class Hud {
     this.clear();
     const g = this.g;
     const W = this.w, H = this.h;
+    if (b.net) {
+      const r = b.net.room;
+      this.text(`ONLINE  ${r.code}  ·  ${r.players.size} player${r.players.size === 1 ? '' : 's'}${r.isHost ? '  ·  HOST' : ''}`, 20, 22, 11, '#cfe3b0', 'left', true);
+    }
     // Compass
     const fwd = cam.getWorldDirection(new Vector3());
     const heading = compassHeadingDeg(fwd.clone().setY(0).normalize());

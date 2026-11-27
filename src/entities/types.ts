@@ -69,4 +69,6 @@ export interface BattleContext {
   /** For hit markers / damage indicators. */
   reportHit(source: Combatant | null, victim: Combatant, feedback: string): void;
   isPlayer(c: Combatant | null | undefined): boolean;
+  /** Online: false when the victim is simulated on another machine (it applies its own damage). */
+  ownsDamage?(c: Combatant): boolean;
 }

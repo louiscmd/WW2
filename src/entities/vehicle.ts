@@ -60,6 +60,8 @@ export class WheeledVehicle implements Combatant {
   private readonly wheels: Object3D[] = [];
   private readonly steerWheels: Object3D[] = [];
   private readonly figures: (Object3D | null)[] = [];
+  /** Online: a puppet of a vehicle driven on another machine. */
+  remote = false;
   /** Bicycle cranks (turn with the rear wheel). */
   private crank: Object3D | null = null;
   private readonly rng = new Rng(Math.floor(Math.random() * 1e6));
@@ -305,6 +307,7 @@ export class WheeledVehicle implements Combatant {
   }
 
   freeSeat(preferDriver: boolean): number {
+    if (this.remote) return this.seats.findIndex((s, i) => (s === null || s === false) && i !== this.driverSeat); // ride along only
     if (preferDriver && this.seats[this.driverSeat] === null) return this.driverSeat;
     return this.seats.findIndex((s, i) => (s === null || s === false) && (i !== this.driverSeat || preferDriver));
   }
@@ -316,7 +319,13 @@ export class WheeledVehicle implements Combatant {
   // -------------------------------------------------------------------------------------------
   update(dt: number, ctx: BattleContext): void {
     const col = ctx.world.col;
-    if (!this.alive) {
+    if (!this.alive || this.remote) {
+      if (this.remote) {
+        const spin = (this.drive.speed * dt) / this.spec.wheelR;
+        for (const w of this.wheels) w.rotation.x -= spin;
+        for (const p of this.steerWheels) p.rotation.y = this.drive.wheel;
+        if (this.crank) this.crank.rotation.x -= spin / 2.6;
+      }
       this.syncModel();
       return;
     }

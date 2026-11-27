@@ -303,3 +303,13 @@ table.binds td, table.binds th { padding: 3px 8px; }
 .cards.transport .card { padding: 8px 10px; }
 .cards.transport .card .k { font-size: 14px; letter-spacing: 0.04em; }
 .cards.transport .card .s { font-size: 11px; }
+
+/* ---------- Multiplayer ---------- */
+.mp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 10px; }
+.mp-box { border: 1px solid var(--line); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; background: rgba(0,0,0,0.25); }
+.mp-box h3 { margin: 0 0 4px; }
+.mp-box select, .mp-box input { background: rgba(0,0,0,0.4); color: var(--ink); border: 1px solid var(--line); padding: 8px 10px; font-family: var(--type); }
+.mp-box .btn { align-self: flex-start; margin-top: 6px; }
+.mp-code { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin: 6px 0 12px; }
+.mp-code b { font-family: var(--stencil); font-size: 40px; letter-spacing: 0.3em; color: var(--paper); }
+.mp-players { max-width: 520px; margin: 8px 0; }

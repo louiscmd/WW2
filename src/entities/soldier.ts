@@ -272,6 +272,8 @@ export class Soldier implements Combatant {
   private vault: { from: Vector3; to: Vector3; top: number; t: number; dur: number } | null = null;
 
   private shadows = true;
+  /** Online: a puppet of a soldier simulated on another machine (moved by the network). */
+  remote = false;
 
   /** Turns the model's shadow casting on or off (distant soldiers skip the shadow pass). */
   castShadows(on: boolean): void {
@@ -730,14 +732,14 @@ export class Soldier implements Combatant {
       this.busy -= dt;
       if (this.busy <= 0 && this.busyLabel === 'Bandaging') bandage(this.injury);
     }
-    if (this.alive) {
+    if (this.alive && !this.remote) {
       // Bleeding: the player's damage option (forgiving / component / severe), the AI follows the preset.
       const dmg = this.isPlayer ? settings.realismOptions.damage : ctx.realism === 'arcade' ? 'forgiving' : 'component';
       const tune = dmg === 'forgiving' ? FORGIVING : dmg === 'severe' ? SEVERE : DEFAULT_INJURY;
       if (tickInjury(this.injury, dt, tune)) {
         this.die(null, 'bled out', ctx);
       }
-    } else {
+    } else if (!this.alive) {
       this.deathTime += dt;
     }
     if (!this.inVehicle) {

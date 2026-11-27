@@ -29,6 +29,8 @@ import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/type
 import { buildBzura, buildCountryside, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps';
 import { World } from '../world/world';
 import { SupplyCrate } from '../entities/crate';
+import { NetSync } from './netSync';
+import type { Room } from '../online/room';
 import { GroundItem } from '../entities/groundItem';
 import { takeOne, type Stack } from '../sim/items';
 import { WheeledVehicle } from '../entities/vehicle';
@@ -156,7 +158,16 @@ export class Battle implements BattleContext {
     return Math.max(2, Math.round(this.scenario.infantry[f] * this.density));
   }
 
-  constructor(scenario: ScenarioDef, renderer: WebGLRenderer) {
+  /** Online play: replication with the other players (null offline). */
+  readonly net: NetSync | null;
+  /** Inside projectile/grenade simulation (their explosions are reproduced on every machine). */
+  private simDepth = 0;
+
+  get netClient(): boolean {
+    return !!this.net && !this.net.host;
+  }
+
+  constructor(scenario: ScenarioDef, renderer: WebGLRenderer, room?: Room) {
     this.scenario = scenario;
     this.world = new World(TERRAINS[scenario.map], scenario.atmosphere, renderer);
     this.effects = new Effects(this.world.scene);
@@ -174,9 +185,13 @@ export class Battle implements BattleContext {
     if (scenario.mode === 'tank') this.mission.addDestroy('armour', 'Knock out 4 enemy tanks', scenario.attacker, 4);
     for (const p of scenario.protect ?? []) this.mission.addProtect(p.id, p.label, p.side, p.maxLosses);
     this.setupSpawns();
-    this.populate();
-    this.populateVehicles();
-    this.events = new EventDirector([...(scenario.baseEvents === false ? [] : eventsFor(this)), ...(scenario.extraEvents ?? [])]);
+    this.net = room ? new NetSync(this, room) : null;
+    // Online clients get soldiers, vehicles and events from the host.
+    if (!this.netClient) {
+      this.populate();
+      this.populateVehicles();
+    }
+    this.events = new EventDirector(this.netClient ? [] : [...(scenario.baseEvents === false ? [] : eventsFor(this)), ...(scenario.extraEvents ?? [])]);
     const up = new Vector3(0, 0.4, 0);
     audio.setOccluder((l, src) => !this.world.col.lineOfSight(l, src.clone().add(up)));
   }
@@ -194,19 +209,27 @@ export class Battle implements BattleContext {
 
   fire(p: ProjectileSpawn): void {
     this.projectiles.fire(p);
+    this.net?.onLocalFire(p);
     if (this.isPlayer(p.source)) this.stats.shots++;
   }
 
   throwGrenade(origin: Vector3, velocity: Vector3, spec: GrenadeSpec, source: Combatant): void {
     this.grenades.throw(origin, velocity, spec, source);
+    this.net?.onLocalNade(origin, velocity, spec, source);
+  }
+
+  /** Damage is applied only by the machine that simulates the victim (always true offline). */
+  ownsDamage(c: Combatant): boolean {
+    return !this.net || this.net.owns(c);
   }
 
   explode(point: Vector3, explosiveKg: number, source: Combatant | null): void {
+    if (this.simDepth === 0) this.net?.onBoom(point, explosiveKg);
     this.effects.explosion(point, explosiveKg);
     audio.explosion(point, explosiveKg);
     for (const c of [...this.combatants()]) {
       if (!c.alive && c.kind !== 'tank') continue;
-      if (c.center.distanceTo(point) < 60) c.onBlast(point, explosiveKg, source, this);
+      if (c.center.distanceTo(point) < 60 && this.ownsDamage(c)) c.onBlast(point, explosiveKg, source, this);
     }
   }
 
@@ -230,6 +253,7 @@ export class Battle implements BattleContext {
     const playerInvolved = this.isPlayer(killer) || this.isPlayer(victim);
     this.kills.push({ time: this.time, text, player: playerInvolved });
     if (this.kills.length > 8) this.kills.shift();
+    this.net?.onKill(text, victim, killer, how);
     this.mission.onLoss(victim.faction, victim.tag);
     if (this.isPlayer(killer) && victim.faction !== this.playerFaction) {
       this.stats.kills++;
@@ -778,6 +802,7 @@ export class Battle implements BattleContext {
 
   /** Radio / HUD message. */
   say(from: string, text: string): void {
+    if (from !== 'You') this.net?.onSay(from, text);
     if (from !== 'You') audio.radio();
     this.radio.push({ time: this.time, from, text });
     if (this.radio.length > 6) this.radio.shift();
@@ -803,6 +828,7 @@ export class Battle implements BattleContext {
   // ------------------------------------------------------------------------------------------
   deploy(choice: DeployChoice): void {
     this.lastDeploy = choice;
+    this.net?.onDeploy();
     this.playerFaction = choice.faction;
     this.playerDeadAt = -1;
     this.playerSoldier = null;
@@ -1050,6 +1076,9 @@ export class Battle implements BattleContext {
     for (const [t, ai] of this.tankAI) if (t.alive) ai.update(dt, this);
     for (const ai of this.planeAI.values()) ai.update(dt, this);
 
+    // Other players and (on clients) the host's soldiers and vehicles
+    this.net?.update(dt);
+
     // Entities
     for (const s of this.soldiers) s.update(dt, this);
     this.separateSoldiers();
@@ -1062,7 +1091,9 @@ export class Battle implements BattleContext {
       if (v !== this.playerVehicle) v.showFigures(true);
     }
     this.debris.update(dt);
+    this.simDepth++;
     this.grenades.update(dt, this);
+    this.simDepth--;
     this.events.update(this);
     for (let i = this.timers.length - 1; i >= 0; i--) {
       if (this.timers[i].at > this.time) continue;
@@ -1086,12 +1117,14 @@ export class Battle implements BattleContext {
       center: s.center, faction: s.faction, isPlayer: s.isPlayer,
       suppress: (amt: number) => { s.injury.suppression = Math.min(1, s.injury.suppression + amt); },
     }));
+    this.simDepth++;
     this.projectiles.update(dt, this);
+    this.simDepth--;
     this.effects.update(dt);
 
     // Objectives
     const prevActive = this.mission.activeCapture;
-    this.mission.update(dt, (z) => {
+    if (!this.netClient) this.mission.update(dt, (z) => {
       let pl = 0, de = 0;
       for (const s of this.soldiers) {
         if (!s.alive || s.inVehicle) continue;
@@ -1112,7 +1145,7 @@ export class Battle implements BattleContext {
     }
 
     // Reinforcements
-    if (sc.mode !== 'aircraft') {
+    if (sc.mode !== 'aircraft' && !this.netClient) {
       for (const f of [Faction.Poland, Faction.Germany]) {
         this.spawnTimer[f] -= dt;
         const alive = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length;
@@ -1124,7 +1157,7 @@ export class Battle implements BattleContext {
       if (sc.mode === 'tank') this.respawnTanks(dt);
     }
     // Ambient naval bombardment at Westerplatte (keeps clear of the player).
-    if (this.layout.bombardFrom && this.layout.bombardArea && !this.mission.result) {
+    if (this.layout.bombardFrom && this.layout.bombardArea && !this.mission.result && !this.netClient) {
       this.bombardTimer -= dt;
       if (this.bombardTimer <= 0) {
         this.bombardTimer = 18 + this.rng.range(0, 22);
@@ -1272,7 +1305,7 @@ export class Battle implements BattleContext {
   private cleanup(): void {
     for (let i = this.soldiers.length - 1; i >= 0; i--) {
       const s = this.soldiers[i];
-      if (!s.alive && s.deathTime > 45 && !s.isPlayer) {
+      if (!s.alive && s.deathTime > 45 && !s.isPlayer && !s.remote) {
         this.world.scene.remove(s.model.root);
         // free the body's bone texture (geometry and materials are shared with the living)
         const seen = new Set<object>();
@@ -1346,7 +1379,68 @@ export class Battle implements BattleContext {
     return null;
   }
 
+  // ------------------------------------------------------------------------------------------
+  // Online: puppets of entities simulated elsewhere
+  // ------------------------------------------------------------------------------------------
+  spawnPuppet(f: Faction, cls: InfantryClass, pos: Vector3, yaw: number, name?: string): Soldier {
+    const s = this.spawnSoldier(f, cls, pos);
+    s.remote = true;
+    s.yaw = yaw;
+    if (name) s.name = name;
+    return s;
+  }
+
+  removeSoldier(s: Soldier): void {
+    const i = this.soldiers.indexOf(s);
+    if (i < 0) return;
+    this.world.scene.remove(s.model.root);
+    this.soldiers.splice(i, 1);
+    const seen = new Set<object>();
+    s.model.root.traverse((o) => {
+      const sk = (o as unknown as { skeleton?: { dispose(): void } }).skeleton;
+      if (sk && !seen.has(sk)) {
+        seen.add(sk);
+        sk.dispose();
+      }
+    });
+  }
+
+  adoptVehicle(v: WheeledVehicle): void {
+    v.showFigures(true);
+    this.world.scene.add(v.model);
+    this.vehicles.push(v);
+  }
+
+  removeVehicle(v: WheeledVehicle): void {
+    const i = this.vehicles.indexOf(v);
+    if (i < 0) return;
+    this.world.scene.remove(v.model);
+    this.vehicles.splice(i, 1);
+  }
+
+  adoptTank(t: Tank, x: number, z: number, yaw: number): void {
+    t.place(x, z, yaw, this);
+    this.world.scene.add(t.model);
+    this.tanks.push(t);
+  }
+
+  removeTank(t: Tank): void {
+    const i = this.tanks.indexOf(t);
+    if (i < 0) return;
+    this.world.scene.remove(t.model);
+    this.tanks.splice(i, 1);
+  }
+
+  /** Puts the player back on foot beside his vehicle (also when a shared vehicle disappears). */
+  leaveVehicle(): void {
+    const v = this.playerVehicle;
+    if (!v) return;
+    v.drive.speed = 0;
+    this.tryExitVehicle();
+  }
+
   dispose(): void {
+    this.net?.dispose();
     this.stopEngine();
     audio.setOccluder(null);
     audio.setInterior(0);

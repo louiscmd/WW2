@@ -115,6 +115,14 @@ export class ProjectileSystem {
       if (best) {
         const hit = best.c.raycast(origin, dir, bestT + 0.01)!;
         const velocity = p.vel.clone();
+        if (ctx.ownsDamage && !ctx.ownsDamage(best.c)) {
+          // simulated elsewhere: show the hit, the owner applies the damage
+          if (best.c.kind === 'soldier') ctx.effects.blood(hit.point);
+          if (!isExplosive(p.m)) audio.impactOn(hit.point, best.c.kind === 'soldier' ? 'flesh' : 'metal');
+          p.alive = false;
+          if (isExplosive(p.m)) ctx.explode(hit.point.clone().addScaledVector(dir, -0.2), p.m.explosiveKg, p.source);
+          return;
+        }
         const resp = best.c.onProjectile(hit, p.m, velocity, p.source, ctx);
         if (!isExplosive(p.m)) audio.impactOn(hit.point, best.c.kind === 'soldier' ? 'flesh' : 'metal');
         if (resp.feedback) ctx.reportHit(p.source, best.c, resp.feedback);

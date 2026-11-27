@@ -35,6 +35,8 @@ export class Tank implements Combatant {
   steer = 0;
   damage: TankDamage;
   turretYaw = 0;
+  /** Online: a puppet of a tank simulated by the host. */
+  remote = false;
   gunPitch = 0;
   readonly aimPoint = new Vector3();
   hasAim = false;
@@ -196,6 +198,10 @@ export class Tank implements Combatant {
   }
 
   update(dt: number, ctx: BattleContext): void {
+    if (this.remote) {
+      this.syncModel();
+      return;
+    }
     const col = ctx.world.col;
     tickFire(this.damage, dt);
     if (this.alive && this.damage.destroyed) this.destroy(null, ctx);

@@ -21,6 +21,7 @@ import { hasWeaponModel } from '../world/models';
 import { itemIcon } from './itemIcons';
 import { WeaponViewer } from './weaponViewer';
 import { TacticalMap } from './tacticalMap';
+import { MAX_PLAYERS, Room } from '../online/room';
 import { findWheeled, spawnVehicles } from '../sim/vehicles';
 import { BATTLES, type BattleDef, battlesByYear } from '../game/battles';
 import { COUNTRIES, type CountryId } from '../sim/countries';
@@ -37,6 +38,7 @@ export const allScenarios = (): ScenarioDef[] => (battleList ??= [...SCENARIOS, 
 
 export interface UiActions {
   startMission(sc: ScenarioDef, faction: Faction): void;
+  startOnline(sc: ScenarioDef, faction: Faction, room: Room): void;
   deploy(choice: DeployChoice): void;
   resume(): void;
   redeploy(): void;
@@ -288,21 +290,7 @@ export class Ui {
         <button class="btn secondary" data-m="${sc.id}">Briefing</button>`).join('')}`;
       this.bindMissionCards(panel);
     } else if (s === 'multiplayer') {
-      panel.innerHTML = `<h2>Multiplayer</h2>
-        <p><span class="tag red">Not available yet</span></p>
-        <p>Online play is not implemented in this build, and nothing on this screen pretends otherwise. The game currently runs single-player against AI only.</p>
-        <h3>What is ready for it</h3>
-        <ul class="muted">
-          <li>The simulation (ballistics, flight model, armour, objectives) is pure TypeScript with no rendering, so a Node.js server can run it authoritatively.</li>
-          <li>All damage and objective decisions go through one battle context, the place a server would own.</li>
-        </ul>
-        <h3>Planned path</h3>
-        <ol class="muted">
-          <li>Local two-player test over WebSocket on your network (server-authoritative).</li>
-          <li>Accounts and profiles (email/password or Google sign-in) backed by PostgreSQL.</li>
-          <li>Friends, parties and invitations, then public servers and multi-crew vehicles.</li>
-          <li>Voice chat via WebRTC.</li>
-        </ol>`;
+      this.multiplayerPanel(panel);
     } else if (s === 'vehicles') {
       this.vehicles(panel);
     } else if (s === 'settings') {
@@ -310,6 +298,130 @@ export class Ui {
     } else if (s === 'profile') {
       this.profilePanel(panel);
     }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Multiplayer: host or join a room, lobby, start
+  // ------------------------------------------------------------------------------------------
+  private room: Room | null = null;
+  private roomOff: (() => void)[] = [];
+  private mpError = '';
+  private mpBusy = false;
+  private mpScenario = 'battle-railway-town';
+  private mpSide: Faction = Faction.Poland;
+  private startedScenario: string | null = null;
+
+  private multiplayerPanel(panel: HTMLElement): void {
+    if (!configured()) {
+      panel.innerHTML = `<h2>Multiplayer</h2><p class="warn">Online play needs the game's Supabase connection, which this build does not have. Nothing here works offline.</p>`;
+      return;
+    }
+    const battles = allScenarios().filter((x) => x.mode === 'infantry');
+    const sidePick = (attr: string, cur: Faction): string => `<div class="faction-pick">${[Faction.Poland, Faction.Germany].map((f) => `<button class="card ${f === cur ? 'selected' : ''}" ${attr}="${f}"><div class="k">${factionName(f)}</div></button>`).join('')}</div>`;
+    const r = this.room;
+    if (!r) {
+      panel.innerHTML = `<h2>Multiplayer</h2>
+        <p class="muted">Infantry battles with your friends over the internet, against the AI and each other. One player hosts: his machine runs the AI soldiers, tanks and objectives; everyone else joins with a five-letter code. Up to ${MAX_PLAYERS} players per game.</p>
+        <p class="muted small">Your callsign: <b>${esc(profile.callsign)}</b> (change it in Player Profile).</p>
+        ${this.mpError ? `<p class="warn">${esc(this.mpError)}</p>` : ''}
+        <div class="mp-grid">
+          <section class="mp-box"><h3>Host a game</h3>
+            <label class="muted small">Battle</label>
+            <select id="mp-scen">${battles.map((b) => `<option value="${b.id}" ${b.id === this.mpScenario ? 'selected' : ''}>${esc(b.title)} — ${esc(b.subtitle)}</option>`).join('')}</select>
+            <label class="muted small">Your side</label>${sidePick('data-hs', this.mpSide)}
+            <button class="btn" id="mp-host" ${this.mpBusy ? 'disabled' : ''}>${this.mpBusy ? 'Connecting…' : 'Create game'}</button>
+          </section>
+          <section class="mp-box"><h3>Join a game</h3>
+            <label class="muted small" for="mp-code">Code from the host</label>
+            <input type="text" id="mp-code" maxlength="5" placeholder="ABCDE" style="text-transform:uppercase;letter-spacing:0.3em;font-size:22px;width:160px">
+            <label class="muted small">Your side</label>${sidePick('data-js', this.mpSide)}
+            <button class="btn" id="mp-join" ${this.mpBusy ? 'disabled' : ''}>${this.mpBusy ? 'Connecting…' : 'Join'}</button>
+          </section>
+        </div>
+        <p class="muted small">Online traffic runs through the game's Supabase project (Realtime). Its free plan allows about 100 messages a second in total; each player sends five a second to every other player, so a game holds up to four players.</p>`;
+      panel.querySelectorAll<HTMLButtonElement>('[data-hs],[data-js]').forEach((x) => x.addEventListener('click', () => {
+        this.mpSide = Number(x.dataset.hs ?? x.dataset.js) as Faction;
+        this.multiplayerPanel(panel);
+      }));
+      panel.querySelector<HTMLSelectElement>('#mp-scen')!.addEventListener('change', (e) => (this.mpScenario = (e.target as HTMLSelectElement).value));
+      const go = (make: () => Promise<Room>): void => {
+        this.mpBusy = true;
+        this.mpError = '';
+        this.multiplayerPanel(panel);
+        make().then((room) => {
+          this.mpBusy = false;
+          this.enterRoom(room, panel);
+        }).catch((e: Error) => {
+          this.mpBusy = false;
+          this.mpError = e.message;
+          this.multiplayerPanel(panel);
+        });
+      };
+      panel.querySelector('#mp-host')!.addEventListener('click', () => go(() => Room.create(profile.callsign, this.mpSide)));
+      panel.querySelector('#mp-join')!.addEventListener('click', () => {
+        const code = panel.querySelector<HTMLInputElement>('#mp-code')!.value.trim();
+        if (code.length !== 5) {
+          this.mpError = 'The code has five letters.';
+          this.multiplayerPanel(panel);
+          return;
+        }
+        go(() => Room.join(code, profile.callsign, this.mpSide));
+      });
+      return;
+    }
+    const sc = allScenarios().find((x) => x.id === this.mpScenario);
+    const players = [...r.players.values()].sort((a, b) => Number(b.host) - Number(a.host));
+    panel.innerHTML = `<h2>Multiplayer lobby</h2>
+      <div class="mp-code"><span class="muted small">Game code</span><b>${esc(r.code)}</b><span class="muted small">Send this to your friends: Multiplayer → Join a game.</span></div>
+      ${r.isHost ? `<p>Battle: <b>${esc(sc?.title ?? '')}</b> <span class="muted">${esc(sc?.subtitle ?? '')}</span></p>` : '<p class="muted">Waiting for the host to start the battle…</p>'}
+      <table class="stats mp-players"><tr><th>Player</th><th>Side</th><th></th></tr>${players.map((p) => `<tr><td>${esc(p.name)}${p.id === r.me ? ' <span class="muted">(you)</span>' : ''}</td><td>${factionName(p.side)}</td><td>${p.host ? '<span class="tag">Host</span>' : ''}</td></tr>`).join('')}</table>
+      <h3>Your side</h3>${sidePick('data-ls', r.mySide)}
+      <div class="row">${r.isHost ? `<button class="btn" id="mp-start">Start battle</button>` : ''}<button class="btn secondary" id="mp-leave">Leave</button></div>
+      ${players.length > MAX_PLAYERS ? `<p class="warn">More than ${MAX_PLAYERS} players: expect lag and dropped messages on the free plan.</p>` : ''}`;
+    panel.querySelectorAll<HTMLButtonElement>('[data-ls]').forEach((x) => x.addEventListener('click', () => {
+      r.setSide(Number(x.dataset.ls) as Faction);
+      this.mpSide = r.mySide;
+      this.multiplayerPanel(panel);
+    }));
+    panel.querySelector('#mp-start')?.addEventListener('click', () => {
+      if (!sc) return;
+      this.startedScenario = sc.id;
+      r.send('start', { scen: sc.id });
+      this.act.startOnline(sc, r.mySide, r);
+    });
+    panel.querySelector('#mp-leave')!.addEventListener('click', () => {
+      this.leaveRoom();
+      this.multiplayerPanel(panel);
+    });
+  }
+
+  private enterRoom(room: Room, panel: HTMLElement): void {
+    this.room = room;
+    this.startedScenario = null;
+    const refresh = (): void => {
+      if (this.room === room && document.body.contains(panel) && !this.startedScenario) this.multiplayerPanel(panel);
+    };
+    this.roomOff.push(room.onChange(() => {
+      refresh();
+      // somebody joined a battle that is already running: tell him which one
+      if (room.isHost && this.startedScenario) room.send('start', { scen: this.startedScenario });
+    }));
+    this.roomOff.push(room.onMessage((m) => {
+      if (m.t !== 'start' || room.isHost || this.startedScenario) return;
+      const sc = allScenarios().find((x) => x.id === (m.d as { scen: string }).scen);
+      if (!sc) return;
+      this.startedScenario = sc.id;
+      this.act.startOnline(sc, room.mySide, room);
+    }));
+    this.multiplayerPanel(panel);
+  }
+
+  /** Leaves the current room (also called when an online battle is quit). */
+  leaveRoom(): void {
+    for (const f of this.roomOff.splice(0)) f();
+    this.room?.leave();
+    this.room = null;
+    this.startedScenario = null;
   }
 
   // ------------------------------------------------------------------------------------------

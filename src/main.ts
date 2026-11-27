@@ -11,6 +11,7 @@ import { PlayerController } from './game/player';
 import { ScenarioDef, SCENARIOS } from './game/scenarios';
 import { Hud } from './ui/hud';
 import { Ui, allScenarios } from './ui/menus';
+import type { Room } from './online/room';
 import type { SupplyCrate } from './entities/crate';
 import { TacticalMap } from './ui/tacticalMap';
 import { account, configured, initAccount } from './online/account';
@@ -52,6 +53,7 @@ class Game {
     this.player = new PlayerController(this.camera);
     this.ui = new Ui(document.getElementById('ui') as HTMLElement, {
       startMission: (sc, f) => this.startMission(sc, f),
+      startOnline: (sc, f, room) => this.startMission(sc, f, room),
       deploy: (c) => this.deploy(c),
       resume: () => this.resume(),
       redeploy: () => this.redeploy(),
@@ -75,6 +77,13 @@ class Game {
     this.ui.mainMenu();
     void initAccount();
     requestAnimationFrame(() => this.frame());
+    // A hidden browser tab gets almost no animation frames: keep an online battle (and its network
+    // messages) going at 10 Hz so the other players are not frozen.
+    window.setInterval(() => {
+      const b = this.battle;
+      if (!document.hidden || !b?.net || this.state === 'menu' || this.state === 'ended') return;
+      b.update(0.1);
+    }, 100);
   }
 
   private applySettings(): void {
@@ -95,14 +104,18 @@ class Game {
   }
 
   // ------------------------------------------------------------------------------------------
-  startMission(sc: ScenarioDef, faction: Faction): void {
+  /** Online room of the current battle, if any. */
+  private room: Room | null = null;
+
+  startMission(sc: ScenarioDef, faction: Faction, room?: Room): void {
+    this.room = room ?? null;
     const loading = this.ui.loading(`LOADING ${sc.title.toUpperCase()}...`);
     this.ui.clear();
     window.setTimeout(async () => {
       await loadModels();
       await loadVehicleModels();
       this.battle?.dispose();
-      this.battle = new Battle(sc, this.renderer);
+      this.battle = new Battle(sc, this.renderer, room);
       this.faction = faction;
       this.renderer.toneMappingExposure = sc.atmosphere.exposure;
       this.player.reset();
@@ -226,6 +239,8 @@ class Game {
   }
 
   quitToMenu(): void {
+    if (this.room) this.ui.leaveRoom();
+    this.room = null;
     this.input.unlock();
     this.input.enabled = false;
     this.battle?.dispose();
@@ -269,7 +284,9 @@ class Game {
     if (this.state === 'playing' && this.input.rawPressed('Escape')) this.pause();
     else if (this.state === 'crate' && this.input.rawPressed('Escape')) this.closeCrate(true);
     else if (this.state === 'map' && (this.input.rawPressed('Escape') || this.input.rawPressed(key('map')))) this.closeMap();
-    if (this.state === 'playing' || this.state === 'deploy' || this.state === 'crate' || this.state === 'map') {
+    // Online battles keep running while the pause menu is open (the others are still playing).
+    const online = !!b.net && this.state === 'paused';
+    if (this.state === 'playing' || this.state === 'deploy' || this.state === 'crate' || this.state === 'map' || online) {
       if (this.state === 'playing') {
         this.player.update(dt, b, this.input);
         const req = this.player.takeRequest();
