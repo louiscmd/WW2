@@ -1,13 +1,15 @@
 // First-person weapon and hands, rendered in a separate scene on top of the world so the weapon never
 // clips into walls. Procedural animation: sway, bob, recoil, bolt cycling, reloading, sprinting, ADS.
 import {
-  AmbientLight, BoxGeometry, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Mesh, Object3D, PerspectiveCamera, Scene, TorusGeometry,
+  AmbientLight, BoxGeometry, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Mesh, Object3D, PerspectiveCamera, Scene, TorusGeometry, Vector3,
 } from 'three';
 import { clamp, lerp } from '../core/math';
 import type { WeaponSpec } from '../sim/infantry';
 import { Faction } from '../sim/ballistics';
 import { mat, PALETTE } from '../world/assets';
 import { FACES, pickIndex, UNIFORMS } from '../sim/uniforms';
+import { soldierAsset, WeaponModel, weaponModel } from '../world/models';
+import { RiggedSoldier } from '../entities/riggedSoldier';
 import type { Soldier } from '../entities/soldier';
 
 export class ViewModel {
@@ -21,6 +23,14 @@ export class ViewModel {
   private swap = 0;
   private lastSlot = 1;
   private readonly bolt = new Object3D();
+  /** Authored weapon model in hand (null: older procedural weapon). */
+  private model: WeaponModel | null = null;
+  /** Root positions (grip in camera space) at the hip and when aiming down the sights. */
+  private hipPose = { x: 0.15, y: -0.165, z: -0.3 };
+  /** First-person arms (rigged soldier, arms only) and the look they were built for. */
+  private arms: RiggedSoldier | null = null;
+  private armsKey = '';
+  private adsPose = { x: 0, y: -0.034, z: -0.22 };
   private specId = '';
   private aim = 0;
   private bob = 0;
@@ -31,9 +41,10 @@ export class ViewModel {
   scoped = false;
 
   constructor() {
-    this.scene.add(new HemisphereLight(0xdfe6ee, 0x5a5040, 3.2));
-    this.scene.add(new AmbientLight(0xffffff, 0.9));
-    const d = new DirectionalLight(0xfff0dd, 3.5);
+    // Moderate lights: the world's environment map (set each frame) does most of the work.
+    this.scene.add(new HemisphereLight(0xdfe6ee, 0x5a5040, 1.1));
+    this.scene.add(new AmbientLight(0xffffff, 0.15));
+    const d = new DirectionalLight(0xfff0dd, 1.8);
     d.position.set(1, 2, 1);
     this.scene.add(d);
     this.scene.add(this.camera);
@@ -54,9 +65,11 @@ export class ViewModel {
       this.item.add(mesh);
       return mesh;
     };
-    // Right hand and sleeve
-    add(new BoxGeometry(0.07, 0.07, 0.11), skin, 0.02, -0.06, 0.02, 0.3);
-    add(new BoxGeometry(0.08, 0.08, 0.3), sleeve, 0.06, -0.11, 0.22, 0.3);
+    // Right hand and sleeve (only without the rigged arms)
+    if (!this.arms) {
+      add(new BoxGeometry(0.07, 0.07, 0.11), skin, 0.02, -0.06, 0.02, 0.3);
+      add(new BoxGeometry(0.08, 0.08, 0.3), sleeve, 0.06, -0.11, 0.22, 0.3);
+    }
     if (slot === 3) {
       if (s.grenadeId === 'stg24') {
         add(new CylinderGeometry(0.035, 0.035, 0.08, 10), mat(0x4c5246), 0.01, 0.13, -0.03);
@@ -80,14 +93,59 @@ export class ViewModel {
       add(new CylinderGeometry(0.025, 0.028, 0.12, 10), dark, 0.04, 0.0, -0.06, Math.PI / 2);
       add(new BoxGeometry(0.05, 0.02, 0.04), dark, 0.0, 0.0, -0.05);
       // Left hand
-      add(new BoxGeometry(0.07, 0.07, 0.11), skin, -0.06, -0.06, 0.0, 0.3);
-      add(new BoxGeometry(0.08, 0.08, 0.3), sleeve, -0.1, -0.11, 0.2, 0.3);
+      if (!this.arms) {
+        add(new BoxGeometry(0.07, 0.07, 0.11), skin, -0.06, -0.06, 0.0, 0.3);
+        add(new BoxGeometry(0.08, 0.08, 0.3), sleeve, -0.1, -0.11, 0.2, 0.3);
+      }
     }
   }
 
   private build(spec: WeaponSpec, faction: Faction, uniformColor: number, skinColor: number): void {
     this.gun.clear();
     this.bolt.clear();
+    this.model = weaponModel(spec.id);
+    this.hipPose = { x: 0.15, y: -0.165, z: -0.3 };
+    this.adsPose = { x: 0, y: -0.034, z: -0.22 };
+    if (this.model) {
+      const m = this.model;
+      this.gun.add(m.high);
+      const pistol = spec.category === 'pistol';
+      // Aiming: the rear sight sits on the view axis, 13 cm in front of the eye (pistol: at arm's length).
+      const sr = m.points.sight_rear;
+      this.adsPose = { x: -sr.x, y: -sr.y, z: (pistol ? -0.34 : -0.13) - sr.z };
+      this.hipPose = pistol ? { x: 0.12, y: -0.14, z: -0.34 } : { x: 0.13, y: -0.15, z: -0.17 };
+      if (this.arms) {
+        this.gun.traverse((o) => {
+          o.frustumCulled = false;
+        });
+        return;
+      }
+      const skin = mat(skinColor);
+      const sleeve = mat(uniformColor);
+      const hand = (p: { x: number; y: number; z: number }, size: [number, number, number], rot: [number, number, number]): void => {
+        const h = new Mesh(new BoxGeometry(...size), skin);
+        h.position.set(p.x, p.y, p.z);
+        h.rotation.set(...rot);
+        this.gun.add(h);
+      };
+      hand({ x: 0.0, y: -0.035, z: 0.02 }, [0.06, 0.085, 0.1], [0.5, 0, 0]);
+      const sp = m.points.support;
+      if (!pistol) hand({ x: sp.x - 0.005, y: sp.y - 0.025, z: sp.z }, [0.065, 0.06, 0.11], [0, 0, 0.35]);
+      const arm = new Mesh(new BoxGeometry(0.08, 0.08, 0.32), sleeve);
+      arm.position.set(0.05, -0.1, 0.2);
+      arm.rotation.x = 0.35;
+      this.gun.add(arm);
+      if (!pistol) {
+        const arm2 = new Mesh(new BoxGeometry(0.08, 0.08, 0.34), sleeve);
+        arm2.position.set(sp.x - 0.07, sp.y - 0.09, sp.z + 0.17);
+        arm2.rotation.set(0.25, -0.3, 0);
+        this.gun.add(arm2);
+      }
+      this.gun.traverse((o) => {
+        o.frustumCulled = false;
+      });
+      return;
+    }
     const wood = mat(PALETTE.wood, { roughness: 0.6 });
     const steel = mat(0x2a2b2d, { metalness: 0.75, roughness: 0.35 });
     const skin = mat(skinColor);
@@ -160,6 +218,20 @@ export class ViewModel {
 
   update(dt: number, s: Soldier, aspect: number, fov: number): void {
     const w = s.weapon;
+    // Rigged first-person arms (same mesh and skeleton as the soldier, arms only).
+    const ak = `${s.faction}:${s.look.uniform}:${s.look.face}`;
+    if (soldierAsset() && ak !== this.armsKey) {
+      if (this.arms) this.camera.remove(this.arms.root);
+      this.arms = new RiggedSoldier(s.faction, s.look, true);
+      // Head of the skeleton at the eye: shoulders sit just below and behind the camera.
+      this.arms.root.position.set(0, -1.6, 0.1);
+      this.arms.root.traverse((o) => {
+        o.frustumCulled = false;
+      });
+      this.camera.add(this.arms.root);
+      this.armsKey = ak;
+      this.specId = '';
+    }
     const uni = pickIndex(UNIFORMS[s.faction], s.look.uniform).color;
     const skinC = pickIndex(FACES, s.look.face).skin;
     const key = `${w.spec.id}${s.faction}:${uni}:${skinC}`;
@@ -194,8 +266,8 @@ export class ViewModel {
     this.swayX = lerp(this.swayX, 0, Math.min(1, dt * 5));
     this.swayY = lerp(this.swayY, 0, Math.min(1, dt * 5));
     // Base poses
-    const hip = { x: 0.15, y: -0.165, z: -0.3 };
-    const ads = { x: 0, y: -0.034, z: -0.22 };
+    const hip = this.hipPose;
+    const ads = this.adsPose;
     let x = lerp(hip.x, ads.x, this.aim), y = lerp(hip.y, ads.y, this.aim), z = lerp(hip.z, ads.z, this.aim);
     let rx = 0, ry = 0, rz = 0;
     x += Math.cos(this.bob) * 0.012 * bobAmt + this.swayX;
@@ -211,9 +283,18 @@ export class ViewModel {
       this.bolt.position.z = 0.02 + cycle * 0.09;
       this.bolt.rotation.z = cycle * 0.9;
       y -= cycle * 0.02;
+      if (this.model?.bolt) {
+        // Turn the handle up, then pull the bolt back (glTF frame: bore along +X).
+        this.model.bolt.rotation.x = -Math.min(1, cycle * 2.5) * 1.15;
+        this.model.bolt.position.x = -Math.max(0, cycle - 0.35) / 0.65 * 0.085;
+      }
     } else {
       this.bolt.position.z = 0.02;
       this.bolt.rotation.z = 0;
+      if (this.model?.bolt) {
+        this.model.bolt.rotation.x = 0;
+        this.model.bolt.position.x = 0;
+      }
     }
     // Reload: dip and roll the weapon
     if (w.reloading) {
@@ -247,6 +328,19 @@ export class ViewModel {
     this.root.position.set(x, y, z);
     this.root.rotation.set(rx, ry, rz);
     this.root.visible = !this.scoped && !(s.slot === 6 && s.aiming);
+    if (this.arms) {
+      this.arms.root.visible = this.root.visible;
+      this.camera.updateMatrixWorld(true);
+      if (s.weaponInHand && this.model) {
+        const pistol = w.spec.category === 'pistol';
+        const grip = this.gun.localToWorld(new Vector3(0, -0.01, 0.02));
+        const support = this.gun.localToWorld(pistol ? new Vector3(-0.025, -0.03, 0.03) : this.model.points.support.clone().add(new Vector3(0, -0.02, 0)));
+        this.arms.fpReach(grip, support);
+      } else {
+        const it = this.item.localToWorld(new Vector3(0, -0.04, 0.03));
+        this.arms.fpReach(it, s.slot === 6 ? this.item.localToWorld(new Vector3(-0.07, -0.04, 0.02)) : this.camera.localToWorld(new Vector3(-0.35, -0.7, 0.2)));
+      }
+    }
   }
 
   /** Mouse movement makes the weapon lag behind the view slightly. */

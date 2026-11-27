@@ -14,6 +14,7 @@ import { Ui } from './ui/menus';
 import type { SupplyCrate } from './entities/crate';
 import { TacticalMap } from './ui/tacticalMap';
 import { account, configured, initAccount } from './online/account';
+import { loadModels } from './world/models';
 import { key } from './core/settings';
 
 type State = 'menu' | 'deploy' | 'playing' | 'paused' | 'ended' | 'crate' | 'map';
@@ -66,6 +67,9 @@ class Game {
     this.applySettings();
     this.resize();
     this.ui.accountLine = () => (account.user ? `Online · ${account.username ?? ''}` : configured() ? 'Not signed in' : 'Local profile');
+    void loadModels().then(() => {
+      if (this.state === 'menu') this.ui.mainMenu();
+    });
     this.ui.mainMenu();
     void initAccount();
     requestAnimationFrame(() => this.frame());
@@ -92,7 +96,8 @@ class Game {
   startMission(sc: ScenarioDef, faction: Faction): void {
     const loading = this.ui.loading(`LOADING ${sc.title.toUpperCase()}...`);
     this.ui.clear();
-    window.setTimeout(() => {
+    window.setTimeout(async () => {
+      await loadModels();
       this.battle?.dispose();
       this.battle = new Battle(sc, this.renderer);
       this.faction = faction;
@@ -314,6 +319,9 @@ class Game {
     this.renderer.render(b.world.scene, this.camera);
     const s = b.playerSoldier;
     if ((this.state === 'playing' || this.state === 'crate' || this.state === 'map') && s && s.alive && !s.inVehicle && !this.player.thirdPerson) {
+      // The weapon reflects the same sky as the world (metal and oiled wood need an environment).
+      this.player.viewmodel.scene.environment = b.world.scene.environment;
+      this.player.viewmodel.scene.environmentIntensity = 0.9;
       this.player.viewmodel.update(dt, s, this.camera.aspect, this.camera.fov * 0.85);
       this.renderer.autoClear = false;
       this.renderer.clearDepth();

@@ -257,7 +257,8 @@ export class PreviewStage {
     if (this.autoSpin) this.yaw += dt * 0.12;
     // Idle breathing for the soldier
     if (this.soldier) {
-      this.soldier.model.upper.rotation.x = Math.sin(this.t * 1.4) * 0.015;
+      // Idle breathing and the hands on the weapon (rigged soldier: idle clip plus IK).
+      this.soldier.model.animate(dt, 0, 'stand', -0.3, true, 0, false);
     }
     const cp = Math.cos(this.pitch);
     const dir = new Vector3(Math.sin(this.yaw) * cp, Math.sin(this.pitch), Math.cos(this.yaw) * cp);

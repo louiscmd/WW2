@@ -14,6 +14,8 @@ import {
 } from '../sim/infantry';
 import { mat, PALETTE } from '../world/assets';
 import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
+import { soldierAsset, weaponModel } from '../world/models';
+import { RiggedSoldier } from './riggedSoldier';
 import { WeaponState } from './weapon';
 
 let nextId = 1;
@@ -186,8 +188,24 @@ class SoldierModel {
     this.upper.add(this.gun);
   }
 
-  setGunLength(len: number): void {
+  private authored: Object3D | null = null;
+
+  /** Shows the weapon: the authored model when there is one, otherwise the simple stand-in. */
+  setWeapon(id: string, len: number): void {
     const [stock, barrel] = this.gun.children as Mesh[];
+    if (this.authored) {
+      this.gun.remove(this.authored);
+      this.authored = null;
+    }
+    const wm = weaponModel(id);
+    if (wm) {
+      this.authored = wm.low;
+      // Grip at the right hand, slightly behind the old stand-in's centre.
+      wm.low.position.set(0, -0.05, 0.16);
+      this.gun.add(wm.low);
+    }
+    if (stock) stock.visible = !wm;
+    if (barrel) barrel.visible = !wm;
     if (stock) stock.scale.z = len / 1.1;
     if (barrel) {
       barrel.scale.z = len / 1.1;
@@ -282,7 +300,7 @@ export class Soldier implements Combatant {
   lastHitTime = -99;
   lastDamageDir = new Vector3();
   inVehicle = false;
-  readonly model: SoldierModel;
+  readonly model: SoldierModel | RiggedSoldier;
   readonly look: SoldierLook;
   readonly center = new Vector3();
   readonly boundRadius = 1.1;
@@ -307,7 +325,9 @@ export class Soldier implements Combatant {
     this.binoculars = opts.binoculars;
     this.look = look ?? randomLook();
     if (cls === InfantryClass.Medic && !look) this.look.equipment.medBag = true;
-    this.model = new SoldierModel(faction, this.weapons[0].spec.lengthM, this.look);
+    // The rigged, animated soldier when its model is loaded; the older box figure otherwise.
+    this.model = soldierAsset() ? new RiggedSoldier(faction, this.look) : new SoldierModel(faction, this.weapons[0].spec.lengthM, this.look);
+    this.model.setWeapon(this.weapons[0].spec.id, this.weapons[0].spec.lengthM);
   }
 
   get weapon(): WeaponState {
@@ -331,7 +351,7 @@ export class Soldier implements Combatant {
     this.medKits = choice.medKits;
     this.repairKits = choice.repairKits;
     this.binoculars = choice.binoculars;
-    this.model.setGunLength(this.weapons[0].spec.lengthM);
+    this.model.setWeapon(this.weapons[0].spec.id, this.weapons[0].spec.lengthM);
   }
 
   /** What the soldier carries now, in crate-choice form. */
@@ -607,6 +627,7 @@ export class Soldier implements Combatant {
       this.model.root.rotation.y = this.yaw;
       this.animAcc += dt;
       const every = this.lod === 0 || this.isPlayer ? 1 : this.lod === 1 ? 2 : 4;
+      if (this.model instanceof RiggedSoldier) this.model.ik = this.lod < 2 || this.isPlayer;
       if (++this.animFrame % every === 0) {
         this.model.animate(this.animAcc, Math.hypot(this.vel.x, this.vel.z), this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
         this.animAcc = 0;
