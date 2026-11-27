@@ -32,6 +32,8 @@ export class Builder {
   readonly col: CollisionWorld;
   readonly rng: Rng;
   readonly cover: CoverPoint[] = [];
+  /** Doorways (centre and outward normal) the navigation grid must keep open. */
+  readonly doorways: { x: number; z: number; nx: number; nz: number }[] = [];
   private readonly buckets = new Map<MeshStandardMaterial, BufferGeometry[]>();
   readonly trees: TreeData[] = [];
   /** Building footprints for the tactical map: [x, z, w, d, yaw]. */
@@ -309,6 +311,8 @@ export class Builder {
           this.box(wx(lx, lz), g, wz(lx, lz), sd.along === 'x' ? piece : t, roof, sd.along === 'x' ? t : piece, yaw, color, 'concrete');
         }
         this.box(wx(sd.lx, sd.lz), g + 2.1, wz(sd.lx, sd.lz), sd.along === 'x' ? 1.2 : t, roof - 2.1, sd.along === 'x' ? t : 1.2, yaw, color, 'concrete');
+        const dnx = sd.along === 'x' ? 0 : Math.sign(sd.lx), dnz = sd.along === 'x' ? Math.sign(sd.lz) : 0;
+        this.doorways.push({ x: wx(sd.lx, sd.lz), z: wz(sd.lx, sd.lz), nx: dnx * c + dnz * s, nz: -dnx * s + dnz * c });
         continue;
       }
       this.box(wx(sd.lx, sd.lz), g, wz(sd.lx, sd.lz), bw, slitBottom, bd, yaw, color, 'concrete');

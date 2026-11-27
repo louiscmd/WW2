@@ -3,6 +3,7 @@
 import {
   BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SphereGeometry, Vector3,
 } from 'three';
+import { AMMO_PACK, type Stack } from '../sim/items';
 import { audio, ShotKind } from '../core/audio';
 import { settings, SoldierLook } from '../core/settings';
 import { FACES, HEADGEAR, pickIndex, UNIFORMS } from '../sim/uniforms';
@@ -352,6 +353,54 @@ export class Soldier implements Combatant {
     this.repairKits = choice.repairKits;
     this.binoculars = choice.binoculars;
     this.model.setWeapon(this.weapons[0].spec.id, this.weapons[0].spec.lengthM);
+  }
+
+  /** Call after items were taken or put back: shows the weapon now in hand. */
+  inventoryChanged(): void {
+    if (this.weaponIndex >= this.weapons.length) this.weaponIndex = 0;
+    if (this.slot <= 2) this.slot = this.weaponIndex + 1;
+    this.aiming = false;
+    this.model.setWeapon(this.weapon.spec.id, this.weapon.spec.lengthM);
+  }
+
+  /**
+   * Takes the item in hand out of the inventory to drop it: the weapon (with its spare rounds, as
+   * long as another weapon remains), one grenade, one dressing, one kit or the binoculars.
+   */
+  dropInHand(): Stack[] {
+    const out: Stack[] = [];
+    if (this.slot <= 2) {
+      if (this.weapons.length <= 1) return out;
+      const w = this.weapons[this.weaponIndex];
+      out.push({ kind: 'weapon', id: w.spec.id, count: 1, full: 0 });
+      const p = AMMO_PACK[w.munition.id];
+      const packets = p ? Math.floor(w.reserve / p.rounds) : 0;
+      if (packets > 0) out.push({ kind: 'ammo', id: w.munition.id, count: packets, full: 0 });
+      this.weapons.splice(this.weaponIndex, 1);
+      this.weaponIndex = 0;
+      this.slot = 1;
+      this.inventoryChanged();
+    } else if (this.slot === 3 && this.grenades > 0) {
+      out.push({ kind: 'grenade', id: this.grenadeId, count: 1, full: 0 });
+      this.grenades--;
+    } else if (this.slot === 4 && this.bandages > 0) {
+      out.push({ kind: 'bandage', id: '', count: 1, full: 0 });
+      this.bandages--;
+    } else if (this.slot === 5 && (this.repairKits > 0 || this.medKits > 0)) {
+      if (this.repairKits > 0) {
+        out.push({ kind: 'repairkit', id: '', count: 1, full: 0 });
+        this.repairKits--;
+      } else {
+        out.push({ kind: 'medkit', id: '', count: 1, full: 0 });
+        this.medKits--;
+      }
+    } else if (this.slot === 6 && this.binoculars) {
+      out.push({ kind: 'binoculars', id: '', count: 1, full: 0 });
+      this.binoculars = false;
+    }
+    // nothing left of that item: back to the weapon
+    if (this.slot >= 3 && !(this.slot === 3 ? this.grenades : this.slot === 4 ? this.bandages : this.slot === 5 ? this.medKits + this.repairKits : this.binoculars ? 1 : 0)) this.slot = this.weaponIndex + 1;
+    return out;
   }
 
   /** What the soldier carries now, in crate-choice form. */

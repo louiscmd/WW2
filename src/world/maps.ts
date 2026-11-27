@@ -112,7 +112,7 @@ export function buildWesterplatte(w: World): MapLayout {
     }
   }
   b.box(B.x, bg + 8.5, B.z, 35, 0.6, 14, 0, 0x5e5a52, 'concrete');
-  b.blockhouse(B.x + 22, B.z + 2, 0, 9, 9, 'w');
+  b.blockhouse(B.x + 22, B.z + 2, 0, 9, 9, 's'); // door away from the barracks wall (0.5 m off its west side)
   b.sandbags(B.x - 17, B.z + 9, B.x + 17, B.z + 9, south);
   b.sandbags(B.x - 20, B.z - 6, B.x - 20, B.z + 8, { x: B.x - 60, z: B.z });
   crates(b, B.x - 10, B.z - 12, 8);
@@ -211,6 +211,7 @@ export function buildWesterplatte(w: World): MapLayout {
 
   b.finish();
   w.cover = b.cover;
+  w.doorways = b.doorways;
   w.footprints.push(...b.footprints);
   w.finalize(b.trees, new Vector3(PB.x, 2, PB.z));
   w.buildNav(2, 0.45);
@@ -278,6 +279,7 @@ export function buildBzura(w: World): MapLayout {
   b.forest(12, -1180, 1180, -1180, 1180, 0.4);
   b.finish();
   w.cover = b.cover;
+  w.doorways = b.doorways;
   w.footprints.push(...b.footprints);
   w.finalize(b.trees, new Vector3(Z.polishBase.x, 5, Z.polishBase.z));
   w.buildNav(4, 2.2);
@@ -367,6 +369,7 @@ export function buildCountryside(w: World): MapLayout {
 
   b.finish();
   w.cover = b.cover;
+  w.doorways = b.doorways;
   w.footprints.push(...b.footprints);
   w.finalize(null, new Vector3(C.airfield.x, 300, C.airfield.z), 34000);
   return {
@@ -514,6 +517,7 @@ export function buildWarsaw(w: World): MapLayout {
   flagPole(b, A.polishBase.x + 14, A.polishBase.z - 6);
   b.finish();
   w.cover = b.cover;
+  w.doorways = b.doorways;
   w.footprints.push(...b.footprints);
   w.finalize(b.trees, new Vector3(A.polishBase.x, 33, A.polishBase.z));
   w.buildNav(2, 0.45);

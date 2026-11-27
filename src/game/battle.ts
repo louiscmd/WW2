@@ -29,6 +29,8 @@ import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/type
 import { buildBzura, buildCountryside, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps';
 import { World } from '../world/world';
 import { SupplyCrate } from '../entities/crate';
+import { GroundItem } from '../entities/groundItem';
+import { takeOne, type Stack } from '../sim/items';
 import { WheeledVehicle } from '../entities/vehicle';
 import { findWheeled } from '../sim/vehicles';
 import { ConvoyAI } from '../ai/convoyAI';
@@ -99,6 +101,8 @@ export class Battle implements BattleContext {
   readonly runways: { id: string; faction: Faction; name: string; rw: Runway }[] = [];
   readonly spawns: SpawnState[] = [];
   readonly crates: SupplyCrate[] = [];
+  /** Dropped items lying on the ground. */
+  readonly groundItems: GroundItem[] = [];
   /** Enemy positions known to the player's side: time last seen and where. */
   readonly detected = new Map<Combatant, { t: number; pos: Vector3; reported: boolean }>();
   /** Air missions: objectives done, the player must still land at a friendly airfield. */
@@ -261,7 +265,7 @@ export class Battle implements BattleContext {
         const ok = this.world.nav ? this.world.nav.isFree(cx, cz) && this.world.nav.isFree(cx + 0.8, cz) && this.world.nav.isFree(cx - 0.8, cz) : true;
         if (!ok) continue;
         // Stencilled front (+Z local) faces the spawn point.
-        const c = new SupplyCrate(def.faction, new Vector3(cx, this.world.col.heightAt(cx, cz), cz), Math.atan2(-Math.cos(a), -Math.sin(a)), def.name, this.world.col);
+        const c = new SupplyCrate(def.faction, new Vector3(cx, this.world.col.heightAt(cx, cz), cz), Math.atan2(-Math.cos(a), -Math.sin(a)), def.name, this.world.col, def.kind === 'base' || def.kind === 'staging' || def.kind === 'airfield');
         this.crates.push(c);
         this.world.scene.add(c.root);
         break;
@@ -1041,6 +1045,14 @@ export class Battle implements BattleContext {
       t.fn();
     }
     for (const c of this.crates) c.update(dt);
+    for (let i = this.groundItems.length - 1; i >= 0; i--) {
+      const g = this.groundItems[i];
+      g.age += dt;
+      if (g.taken || g.age > 300) {
+        this.world.scene.remove(g.root);
+        this.groundItems.splice(i, 1);
+      }
+    }
     if (this.scenario.mode === 'aircraft') this.airAwareness(dt);
 
     // Suppression targets for projectiles
@@ -1264,6 +1276,39 @@ export class Battle implements BattleContext {
   /** Aircraft types the player may pick for a faction in this scenario. */
   static aircraftChoices(f: Faction): string[] {
     return AIRCRAFT.filter((a) => a.side === f && (f === Faction.Poland ? !isBomber(a) || a.id === 'pzl_23b' : a.role === 'fighter' || a.role === 'heavyFighter' || a.id === 'ju87b1')).map((a) => a.id);
+  }
+
+  /** Lays items on the ground in front of a soldier (or where he fell). */
+  dropItems(s: Soldier, stacks: Stack[]): void {
+    const f = s.forwardFlat();
+    stacks.forEach((st, k) => {
+      const x = s.pos.x + f.x * 0.9 + f.z * (k - 0.5) * 0.35, z = s.pos.z + f.z * 0.9 - f.x * (k - 0.5) * 0.35;
+      this.addGroundItem(st, x, z, s.yaw + 1.2 + k * 0.4);
+    });
+  }
+
+  private addGroundItem(st: Stack, x: number, z: number, yaw: number): void {
+    const g = new GroundItem(st, new Vector3(x, this.world.col.heightAt(x, z), z), yaw);
+    this.groundItems.push(g);
+    this.world.scene.add(g.root);
+    // keep the scene light: the oldest go first
+    if (this.groundItems.length > 60) this.groundItems[0].taken = true;
+  }
+
+  /**
+   * Picks up one unit of a ground item (a weapon swaps with the one carried, which is left there).
+   * Returns the reason when it cannot be taken.
+   */
+  pickUp(s: Soldier, g: GroundItem): string | null {
+    const stock: Stack[] = [{ ...g.stack }];
+    const r = takeOne(s, stock, 0);
+    if (!r.ok) return r.reason ?? 'Cannot take';
+    g.stack.count = stock[0].count;
+    if (g.stack.count <= 0) g.taken = true;
+    // whatever was swapped out lies where the new item was
+    for (const st of stock.slice(1)) if (st.count > 0) this.addGroundItem({ ...st, full: 0 }, g.pos.x + 0.3, g.pos.z + 0.2, s.yaw + 2);
+    s.inventoryChanged();
+    return null;
   }
 
   dispose(): void {

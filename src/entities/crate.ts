@@ -5,6 +5,7 @@ import { BoxGeometry, CanvasTexture, CylinderGeometry, Group, Mesh, MeshStandard
 import { Faction } from '../sim/ballistics';
 import { mat } from '../world/assets';
 import type { CollisionWorld } from '../world/collision';
+import { crateStock, restockOne, type Stack } from '../sim/items';
 
 const LEN = 1.25, WID = 0.55, HGT = 0.5;
 
@@ -44,8 +45,13 @@ export class SupplyCrate {
   /** Set while the player has the equipment screen open. */
   inUse = false;
   readonly center: Vector3;
+  /** What is in it, item by item. */
+  readonly stock: Stack[];
+  private restock = 0;
 
-  constructor(readonly faction: Faction, readonly pos: Vector3, readonly yaw: number, readonly name: string, col: CollisionWorld) {
+  /** `main`: a main base crate, fully stocked and slowly refilled from the rear. */
+  constructor(readonly faction: Faction, readonly pos: Vector3, readonly yaw: number, readonly name: string, col: CollisionWorld, readonly main = false) {
+    this.stock = crateStock(faction, main);
     const pl = faction === Faction.Poland;
     const wood = mat(pl ? 0x6a5a3a : 0x5e5640, { roughness: 0.9 });
     const dark = mat(0x3c3324, { roughness: 0.95 });
@@ -101,6 +107,13 @@ export class SupplyCrate {
   }
 
   update(dt: number): void {
+    if (this.main) {
+      this.restock += dt;
+      if (this.restock > 12) {
+        this.restock = 0;
+        restockOne(this.stock);
+      }
+    }
     const want = this.inUse ? 1 : 0;
     this.open += (want - this.open) * Math.min(1, dt * 5);
     this.lid.rotation.x = -this.open * 1.75;

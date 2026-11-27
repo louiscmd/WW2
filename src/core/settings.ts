@@ -26,12 +26,12 @@ export const REALISM_PRESETS: Record<Realism, RealismOptions> = {
 
 export type Action =
   | 'forward' | 'back' | 'left' | 'right' | 'jump' | 'crouch' | 'sprint' | 'reload' | 'interact' | 'map' | 'bandage' | 'heal'
-  | 'grenade' | 'thirdPerson' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'slot5' | 'slot6' | 'scoreboard' | 'camera'
+  | 'grenade' | 'drop' | 'thirdPerson' | 'slot1' | 'slot2' | 'slot3' | 'slot4' | 'slot5' | 'slot6' | 'scoreboard' | 'camera'
   | 'throttleUp' | 'throttleDown' | 'yawLeft' | 'yawRight' | 'gear' | 'flaps' | 'bomb' | 'engine' | 'brakes' | 'diveBrakes' | 'mg';
 
 export const DEFAULT_BINDINGS: Record<Action, string> = {
   forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', crouch: 'ControlLeft', sprint: 'ShiftLeft',
-  reload: 'KeyR', interact: 'KeyF', map: 'KeyM', bandage: 'KeyB', heal: 'KeyH', grenade: 'KeyG', thirdPerson: 'KeyV',
+  reload: 'KeyR', interact: 'KeyF', map: 'KeyM', bandage: 'KeyB', heal: 'KeyH', grenade: 'KeyG', drop: 'KeyX', thirdPerson: 'KeyV',
   slot1: 'Digit1', slot2: 'Digit2', slot3: 'Digit3', slot4: 'Digit4', slot5: 'Digit5', slot6: 'Digit6', scoreboard: 'Tab', camera: 'KeyC',
   throttleUp: 'ShiftLeft', throttleDown: 'ControlLeft', yawLeft: 'KeyQ', yawRight: 'KeyE', gear: 'KeyG', flaps: 'KeyV', bomb: 'KeyB',
   engine: 'KeyI', brakes: 'KeyX', diveBrakes: 'KeyN', mg: 'Space',
@@ -39,7 +39,7 @@ export const DEFAULT_BINDINGS: Record<Action, string> = {
 
 /** Actions grouped by what the player controls; a key may be reused across groups but not within one. */
 export const ACTION_GROUPS: { name: string; actions: Action[] }[] = [
-  { name: 'Infantry', actions: ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'reload', 'interact', 'heal', 'bandage', 'grenade', 'map', 'thirdPerson', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'slot6'] },
+  { name: 'Infantry', actions: ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'reload', 'interact', 'heal', 'bandage', 'grenade', 'drop', 'map', 'thirdPerson', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'slot6'] },
   { name: 'Tank', actions: ['forward', 'back', 'left', 'right', 'mg', 'camera', 'interact', 'map', 'slot1', 'slot2'] },
   { name: 'Aircraft', actions: ['forward', 'back', 'left', 'right', 'yawLeft', 'yawRight', 'throttleUp', 'throttleDown', 'engine', 'gear', 'flaps', 'brakes', 'diveBrakes', 'bomb', 'mg', 'camera', 'interact', 'map'] },
 ];
@@ -69,7 +69,7 @@ export function codeName(c: string): string {
 export const ACTION_LABELS: Record<Action, string> = {
   forward: 'Move forward', back: 'Move back', left: 'Move left', right: 'Move right', jump: 'Jump', crouch: 'Crouch', sprint: 'Sprint',
   reload: 'Reload', interact: 'Interact / enter / exit', map: 'Tactical map', bandage: 'Bandage', heal: 'Treat comrade / repair',
-  grenade: 'Throw grenade', thirdPerson: 'Third person', slot1: 'Inventory slot 1', slot2: 'Inventory slot 2', slot3: 'Inventory slot 3',
+  grenade: 'Throw grenade', drop: 'Drop item in hand', thirdPerson: 'Third person', slot1: 'Inventory slot 1', slot2: 'Inventory slot 2', slot3: 'Inventory slot 3',
   slot4: 'Inventory slot 4', slot5: 'Inventory slot 5', slot6: 'Inventory slot 6', scoreboard: 'Mission status', camera: 'Vehicle camera',
   throttleUp: 'Throttle up', throttleDown: 'Throttle down', yawLeft: 'Rudder left', yawRight: 'Rudder right', gear: 'Landing gear',
   flaps: 'Flaps', bomb: 'Drop bomb', engine: 'Start / stop engine', brakes: 'Wheel brakes', diveBrakes: 'Dive brakes', mg: 'Vehicle machine gun',

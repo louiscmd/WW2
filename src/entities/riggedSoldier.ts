@@ -6,7 +6,7 @@
 //   weapon follows the chest and the aim pitch.
 // - Country: uniform, legwear, leather, helmet and kit meshes are chosen and tinted per soldier.
 import {
-  AnimationAction, AnimationClip, AnimationMixer, Bone, CylinderGeometry, Group, LoopOnce, Mesh, MeshStandardMaterial, Object3D, Quaternion,
+  AnimationAction, AnimationClip, AnimationMixer, Bone, CylinderGeometry, Group, LoopOnce, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
   SkinnedMesh, Vector3,
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -48,6 +48,65 @@ function aimBone(bone: Object3D, child: Object3D, target: Vector3): void {
   bone.quaternion.copy(_pq.multiply(_q2));
   bone.updateMatrixWorld(true);
 }
+
+// ---- Hands -----------------------------------------------------------------------------------
+// The model's hands are fists curled round a ~35 mm handle. In its rest pose (Blender joints in
+// tools/blender/soldier.py) d runs from the wrist to the knuckles and n is the palm normal. Holding
+// something means: wrist behind the handle, palm against it, knuckle line along it.
+interface HandFrame { d: Vector3; n: Vector3 }
+let handFrames: Record<'L' | 'R', HandFrame> | null = null;
+
+/** d and n of each hand in its bone's local frame, from the bind pose of the skinned body. */
+function computeHandFrames(inner: Object3D): Record<'L' | 'R', HandFrame> | null {
+  let mesh: SkinnedMesh | null = null;
+  inner.traverse((o) => {
+    const m = o as SkinnedMesh;
+    if (!mesh && m.isSkinnedMesh && m.skeleton.bones.some((b) => b.name === 'handL')) mesh = m;
+  });
+  if (!mesh) return null;
+  const sm = mesh as SkinnedMesh;
+  const out = {} as Record<'L' | 'R', HandFrame>;
+  for (const side of ['L', 'R'] as const) {
+    const x = side === 'L' ? 1 : -1;
+    // Blender rest joints: wrist (x*0.575, 0, 1.03), palm (x*0.625, -0.005, 0.975); glTF = (x, z, -y)
+    const dBl = new Vector3(x * 0.05, -0.005, -0.055).normalize();
+    const nBl = new Vector3(-x * Math.abs(dBl.z), 0, -Math.abs(dBl.x));
+    nBl.addScaledVector(dBl, -nBl.dot(dBl)).normalize();
+    const toGl = (v: Vector3): Vector3 => new Vector3(v.x, v.z, -v.y);
+    const i = sm.skeleton.bones.findIndex((b) => b.name === `hand${side}`);
+    const rot = new Matrix4().extractRotation(sm.skeleton.boneInverses[i]).multiply(new Matrix4().extractRotation(sm.bindMatrix));
+    const d = toGl(dBl).applyMatrix4(rot).normalize();
+    const n = toGl(nBl).applyMatrix4(rot);
+    n.addScaledVector(d, -n.dot(d)).normalize();
+    out[side] = { d, n };
+  }
+  return out;
+}
+
+const _m1 = new Matrix4(), _m2 = new Matrix4(), _bx = new Vector3(), _by = new Vector3(), _bz = new Vector3(), _lz = new Vector3();
+/** Turns a bone so that its local d and n point along the world directions dT and nT. */
+function orientBone(bone: Bone, f: HandFrame, dT: Vector3, nT: Vector3): void {
+  _bx.copy(dT).normalize();
+  _by.copy(nT).addScaledVector(_bx, -nT.dot(_bx)).normalize();
+  _bz.crossVectors(_bx, _by);
+  _m2.makeBasis(_bx, _by, _bz);
+  _lz.crossVectors(f.d, f.n);
+  _m1.makeBasis(f.d, f.n, _lz).transpose();
+  _q.setFromRotationMatrix(_m2.multiply(_m1));
+  bone.parent!.getWorldQuaternion(_pq).invert();
+  bone.quaternion.copy(_pq.multiply(_q));
+  bone.updateMatrixWorld(true);
+}
+
+/** How each hand holds a weapon, in the weapon frame (bore -Z, up +Y, right +X). */
+const HOLD = {
+  rifleR: { d: new Vector3(0, -0.5, -0.85), n: new Vector3(-1, 0, 0) }, // pistol grip / wrist of the stock
+  rifleL: { d: new Vector3(1, -0.35, 0), n: new Vector3(0.35, 1, 0) }, // fore-end from below
+  pistolR: { d: new Vector3(0, -0.35, -0.94), n: new Vector3(-1, 0, 0) },
+  pistolL: { d: new Vector3(0.2, -0.3, -0.93), n: new Vector3(1, 0.3, 0) }, // cupping the shooting hand
+};
+/** Handle centre relative to the wrist, along d and n (from the fist's shape). */
+const HANDLE_D = 0.1, HANDLE_N = 0.026;
 
 /** Analytic two-bone IK: shoulder-elbow-wrist reach `target`, elbow bending toward `pole`. */
 function twoBoneIK(upper: Bone, lower: Bone, hand: Bone, target: Vector3, pole: Vector3): void {
@@ -94,6 +153,7 @@ export class RiggedSoldier {
       if ((o as Bone).isBone) this.bones[o.name] = o as Bone;
     });
     this.upper = this.bones.chest ?? inner;
+    if (!handFrames) handFrames = computeHandFrames(inner);
     this.mixer = new AnimationMixer(inner);
     for (const clip of src.animations as AnimationClip[]) {
       const a = this.mixer.clipAction(clip);
@@ -113,12 +173,35 @@ export class RiggedSoldier {
   }
 
   /** First person: hands onto the weapon (or the item) at these world points. */
-  fpReach(right: Vector3, left: Vector3 | null): void {
-    const B = this.bones;
+  /**
+   * First-person arms: hands to the given handle points. With `gunQuat` (the weapon's world rotation)
+   * the hands close round the grip and fore-end; without it (items) only the wrists are placed.
+   */
+  fpReach(right: Vector3, left: Vector3 | null, gunQuat?: Quaternion, pistol = false): void {
     this.root.updateMatrixWorld(true);
     const pole = (x: number): Vector3 => this.root.localToWorld(new Vector3(x, 1.0, 0.25));
-    if (B.upperarmR && B.forearmR && B.handR) twoBoneIK(B.upperarmR, B.forearmR, B.handR, right, pole(0.7));
-    if (left && B.upperarmL && B.forearmL && B.handL) twoBoneIK(B.upperarmL, B.forearmL, B.handL, left, pole(-0.7));
+    this.hold(right, left, gunQuat ?? null, pistol, pole(0.7), pole(-0.7));
+  }
+
+  /** Two-bone IK for both arms, then the hands closed round their handles. */
+  private hold(right: Vector3, left: Vector3 | null, gunQuat: Quaternion | null, pistol: boolean, poleR: Vector3, poleL: Vector3): void {
+    const B = this.bones;
+    const arm = (side: 'L' | 'R', target: Vector3, pole: Vector3): void => {
+      const up = B[`upperarm${side}`], lo = B[`forearm${side}`], hand = B[`hand${side}`];
+      if (!up || !lo || !hand) return;
+      const f = handFrames?.[side];
+      if (!gunQuat || !f) {
+        twoBoneIK(up, lo, hand, target, pole);
+        return;
+      }
+      const h = HOLD[`${pistol ? 'pistol' : 'rifle'}${side}`];
+      const dT = h.d.clone().normalize().applyQuaternion(gunQuat), nT = h.n.clone().normalize().applyQuaternion(gunQuat);
+      const wrist = target.clone().addScaledVector(dT, -HANDLE_D).addScaledVector(nT, -HANDLE_N);
+      twoBoneIK(up, lo, hand, wrist, pole);
+      orientBone(hand, f, dT, nT);
+    };
+    arm('R', right, poleR);
+    if (left) arm('L', left, poleL);
   }
 
   /** Country uniform colours, kit and headgear. */
@@ -262,11 +345,9 @@ export class RiggedSoldier {
     }
     if (!this.ik) return;
     this.gun.updateMatrixWorld(true);
-    const B = this.bones;
     const grip = this.gun.localToWorld(wm.points.grip.clone());
     const support = this.gun.localToWorld(pistol ? wm.points.grip.clone().add(new Vector3(-0.03, -0.01, 0.0)) : wm.points.support.clone());
     const side = (x: number): Vector3 => this.root.localToWorld(new Vector3(x, p.y - 0.45, p.z + 0.05));
-    if (B.upperarmR && B.forearmR && B.handR) twoBoneIK(B.upperarmR, B.forearmR, B.handR, grip, side(0.6));
-    if (B.upperarmL && B.forearmL && B.handL) twoBoneIK(B.upperarmL, B.forearmL, B.handL, support, side(-0.6));
+    this.hold(grip, support, this.gun.getWorldQuaternion(new Quaternion()), pistol, side(0.6), side(-0.6));
   }
 }

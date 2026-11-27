@@ -65,28 +65,36 @@ def body_mesh():
                   (f'wrist.{s}', f'palm.{s}'), ('pelvis', f'hip.{s}'), (f'hip.{s}', f'knee.{s}'),
                   (f'knee.{s}', f'ankle.{s}'), (f'ankle.{s}', f'ball.{s}'), (f'ball.{s}', f'toe.{s}'), (f'ankle.{s}', f'heel.{s}')]
     radii = [R[n] for n in names]
-    # Fingers: four from the end of the palm, a thumb from the side of the wrist, slightly curled.
+    # Fingers curled into a grip around a ~35 mm handle (a rifle wrist, a fore-end, a pistol grip):
+    # each finger has three phalanges bending toward the palm (n), the thumb wraps from the front.
+    # d: wrist -> knuckles, n: palm normal (toward the body in this A-pose), w: across the knuckles.
     for s, x in (('L', 1), ('R', -1)):
         palm = Vector(J[f'palm.{s}'])
-        d = (palm - Vector(J[f'wrist.{s}'])).normalized()
-        for k, off in enumerate((-0.026, -0.009, 0.008, 0.024)):
-            base = palm + d * 0.03 + Vector((0, off, 0))
-            ln = (0.085, 0.092, 0.087, 0.07)[k]
-            mid = base + d * ln * 0.55 + Vector((0, 0, 0))
-            tip = base + d * ln + Vector((-x * 0.012, -0.004, 0))
-            i0 = len(verts)
-            verts += [tuple(base), tuple(mid), tuple(tip)]
-            radii += [(0.0105, 0.0095), (0.0092, 0.0085), (0.0078, 0.0072)]
-            edges_idx = [(idx[f'palm.{s}'], i0), (i0, i0 + 1), (i0 + 1, i0 + 2)]
-            edges += [tuple(e) for e in edges_idx]
         wrist = Vector(J[f'wrist.{s}'])
-        t0 = wrist + d * 0.02 + Vector((0, -0.028, -0.005))
-        t1 = t0 + Vector((x * 0.012, -0.03, -0.03))
-        t2 = t1 + Vector((x * 0.008, -0.02, -0.02))
+        d = (palm - wrist).normalized()
+        n = Vector((-x * abs(d.z), 0, -abs(d.x))).normalized()
+        n = (n - d * n.dot(d)).normalized()
+        w = d.cross(n).normalized()
+        bend = lambda deg: (d * math.cos(math.radians(deg)) + n * math.sin(math.radians(deg))).normalized()
+        for k, off in enumerate((-0.026, -0.009, 0.008, 0.024)):
+            ln = (0.085, 0.092, 0.087, 0.07)[k]
+            base = palm + d * 0.03 + w * off * x
+            p1 = base + bend(48) * ln * 0.45
+            p2 = p1 + bend(118) * ln * 0.31
+            tip = p2 + bend(170) * ln * 0.24
+            i0 = len(verts)
+            verts += [tuple(base), tuple(p1), tuple(p2), tuple(tip)]
+            radii += [(0.0105, 0.0098), (0.0098, 0.009), (0.0088, 0.0082), (0.0076, 0.007)]
+            edges += [(idx[f'palm.{s}'], i0), (i0, i0 + 1), (i0 + 1, i0 + 2), (i0 + 2, i0 + 3)]
+        front = -w * x  # the thumb side of the hand
+        t0 = wrist + d * 0.025 + front * 0.024 + n * 0.006
+        t1 = t0 + d * 0.028 + front * 0.012 + n * 0.014
+        t2 = t1 + d * 0.022 + n * 0.022 - front * 0.004
+        t3 = t2 + d * 0.012 + n * 0.016 - front * 0.008
         i0 = len(verts)
-        verts += [tuple(t0), tuple(t1), tuple(t2)]
-        radii += [(0.013, 0.012), (0.011, 0.01), (0.0085, 0.008)]
-        edges += [(idx[f'wrist.{s}'], i0), (i0, i0 + 1), (i0 + 1, i0 + 2)]
+        verts += [tuple(t0), tuple(t1), tuple(t2), tuple(t3)]
+        radii += [(0.0135, 0.0125), (0.0115, 0.0105), (0.0095, 0.009), (0.008, 0.0075)]
+        edges += [(idx[f'wrist.{s}'], i0), (i0, i0 + 1), (i0 + 1, i0 + 2), (i0 + 2, i0 + 3)]
     e_idx = [(idx[a], idx[b]) if isinstance(a, str) else (a, b) for a, b in edges]
     me = bpy.data.meshes.new('body')
     me.from_pydata(verts, e_idx, [])

@@ -1,7 +1,7 @@
 // First-person weapon and hands, rendered in a separate scene on top of the world so the weapon never
 // clips into walls. Procedural animation: sway, bob, recoil, bolt cycling, reloading, sprinting, ADS.
 import {
-  AmbientLight, BoxGeometry, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Mesh, Object3D, PerspectiveCamera, Scene, TorusGeometry, Vector3,
+  AmbientLight, BoxGeometry, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Mesh, Object3D, PerspectiveCamera, Quaternion, Scene, TorusGeometry, Vector3,
 } from 'three';
 import { clamp, lerp } from '../core/math';
 import type { WeaponSpec } from '../sim/infantry';
@@ -40,17 +40,35 @@ export class ViewModel {
   private lastShot = 99;
   scoped = false;
 
+  /** Lights copied from the world every frame (matchWorld), so the weapon and arms are lit like the scene. */
+  private readonly sky = new HemisphereLight(0xbfcbd6, 0x4a4535, 0.42);
+  private readonly ambient = new AmbientLight(0xffffff, 0.08);
+  private readonly sun = new DirectionalLight(0xfff0dd, 2.6);
+  private sunShade = 1;
+
   constructor() {
-    // Moderate lights: the world's environment map (set each frame) does most of the work.
-    this.scene.add(new HemisphereLight(0xdfe6ee, 0x5a5040, 1.1));
-    this.scene.add(new AmbientLight(0xffffff, 0.15));
-    const d = new DirectionalLight(0xfff0dd, 1.8);
-    d.position.set(1, 2, 1);
-    this.scene.add(d);
+    this.scene.add(this.sky, this.ambient, this.sun);
     this.scene.add(this.camera);
     this.camera.add(this.root);
     this.root.add(this.gun);
     this.root.add(this.item);
+  }
+
+  /**
+   * Same sky, sun and environment as the world, in the same orientation (the camera turns with the
+   * player's view). `shade` 0..1 dims the sun when the player stands in the shadow of a wall or roof.
+   */
+  matchWorld(w: { sun: DirectionalLight; sunDir: Vector3; sky: HemisphereLight; scene: Scene }, viewQuat: Quaternion, shade: number, dt: number): void {
+    this.camera.quaternion.copy(viewQuat);
+    this.sunShade += (shade - this.sunShade) * Math.min(1, dt * 6);
+    this.sun.color.copy(w.sun.color);
+    this.sun.intensity = w.sun.intensity * (0.12 + 0.88 * this.sunShade);
+    this.sun.position.copy(w.sunDir);
+    this.sky.color.copy(w.sky.color);
+    this.sky.groundColor.copy(w.sky.groundColor);
+    this.sky.intensity = w.sky.intensity;
+    this.scene.environment = w.scene.environment;
+    this.scene.environmentIntensity = w.scene.environmentIntensity * (0.75 + 0.25 * this.sunShade);
   }
 
   private buildItem(slot: number, s: Soldier): void {
@@ -113,7 +131,9 @@ export class ViewModel {
       // Aiming: the rear sight sits on the view axis, 13 cm in front of the eye (pistol: at arm's length).
       const sr = m.points.sight_rear;
       this.adsPose = { x: -sr.x, y: -sr.y, z: (pistol ? -0.34 : -0.13) - sr.z };
-      this.hipPose = pistol ? { x: 0.12, y: -0.14, z: -0.34 } : { x: 0.13, y: -0.15, z: -0.17 };
+      // Machine guns are carried lower at the hip so the receiver and belt drum stay out of the eye line.
+      const mg = spec.category === 'mg' || spec.category === 'lmg';
+      this.hipPose = pistol ? { x: 0.12, y: -0.14, z: -0.34 } : mg ? { x: 0.17, y: -0.27, z: -0.2 } : { x: 0.13, y: -0.15, z: -0.17 };
       if (this.arms) {
         this.gun.traverse((o) => {
           o.frustumCulled = false;
@@ -333,9 +353,10 @@ export class ViewModel {
       this.camera.updateMatrixWorld(true);
       if (s.weaponInHand && this.model) {
         const pistol = w.spec.category === 'pistol';
-        const grip = this.gun.localToWorld(new Vector3(0, -0.01, 0.02));
-        const support = this.gun.localToWorld(pistol ? new Vector3(-0.025, -0.03, 0.03) : this.model.points.support.clone().add(new Vector3(0, -0.02, 0)));
-        this.arms.fpReach(grip, support);
+        // handle centres: the pistol grip / wrist of the stock, and the fore-end (pistol: cupped hand)
+        const grip = this.gun.localToWorld(this.model.points.grip.clone());
+        const support = this.gun.localToWorld(pistol ? this.model.points.grip.clone().add(new Vector3(-0.03, -0.01, 0)) : this.model.points.support.clone());
+        this.arms.fpReach(grip, support, this.gun.getWorldQuaternion(new Quaternion()), pistol);
       } else {
         const it = this.item.localToWorld(new Vector3(0, -0.04, 0.03));
         this.arms.fpReach(it, s.slot === 6 ? this.item.localToWorld(new Vector3(-0.07, -0.04, 0.02)) : this.camera.localToWorld(new Vector3(-0.35, -0.7, 0.2)));

@@ -62,6 +62,23 @@ export class SoldierAI {
   /** Level of detail: 0 near the player, 1 middle distance, 2 far (thinks less often). */
   lod = 0;
   private suppressWait = 0;
+  // ---- stuck recovery (escalates while no progress is made) ----
+  /** 0 = fine; 1 re-plan, 2 detour, 3 another position, 4 ask the squad, 5 hold where he stands. */
+  stuckLevel = 0;
+  /** Time without getting closer to the current waypoint. */
+  private progressT = 0;
+  private progressWp: NavPoint | null = null;
+  private progressWd = Infinity;
+  private progressGoal: NavPoint | null = null;
+  /** Closest he had got to the goal when he got stuck; the escalation resets only once he beats it. */
+  private escD = Infinity;
+  private detour: { x: number; z: number; until: number } | null = null;
+  private readonly avoidCover = new Map<CoverPoint, number>();
+  private spotShift = 0;
+  /** Gave up reaching his position: hold and fight from here until this time. */
+  private holdUntil = 0;
+  /** Number of times he has been stuck (for tests and the debug overlay). */
+  stuckEvents = 0;
 
   constructor(s: Soldier, skill = 0.5) {
     this.s = s;
@@ -75,6 +92,65 @@ export class SoldierAI {
     this.target = target;
     this.lastSeen.copy(pos);
     this.lastSeenTime = Math.max(this.lastSeenTime, time - 4);
+  }
+
+  private now = 0;
+
+  /**
+   * Called when he has made no progress towards where he wants to be. Each call goes one step further:
+   * re-plan the route, step round the obstacle, pick another position, ask the squad for a new place,
+   * and finally hold and fight where he stands instead of walking into a wall.
+   */
+  private escalateStuck(ctx: BattleContext, goal: NavPoint): void {
+    const s = this.s;
+    this.stuckEvents++;
+    this.stuckLevel = Math.min(5, this.stuckLevel + 1);
+    this.path = [];
+    this.repath = 0;
+    this.progressT = 0;
+    this.progressWp = null;
+    const nav = ctx.world.nav;
+    switch (this.stuckLevel) {
+      case 1:
+        this.sidestep = 0.7;
+        this.sidestepDir = Math.random() < 0.5 ? -1 : 1;
+        break;
+      case 2: {
+        // step around: 5-8 m off to one side of the blocked direction, whichever side is open
+        const wp = goal;
+        const a = Math.atan2(wp.x - s.pos.x, wp.z - s.pos.z);
+        const first = Math.random() < 0.5 ? 1 : -1;
+        for (const side of [first, -first]) {
+          for (const ang of [70, 110, 45]) {
+            const r = 5 + Math.random() * 3;
+            const b = a + side * ang * DEG;
+            const p = { x: s.pos.x + Math.sin(b) * r, z: s.pos.z + Math.cos(b) * r };
+            if (!nav || nav.isFree(p.x, p.z) && nav.walkable({ x: s.pos.x, z: s.pos.z }, p)) {
+              this.detour = { ...p, until: ctx.time + 5 };
+              return;
+            }
+          }
+        }
+        this.sidestep = 1;
+        this.sidestepDir = -this.sidestepDir;
+        break;
+      }
+      case 3:
+        // that position cannot be reached from here: choose another
+        if (this.cover) {
+          this.avoidCover.set(this.cover, ctx.time + 45);
+          this.releaseCover();
+        }
+        this.spotShift++;
+        break;
+      case 4:
+        this.squad?.reportStuck(this);
+        this.spotShift++;
+        break;
+      default:
+        this.holdUntil = ctx.time + 15 + Math.random() * 10;
+        this.state.label = 'hold (blocked)';
+    }
   }
 
   private releaseCover(): void {
@@ -127,6 +203,8 @@ export class SoldierAI {
     let bestScore = Infinity;
     for (const c of ctx.world.cover) {
       if (c.claimedBy !== -1 && c.claimedBy !== this.s.id) continue;
+      const avoid = this.avoidCover.get(c);
+      if (avoid !== undefined && avoid > this.now) continue;
       const d = Math.hypot(c.x - near.x, c.z - near.z);
       if (d > maxDist) continue;
       let score = d + Math.hypot(c.x - this.s.pos.x, c.z - this.s.pos.z) * 0.5;
@@ -212,6 +290,7 @@ export class SoldierAI {
       this.releaseCover();
       return;
     }
+    this.now = ctx.time;
     this.think -= dt;
     this.repath -= dt;
     this.reaction -= dt;
@@ -302,7 +381,7 @@ export class SoldierAI {
       }
       this.state.label = this.cover ? 'engage (cover)' : 'engage';
     } else {
-      this.state.label = this.order?.mode ?? 'idle';
+      this.state.label = ctx.time < this.holdUntil ? 'hold (blocked)' : this.order?.mode ?? 'idle';
     }
   }
 
@@ -358,9 +437,24 @@ export class SoldierAI {
       }
       if (this.cover) moveTo = { x: this.cover.x, z: this.cover.z };
       else {
-        const k = s.id * 2.399;
+        const k = s.id * 2.399 + this.spotShift * 1.7;
         moveTo = { x: order.x + Math.cos(k) * order.radius * 0.5, z: order.z + Math.sin(k) * order.radius * 0.5 };
       }
+    }
+    if (moveTo && ctx.time < this.holdUntil && !(this.scatter && ctx.time < this.scatter.until)) {
+      // gave up on reaching it for now: fight from here
+      moveTo = null;
+    } else if (this.holdUntil > 0 && ctx.time >= this.holdUntil) {
+      this.holdUntil = 0;
+      this.stuckLevel = 2; // try again, starting with a detour
+    }
+    const goal = moveTo;
+    if (moveTo && this.detour) {
+      if (ctx.time > this.detour.until || Math.hypot(this.detour.x - s.pos.x, this.detour.z - s.pos.z) < 1.2) {
+        this.detour = null;
+        this.path = [];
+        this.repath = 0;
+      } else moveTo = { x: this.detour.x, z: this.detour.z };
     }
 
     // ---- movement ----
@@ -398,19 +492,42 @@ export class SoldierAI {
     } else if (moving) s.setStance('stand');
     if (input.sprint) s.setStance('stand');
 
-    // Stuck detection
-    if (moving) {
+    // Stuck detection: not moving at all for 1.2 s, or 6 s without getting closer to the current
+    // waypoint (sliding along a wall, circling a corner). Progress is measured per waypoint, so a
+    // route that first leads away from the goal (out of a door at the back) is not "stuck".
+    if (moving && goal && moveTo) {
       const moved = s.pos.distanceTo(this.lastPos);
       if (moved < 0.3 * dt) this.stuck += dt;
       else this.stuck = Math.max(0, this.stuck - dt);
-      if (this.stuck > 1.2) {
-        this.stuck = 0;
-        this.sidestep = 1.2;
-        this.sidestepDir = Math.random() < 0.5 ? -1 : 1;
-        this.repath = 0;
-        this.path = [];
+      const gd = Math.hypot(goal.x - s.pos.x, goal.z - s.pos.z);
+      if (!this.progressGoal || Math.hypot(goal.x - this.progressGoal.x, goal.z - this.progressGoal.z) > 4) {
+        // a new goal: start afresh
+        this.progressGoal = { x: goal.x, z: goal.z };
+        this.stuckLevel = 0;
+        this.escD = Infinity;
       }
-    }
+      const wp = this.path[0] ?? moveTo;
+      const wd = Math.hypot(wp.x - s.pos.x, wp.z - s.pos.z);
+      if (!this.progressWp || Math.hypot(wp.x - this.progressWp.x, wp.z - this.progressWp.z) > 1) {
+        this.progressWp = { x: wp.x, z: wp.z };
+        this.progressWd = wd;
+        this.progressT = 0;
+      } else if (wd < this.progressWd - 1) {
+        this.progressWd = wd;
+        this.progressT = 0;
+      }
+      this.progressT += dt;
+      if (gd < this.escD - 3) {
+        // clearly past the place where he got stuck
+        this.stuckLevel = 0;
+        this.escD = Infinity;
+      }
+      if (this.stuck > 1.2 || this.progressT > 6) {
+        this.stuck = 0;
+        this.escD = Math.min(this.escD, gd);
+        this.escalateStuck(ctx, wp);
+      }
+    } else if (!moving) this.stuck = 0;
     this.lastPos.copy(s.pos);
     s.move(input, dt, ctx);
 

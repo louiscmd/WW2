@@ -28,6 +28,8 @@ export class Squad {
   private think = Math.random();
   /** Where a depleted squad falls back to (set by the battle). */
   rally: { x: number; z: number } | null = null;
+  /** Extra turn of a man's spot after he reported he cannot reach it. */
+  private readonly shift = new Map<SoldierAI, number>();
 
   constructor(readonly faction: Faction, readonly name: string) {}
 
@@ -44,6 +46,12 @@ export class Squad {
     this.members.push(ai);
     ai.squad = this;
     ai.team = this.members.length % 2;
+  }
+
+  /** A man cannot reach his place: give him another one next time orders go out. */
+  reportStuck(m: SoldierAI): void {
+    this.shift.set(m, (this.shift.get(m) ?? 0) + 1);
+    this.think = Math.min(this.think, 0.1);
   }
 
   update(dt: number, ctx: BattleContext): void {
@@ -84,7 +92,8 @@ export class Squad {
     men.forEach((m, i) => {
       if (m.playerLed) return;
       // Each man takes his own spot around the squad's objective.
-      const mo = o ? { ...o, x: o.x + Math.cos(i * 2.4 + this.id) * o.radius * 0.4, z: o.z + Math.sin(i * 2.4 + this.id) * o.radius * 0.4 } : null;
+      const a = i * 2.4 + this.id + (this.shift.get(m) ?? 0) * 1.9;
+      const mo = o ? { ...o, x: o.x + Math.cos(a) * o.radius * 0.4, z: o.z + Math.sin(a) * o.radius * 0.4 } : null;
       m.leader = null;
       m.suppressAt = null;
       m.holdPosition = false;

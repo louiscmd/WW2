@@ -35,6 +35,8 @@ export class World {
   nav: NavGrid | null = null;
   cover: CoverPoint[] = [];
   readonly sun: DirectionalLight;
+  /** Sky/ground hemisphere light. */
+  readonly sky: HemisphereLight;
   readonly sunDir = new Vector3();
   readonly atmosphere: Atmosphere;
   weights: WeightField | null = null;
@@ -97,7 +99,8 @@ export class World {
     this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target);
     this.applyQuality();
-    this.scene.add(new HemisphereLight(0xbfcbd6, 0x4a4535, 0.42));
+    this.sky = new HemisphereLight(0xbfcbd6, 0x4a4535, 0.42);
+    this.scene.add(this.sky);
     this.scene.add(new AmbientLight(0xffffff, 0.08));
   }
 
@@ -137,8 +140,11 @@ export class World {
     this.grass = new Grass(this.scene, this.heightAt, this.weights);
   }
 
+  /** Doorways registered by the map builder (kept open in the navigation grid). */
+  doorways: { x: number; z: number; nx: number; nz: number }[] = [];
+
   buildNav(cell: number, agentRadius: number): void {
-    this.nav = new NavGrid(this.col, cell, agentRadius);
+    this.nav = new NavGrid(this.col, cell, agentRadius, 0.6, this.doorways);
   }
 
   /** Per-frame streaming and animation around the camera. */

@@ -11,6 +11,7 @@ import type { Soldier } from '../entities/soldier';
 import type { SupplyCrate } from '../entities/crate';
 import type { Combatant } from '../entities/types';
 import { InteractOption, pickInteraction } from './interact';
+import { cannotTake } from '../sim/items';
 import type { Battle } from './battle';
 import { ViewModel } from './viewmodel';
 
@@ -131,6 +132,13 @@ export class PlayerController {
         if (input.wasPressed('Mouse0')) this.useItem(b, s, input);
       }
       if (input.wasPressed(key('grenade')) && !s.throwGrenade(b) && s.grenades === 0) this.note(b, 'No grenades');
+      if (input.wasPressed(key('drop')) && s.busy <= 0) {
+        const items = s.dropInHand();
+        if (items.length) {
+          b.dropItems(s, items);
+          audio.click();
+        } else this.note(b, s.weaponInHand ? 'Keep at least one weapon' : 'Nothing to drop');
+      }
       if (input.wasPressed(key('reload'))) s.reload();
       if (input.wasPressed(key('bandage')) && !s.startBandage()) this.note(b, s.bandages === 0 ? 'No bandages left' : s.injury.bleedPerSecond <= 0 ? 'Not bleeding' : '');
       if (input.wasPressed(key('thirdPerson'))) this.thirdPerson = !this.thirdPerson;
@@ -296,6 +304,18 @@ export class PlayerController {
         if (o.injury.health >= o.injury.maxHealth) continue;
         heal.push({ label: `TREAT ${o.name.toUpperCase()} (${Math.round(o.injury.health)}%)`, pos: o.center, range: 2.5, enabled: true, action: 'heal', run: () => { s.treat(o); } });
       }
+    }
+    for (const g of b.groundItems) {
+      if (g.taken || Math.abs(g.pos.x - s.pos.x) > 3 || Math.abs(g.pos.z - s.pos.z) > 3) continue;
+      const why = cannotTake(s, g.stack);
+      opts.push({
+        label: `PICK UP ${g.name.toUpperCase()}`, pos: g.center, range: 2, enabled: !why, reason: why ?? undefined, priority: 1,
+        run: () => {
+          const r = b.pickUp(s, g);
+          if (r) this.note(b, r);
+          else audio.click();
+        },
+      });
     }
     const look = s.lookDir();
     this.interaction = pickInteraction(s.pos, look, opts);

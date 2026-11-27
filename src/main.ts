@@ -35,6 +35,8 @@ class Game {
   private faction: Faction = Faction.Poland;
   private respawnAt = 0;
   private openCrateRef: SupplyCrate | null = null;
+  private vmShade = 1;
+  private vmShadeT = 0;
   private tmap: TacticalMap | null = null;
   /** Developer photo mode for the menu world: [x, y, z, lookX, lookY, lookZ]. */
   debugView: number[] | null = null;
@@ -157,10 +159,10 @@ class Game {
     s.aiming = false;
     this.input.enabled = false;
     this.input.unlock();
-    this.ui.crate(s, c.name, (choice) => {
-      s.equip(choice);
-      audio.boltCycle();
-      this.closeCrate(true);
+    this.ui.crate(s, c, (kind) => {
+      s.inventoryChanged();
+      if (kind === 'weapon') audio.boltCycle();
+      else audio.click();
     }, () => this.closeCrate(true));
   }
 
@@ -192,6 +194,7 @@ class Game {
 
   private closeCrate(resume: boolean): void {
     if (this.openCrateRef) this.openCrateRef.inUse = false;
+    this.ui.viewer.detach();
     this.openCrateRef = null;
     if (!resume) return;
     this.ui.clear();
@@ -319,9 +322,14 @@ class Game {
     this.renderer.render(b.world.scene, this.camera);
     const s = b.playerSoldier;
     if ((this.state === 'playing' || this.state === 'crate' || this.state === 'map') && s && s.alive && !s.inVehicle && !this.player.thirdPerson) {
-      // The weapon reflects the same sky as the world (metal and oiled wood need an environment).
-      this.player.viewmodel.scene.environment = b.world.scene.environment;
-      this.player.viewmodel.scene.environmentIntensity = 0.9;
+      // The weapon and arms are lit by the world's own sun, sky and environment; the sun is dimmed when
+      // a wall or roof stands between the player's eye and the sun.
+      this.vmShadeT -= dt;
+      if (this.vmShadeT <= 0) {
+        this.vmShadeT = 0.15;
+        this.vmShade = b.world.col.raycast(this.camera.position, b.world.sunDir, 120, { opaqueOnly: true }) ? 0 : 1;
+      }
+      this.player.viewmodel.matchWorld(b.world, this.camera.quaternion, this.vmShade, dt);
       this.player.viewmodel.update(dt, s, this.camera.aspect, this.camera.fov * 0.85);
       this.renderer.autoClear = false;
       this.renderer.clearDepth();

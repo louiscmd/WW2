@@ -7,10 +7,15 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 const WEAPON_FILES: Record<string, string> = {
   kar98k: 'kar98k',
   kbk_wz29: 'kbk_wz29',
-  kbk_wz29_scoped: 'kbk_wz29',
-  kar98k_zf: 'kar98k',
+  gew98: 'gew98',
+  kb_wz98a: 'kb_wz98a',
+  kbk_wz29_scoped: 'kbk_wz29_scoped',
+  kar98k_zf: 'kar98k_zf',
   mp38: 'mp38',
+  mg34: 'mg34',
+  rkm_wz28: 'rkm_wz28',
   vis_wz35: 'vis_wz35',
+  p08: 'p08',
 };
 
 export interface WeaponModel {

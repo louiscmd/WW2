@@ -12,7 +12,14 @@ import { Faction, factionName, findMunition, opponent } from '../sim/ballistics'
 import { TANKS } from '../sim/armor';
 import { AIRCRAFT, aeroFor, findAircraft, isBomber } from '../sim/flight';
 import { CLASS_NAMES, crateOptions, findGrenade, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, WEAPONS } from '../sim/infantry';
-import type { EquipChoice, Soldier } from '../entities/soldier';
+import type { Soldier } from '../entities/soldier';
+import type { SupplyCrate } from '../entities/crate';
+import {
+  cannotTake, CARRY, carriedKg, countryOf, fillAmmo, fireModeName, itemInfo, type ItemKind, maxReserve, putBack, type Returnable, takeMany, takeOne,
+} from '../sim/items';
+import { hasWeaponModel } from '../world/models';
+import { itemIcon } from './itemIcons';
+import { WeaponViewer } from './weaponViewer';
 import { TacticalMap } from './tacticalMap';
 import { CAMPAIGN_TITLE, CHARACTERS, CampaignMission, completed, findMission, isUnlocked, markCompleted, MISSIONS } from '../game/campaign';
 import { keyName } from '../core/settings';
@@ -39,6 +46,8 @@ export class Ui {
   private screen: HTMLElement | null = null;
   /** 3D barracks / hangar / garage rendered behind the menus. */
   readonly stage = new PreviewStage();
+  /** 3D weapon view for the crate screen (its own small WebGL canvas). */
+  readonly viewer = new WeaponViewer();
 
   constructor(root: HTMLElement, actions: UiActions) {
     this.root = root;
@@ -831,85 +840,125 @@ export class Ui {
   }
 
   /**
-   * Supply crate: choose the equipment your class may carry (historical weapons of your side). The
-   * game keeps running behind the screen, so open it under cover.
+   * Supply crate: the crate's stock on the left, what you carry on the right. Click an item in the
+   * crate to take one (Shift: as many as fit), click one of yours to put it back. Taking an item
+   * changes only that item; the battle keeps running behind the screen.
    */
-  crate(s: Soldier, crateName: string, onApply: (c: EquipChoice) => void, onClose: () => void): void {
-    const opts = crateOptions(s.faction, s.cls);
-    const cur = s.currentEquipment();
-    const c: EquipChoice = { ...cur };
-    if (!opts.primary.includes(c.primary)) c.primary = opts.primary[0];
-    if (c.secondary && !opts.secondary.includes(c.secondary)) c.secondary = opts.secondary[0] ?? null;
-    if (!opts.grenades.includes(c.grenade)) c.grenade = opts.grenades[0];
-    const ammoFor = (wid: string): string[] => {
-      const base = findWeapon(wid).munition;
-      const d = findMunition(base).diameterMm;
-      // Same calibre and same cartridge family (anti-tank rifle rounds do not fit a rifle).
-      const at = new Set(WEAPONS.filter((w) => w.category === 'atRifle').map((w) => w.munition));
-      return [base, ...opts.ammo.filter((m) => m !== base && findMunition(m).diameterMm === d && at.has(m) === at.has(base))];
-    };
-    if (!ammoFor(c.primary).includes(c.ammo)) c.ammo = findWeapon(c.primary).munition;
-    // Full issue on taking from the crate.
-    c.bandages = opts.bandages;
-    c.medKits = opts.medKits;
-    c.repairKits = opts.repairKits;
-    c.grenades = Math.max(c.grenades, Math.min(2, opts.maxGrenades));
-    const weight = (): number => {
-      let kg = findWeapon(c.primary).weightKg + (c.secondary ? findWeapon(c.secondary).weightKg : 0);
-      kg += c.grenades * findGrenade(c.grenade).massKg + c.bandages * 0.08 + c.medKits * 0.25 + c.repairKits * 0.9 + (c.binoculars ? 0.9 : 0);
-      return kg + 9; // uniform, helmet, belt, pack, entrenching tool
-    };
-    const render = (): void => {
-      const wcard = (id: string, sel: boolean, attr: string): string => {
+  crate(s: Soldier, crate: SupplyCrate, onChange: (kind: ItemKind | 'none') => void, onClose: () => void): void {
+    const stock = crate.stock;
+    let focus: { kind: ItemKind; id: string } | null = null;
+    let msg = '';
+    let msgBad = false;
+    const kindName: Record<ItemKind, string> = { weapon: 'Weapons', ammo: 'Ammunition', grenade: 'Grenades', bandage: 'Medical', medkit: 'Medical', repairkit: 'Tools', binoculars: 'Optics' };
+    const CAT: Record<string, string> = { rifle: 'Rifle', sniper: 'Scoped rifle', smg: 'Submachine gun', lmg: 'Light machine gun', mg: 'Machine gun', atRifle: 'Anti-tank rifle', pistol: 'Pistol' };
+    const detail = (kind: ItemKind, id: string): string => {
+      const info = itemInfo(kind, id);
+      if (kind === 'weapon') {
         const w = findWeapon(id);
-        return `<button class="card ${sel ? 'selected' : ''}" ${attr}="${id}"><div class="k">${esc(w.name)}</div>
-          <div class="s">${w.mode === 'bolt' ? 'Bolt action' : w.mode === 'auto' ? 'Automatic' : w.mode === 'semi' ? 'Semi-automatic' : 'Single shot'} · ${w.magazine} rds · ${w.muzzleVelocity} m/s · ${w.weightKg} kg</div></button>`;
+        const rows: [string, string][] = [
+          ['Country', countryOf(w)], ['Type', CAT[w.category] ?? w.category], ['Cartridge', findMunition(w.munition).name],
+          ['Magazine', `${w.magazine} rounds`], ['Action', fireModeName(w)], ['Muzzle velocity', `${w.muzzleVelocity} m/s`],
+          ...(w.mode === 'auto' ? [['Rate of fire', `${w.rpm} rounds/min`] as [string, string]] : []), ['Weight', `${w.weightKg} kg`], ['Length', `${Math.round(w.lengthM * 100)} cm`],
+        ];
+        return `<h3>${esc(info.name)}</h3><table class="inv-stats">${rows.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v)}</td></tr>`).join('')}</table><p>${esc(info.description)}</p>`;
+      }
+      return `<h3>${esc(info.name)}</h3><table class="inv-stats"><tr><th>Unit</th><td>${esc(info.unit)}</td></tr><tr><th>Weight</th><td>${info.weightKg} kg</td></tr></table><p>${esc(info.description)}</p>`;
+    };
+    const tile = (kind: ItemKind, id: string, count: string, label: string, attrs: string, why: string | null, extra = ''): string =>
+      `<button class="inv-tile ${why ? 'blocked' : ''} ${focus && focus.kind === kind && focus.id === id ? 'focus' : ''}" ${attrs} data-fk="${kind}" data-fi="${id}" title="${esc(why ?? '')}">
+        <span class="ico ${kind === 'weapon' ? 'wide' : ''}">${itemIcon(kind, id)}</span><span class="lbl">${esc(label)}</span>${count ? `<span class="cnt">${count}</span>` : ''}${extra}</button>`;
+    const shortName = (n: string): string => n.replace('Karabinek', 'Kbk').replace('Karabiner', 'Kar').replace('Karabin', 'Kb').replace(' (scoped)', ' (sc.)');
+    const render = (): void => {
+      const kg = carriedKg(s);
+      // ---- crate side, grouped
+      const groups = new Map<string, string[]>();
+      stock.forEach((st, i) => {
+        if (st.count <= 0 && st.full <= 0) return;
+        const g = kindName[st.kind];
+        const why = cannotTake(s, st);
+        const info = itemInfo(st.kind, st.id);
+        const label = st.kind === 'weapon' ? shortName(info.name) : st.kind === 'ammo' ? info.name.replace('7.92x57 ', '').replace('9x19 Parabellum', '9 mm Para') : info.name;
+        groups.set(g, [...(groups.get(g) ?? []), tile(st.kind, st.id, `×${st.count}`, label, `data-take="${i}"`, why)]);
+      });
+      // ---- your side
+      const wTile = (idx: number): string => {
+        const w = s.weapons[idx];
+        if (!w) return `<div class="inv-tile empty"><span class="num">${idx + 1}</span><span class="lbl">${idx === 0 ? 'Long arm' : 'Sidearm'}</span></div>`;
+        return tile('weapon', w.spec.id, `${w.ammo}/${w.reserve}`, shortName(w.spec.name), `data-back="weapon:${idx}"`, null, `<span class="num">${idx + 1}</span>`);
       };
-      const stepper = (id: string, label: string, val: number, max: number): string => max <= 0 ? '' : `
-        <div class="stepper"><span>${label}</span><button class="btn secondary" data-dec="${id}" ${val <= 0 ? 'disabled' : ''}>−</button><b>${val}</b><button class="btn secondary" data-inc="${id}" ${val >= max ? 'disabled' : ''}>+</button><span class="muted">max ${max}</span></div>`;
+      const has = (n: number, k: ItemKind, id: string, label: string, count: number, back: string): string => count > 0
+        ? tile(k, id, `×${count}`, label, `data-back="${back}"`, null, `<span class="num">${n}</span>`)
+        : `<div class="inv-tile empty"><span class="num">${n}</span><span class="lbl">${esc(label)}</span></div>`;
+      const kit = s.repairKits > 0 ? has(5, 'repairkit', '', 'Repair kit', s.repairKits, 'repairkit') : has(5, 'medkit', '', 'Medical kit', s.medKits, 'medkit');
+      const pouches = s.weapons.map((w, i) => {
+        const max = maxReserve(w.spec);
+        return `<button class="pouch" data-back="ammo:${i}" title="Click: put one packet back · Shift: all"><span>${esc(shortName(w.spec.name))}</span><span class="muted">${esc(findMunition(w.munition.id).name)}</span>
+          <span class="pbar"><i style="width:${Math.round((w.reserve / max) * 100)}%"></i></span><b>${w.reserve}/${max}</b></button>`;
+      }).join('');
+      const f = focus;
       const el = this.mount(`
-        <div class="crate">
-          <div class="crate-head"><div><h2>WEAPON CRATE</h2><div class="muted">${esc(crateName)} · ${esc(CLASS_NAMES[s.cls])} · ${factionName(s.faction)}</div></div>
-            <div class="muted">Carried weight <b id="kg">${weight().toFixed(1)} kg</b></div></div>
-          <h3>Primary weapon</h3><div class="cards">${opts.primary.map((id) => wcard(id, id === c.primary, 'data-p')).join('')}</div>
-          ${ammoFor(c.primary).length > 1 ? `<h3>Ammunition</h3><div class="cards">${ammoFor(c.primary).map((m) => `<button class="card ${m === c.ammo ? 'selected' : ''}" data-am="${m}"><div class="k">${esc(findMunition(m).name)}</div><div class="s">${Math.round(findMunition(m).penetrationMm)} mm penetration at the muzzle</div></button>`).join('')}</div>` : ''}
-          ${opts.secondary.length ? `<h3>Sidearm</h3><div class="cards"><button class="card ${!c.secondary ? 'selected' : ''}" data-sec=""><div class="k">None</div><div class="s">Lighter load</div></button>${opts.secondary.map((id) => wcard(id, id === c.secondary, 'data-sec')).join('')}</div>` : ''}
-          ${opts.maxGrenades > 0 ? `<h3>Grenades</h3><div class="cards">${opts.grenades.map((g) => `<button class="card ${g === c.grenade ? 'selected' : ''}" data-g="${g}"><div class="k">${esc(findGrenade(g).name)}</div><div class="s">${esc(findGrenade(g).note)} Fuse ${findGrenade(g).fuse} s.</div></button>`).join('')}</div>` : ''}
-          <h3>Equipment</h3>
-          <div class="steppers">
-            ${stepper('grenades', 'Grenades', c.grenades, opts.maxGrenades)}
-            ${stepper('bandages', 'Field dressings', c.bandages, opts.bandages)}
-            ${stepper('medKits', 'Medical kits', c.medKits, opts.medKits)}
-            ${stepper('repairKits', 'Repair kits', c.repairKits, opts.repairKits)}
-            ${opts.binoculars ? `<label class="stepper"><span>Binoculars</span><input type="checkbox" id="bino" ${c.binoculars ? 'checked' : ''}></label>` : ''}
+        <div class="inv">
+          <div class="inv-head">
+            <div><h2>SUPPLY CRATE</h2><div class="muted">${esc(crate.name)} · ${esc(CLASS_NAMES[s.cls])} · ${factionName(s.faction)}${crate.main ? ' · resupplied from the rear' : ''}</div></div>
+            <div class="inv-weight ${kg > CARRY.maxKg - 2 ? 'warn' : ''}"><span>Load</span><span class="pbar"><i style="width:${Math.min(100, (kg / CARRY.maxKg) * 100).toFixed(0)}%"></i></span><b>${kg.toFixed(1)} / ${CARRY.maxKg} kg</b></div>
           </div>
-          <div class="row"><button class="btn" id="take">Take equipment</button><button class="btn secondary" id="refill">Refill ammunition only</button><button class="btn secondary" id="close">Close (Esc)</button></div>
-          <p class="muted" style="font-size:12px">The battle continues while the crate is open. Taking equipment issues full magazines.</p>
+          <div class="inv-body">
+            <section class="inv-col"><h4>IN THE CRATE</h4>${[...groups].map(([g, tiles]) => `<div class="inv-group"><div class="gname">${g}</div><div class="inv-grid">${tiles.join('')}</div></div>`).join('')}</section>
+            <section class="inv-detail">${f ? `${f.kind === 'weapon' && hasWeaponModel(f.id) ? '<canvas class="inv-viewer"></canvas>' : `<div class="inv-bigicon ${f.kind === 'weapon' ? 'wide' : ''}">${itemIcon(f.kind, f.id)}</div>${f.kind === 'weapon' ? '<div class="muted small">3D model of this weapon not made yet</div>' : ''}`}${detail(f.kind, f.id)}` : '<p class="muted">Point at an item to see it here.</p>'}</section>
+            <section class="inv-col you"><h4>YOUR KIT</h4>
+              <div class="inv-hotbar">${wTile(0)}${wTile(1)}${has(3, 'grenade', s.grenadeId, findGrenade(s.grenadeId).name.replace('Granat ', '').replace('Stielhandgranate', 'Stielhgr.'), s.grenades, 'grenade')}${has(4, 'bandage', '', 'Dressings', s.bandages, 'bandage')}${kit}${has(6, 'binoculars', '', 'Binoculars', s.binoculars ? 1 : 0, 'binoculars')}</div>
+              <h4>POUCHES</h4><div class="pouches">${pouches}</div>
+            </section>
+          </div>
+          <div class="inv-foot">
+            <div class="inv-msg ${msgBad ? 'bad' : ''}">${esc(msg)}</div>
+            <div class="row" style="margin:0"><button class="btn" id="fill">Fill ammunition</button><button class="btn secondary" id="close">Close (Esc)</button></div>
+            <div class="muted small">Click: take one · Shift+click: take all that fit · click your own item to put it back · ${esc(keyName('drop'))} in battle drops the item in hand</div>
+          </div>
         </div>`, 'screen crate-screen');
-      const on = (sel: string, fn: (el: HTMLElement) => void): void => el.querySelectorAll<HTMLElement>(sel).forEach((x) => x.addEventListener('click', () => { fn(x); render(); }));
-      on('[data-p]', (x) => {
-        c.primary = x.dataset.p!;
-        c.ammo = findWeapon(c.primary).munition;
-      });
-      on('[data-am]', (x) => (c.ammo = x.dataset.am!));
-      on('[data-sec]', (x) => (c.secondary = x.dataset.sec || null));
-      on('[data-g]', (x) => (c.grenade = x.dataset.g!));
-      const max: Record<string, number> = { grenades: opts.maxGrenades, bandages: opts.bandages, medKits: opts.medKits, repairKits: opts.repairKits };
-      on('[data-inc]', (x) => {
-        const k = x.dataset.inc as 'grenades';
-        c[k] = Math.min(max[k], c[k] + 1);
-      });
-      on('[data-dec]', (x) => {
-        const k = x.dataset.dec as 'grenades';
-        c[k] = Math.max(0, c[k] - 1);
-      });
-      el.querySelector<HTMLInputElement>('#bino')?.addEventListener('change', (e) => {
-        c.binoculars = (e.target as HTMLInputElement).checked;
+      if (f && f.kind === 'weapon' && hasWeaponModel(f.id)) {
+        this.viewer.show(f.id);
+        this.viewer.attach(el.querySelector<HTMLCanvasElement>('.inv-viewer')!);
+      } else this.viewer.detach();
+      const say = (r: { ok: boolean; reason?: string; moved?: number }, okText: string): void => {
+        msg = r.ok ? okText : r.reason ?? '';
+        msgBad = !r.ok;
+      };
+      el.querySelectorAll<HTMLElement>('[data-fk]').forEach((t) => t.addEventListener('mouseenter', () => {
+        const k = t.dataset.fk as ItemKind, id = t.dataset.fi ?? '';
+        if (focus && focus.kind === k && focus.id === id) return;
+        focus = { kind: k, id };
+        render();
+      }));
+      el.querySelectorAll<HTMLElement>('[data-take]').forEach((t) => t.addEventListener('click', (e) => {
+        const i = Number(t.dataset.take);
+        const st = stock[i];
+        const before = s.weapons.map((w) => w.spec.name);
+        const r = e.shiftKey ? takeMany(s, stock, i) : takeOne(s, stock, i);
+        const name = itemInfo(st.kind, st.id).name;
+        const swapped = st.kind === 'weapon' && r.ok ? before.find((n) => !s.weapons.some((w) => w.spec.name === n)) : undefined;
+        say(r, `Took ${r.moved && r.moved > 1 ? `${r.moved} × ` : ''}${name}${swapped ? ` · your ${swapped} is back in the crate` : ''}`);
+        if (r.ok) onChange(st.kind);
+        render();
+      }));
+      el.querySelectorAll<HTMLElement>('[data-back]').forEach((t) => t.addEventListener('click', (e) => {
+        const [k, idx] = (t.dataset.back ?? '').split(':');
+        const what = (k === 'weapon' || k === 'ammo' ? { kind: k, index: Number(idx) } : { kind: k }) as Returnable;
+        const r = putBack(s, stock, what, e.shiftKey);
+        say(r, `Put back ${r.moved && r.moved > 1 ? `${r.moved} × ` : ''}${k === 'ammo' ? 'packet of cartridges' : k === 'weapon' ? 'weapon' : itemInfo(k as ItemKind, '').name.toLowerCase()}`);
+        if (r.ok) onChange(k as ItemKind);
+        render();
+      }));
+      el.querySelector('#fill')!.addEventListener('click', () => {
+        const n = fillAmmo(s, stock);
+        say(n ? { ok: true } : { ok: false, reason: 'Pouches already full, or no matching ammunition in this crate' }, `Took ${n} packet${n === 1 ? '' : 's'} of cartridges`);
+        if (n) onChange('ammo');
         render();
       });
-      el.querySelector('#take')!.addEventListener('click', () => onApply({ ...c }));
-      el.querySelector('#refill')!.addEventListener('click', () => onApply({ ...cur, bandages: Math.max(cur.bandages, opts.bandages), grenades: Math.max(cur.grenades, Math.min(2, opts.maxGrenades)) }));
-      el.querySelector('#close')!.addEventListener('click', onClose);
+      el.querySelector('#close')!.addEventListener('click', () => {
+        this.viewer.detach();
+        onClose();
+      });
     };
     render();
   }
