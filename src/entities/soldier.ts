@@ -182,6 +182,10 @@ export class Soldier implements Combatant {
   alive = true;
   isPlayer = false;
   squad = 0;
+  /** Level of detail set by the battle (0 near the player .. 2 far): far soldiers animate less often. */
+  lod = 0;
+  private animAcc = 0;
+  private animFrame = 0;
 
   readonly pos = new Vector3();
   readonly vel = new Vector3();
@@ -523,7 +527,12 @@ export class Soldier implements Combatant {
     if (!this.inVehicle) {
       this.model.root.position.copy(this.pos);
       this.model.root.rotation.y = this.yaw;
-      this.model.animate(dt, Math.hypot(this.vel.x, this.vel.z), this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
+      this.animAcc += dt;
+      const every = this.lod === 0 || this.isPlayer ? 1 : this.lod === 1 ? 2 : 4;
+      if (++this.animFrame % every === 0) {
+        this.model.animate(this.animAcc, Math.hypot(this.vel.x, this.vel.z), this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
+        this.animAcc = 0;
+      }
     }
   }
 

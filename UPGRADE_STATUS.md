@@ -86,6 +86,18 @@ Conclusions:
 | AI convoys | Implemented | Bzura: a German convoy (motorcycle and two trucks) drives up the east road to the village; a Polish truck column brings infantry to the forest edge. Drivers keep station, slow for bends, drive around obstacles, halt when ambushed, and the troops in the back dismount and fight (verified). Air map: the German supply column is now 12 real crewed vehicles that can be strafed. |
 | Vehicle machine guns | Not implemented | Sidecar and truck MG positions are not crewed yet. |
 
-## Priority 3 to 5, Parts 13 to 15
+## Priority 3: larger battles
+
+| Feature | Status | Notes |
+|---|---|---|
+| Squads | Implemented | Up to six men with a leader, two fire teams and the MG. Contact reports are shared inside the squad. Attacking squads move in formation, then bound (one team advances cover to cover while the other and the MG hold and fire), then assault the objective with grenades. Defending squads spread over the cover. Squads worn down to two men fall back to a spawn and join another squad. Reinforcements fill under-strength squads. |
+| Suppressive fire | Implemented | MG gunners (and some riflemen) fire at the last known enemy position when nobody is in sight, never through friends or into a wall in front of them. |
+| AI level of detail | Implemented | Soldiers beyond 150 m think half as often, beyond 400 m a quarter as often, and animate at a lower rate. Measured: all AI and physics about 0.1-0.25 ms per frame on the M4. |
+| AI density setting | Implemented | See Priority 2 (Low x0.6 to Ultra x2.4). |
+| Scripted events | Implemented | Event director with timed and conditional events (also for story mode). Westerplatte: 04:45 opening salvo from the battleship on the gate, radio reports, a dive-bomber raid by three Ju 87 (real aircraft, bombs on the barracks area; verified), repeated naval fire on the next objective, the barracks smouldering afterwards. Bzura: start of the counter-offensive, German artillery on the bridge, reconnaissance report of the convoy. Air map: the bombed junction burns. Time is compressed and the mission text says so. |
+| Ambient activity | Partial | Distant gunfire with flashes beyond the battlefield, smoke columns (Nowy Port, the village, the manor), convoys on the move. No non-combat routines yet (soldiers idling, smoking, digging). |
+| Westerplatte expansion | Implemented / Needs assets | Added Guardhouses No. 3 and No. 4, outposts by the wall, on the railway and at the beach, the wrecked NCO house, three trench lines (parapet, parados, duckboards and fire-step cover points), more wire, sandbags and crates, a Guardhouse No. 4 spawn. Trenches are built up rather than dug because the terrain grid is 4 m. |
+
+## Priority 4 to 5, Parts 13 to 15
 
 Not started yet in this checkpoint. Tracked in later sections as they are implemented.

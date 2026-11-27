@@ -165,6 +165,43 @@ export function buildWesterplatte(w: World): MapLayout {
   b.house(W.gate.x + 60, W.wallZ + 60, 0.4, 14, 8, 4, PALETTE.brick, 0x3f3b36);
   b.house(W.gate.x - 70, W.wallZ + 55, -0.3, 12, 8, 4, PALETTE.wood, PALETTE.roofTile, 'wood');
 
+  // More guardhouses and the outposts (layout inspired by the depot's guardhouses and outposts).
+  const G3 = W.guardhouse3, G4 = W.guardhouse4;
+  b.blockhouse(G3.x, G3.z, 0.05, 8, 7, 'e');
+  b.blockhouse(G4.x, G4.z, -0.15, 8, 7, 'n');
+  b.sandbags(G3.x - 9, G3.z + 11, G3.x + 9, G3.z + 11, south);
+  b.sandbags(G4.x - 9, G4.z + 11, G4.x + 9, G4.z + 11, south);
+  crates(b, G3.x + 8, G3.z - 8, 4);
+  crates(b, G4.x - 8, G4.z - 8, 4);
+  // "Wał": a sandbagged MG nest behind an earth rampart close to the wall.
+  const OW = W.outpostWall;
+  b.berm(OW.x - 14, OW.z + 8, OW.x + 14, OW.z + 8, south);
+  b.sandbags(OW.x - 14, OW.z + 6, OW.x - 14, OW.z - 6, { x: OW.x - 60, z: OW.z });
+  b.sandbags(OW.x + 14, OW.z + 6, OW.x + 14, OW.z - 6, { x: OW.x + 60, z: OW.z });
+  crates(b, OW.x, OW.z - 6, 3);
+  // "Kolejowa": by the railway embankment, facing the gate.
+  const OR = W.outpostRail;
+  b.sandbags(OR.x - 8, OR.z + 6, OR.x + 6, OR.z + 10, { x: W.gate.x, z: W.gate.z + 40 });
+  b.sandbags(OR.x + 6, OR.z + 10, OR.x + 10, OR.z, { x: W.gate.x + 60, z: W.gate.z });
+  // "Łazienki": beach outpost on the north-east shore.
+  const OB = W.outpostBeach;
+  b.house(OB.x - 10, OB.z - 6, 0.2, 8, 5, 2.8, PALETTE.wood, PALETTE.roofTile, 'wood');
+  b.sandbags(OB.x - 6, OB.z + 8, OB.x + 8, OB.z + 8, south);
+  b.sandbags(OB.x + 10, OB.z - 6, OB.x + 10, OB.z + 6, { x: OB.x + 80, z: OB.z });
+  // The NCO house by the barracks, wrecked by shellfire.
+  b.ruin(W.ncoHouse.x, W.ncoHouse.z, 0.1, 14, 10, 6, PALETTE.plaster);
+  // Trench lines: behind Guardhouses No. 5 and No. 1, south of the barracks, and the fort approach.
+  const zig = (x0: number, x1: number, z: number, amp: number, step: number): { x: number; z: number }[] => {
+    const pts: { x: number; z: number }[] = [];
+    for (let x = x0, k = 0; x <= x1; x += step, k++) pts.push({ x, z: z + (k % 2 ? amp : -amp) });
+    return pts;
+  };
+  b.trench(zig(W.guardhouse5.x + 22, G1.x - 50, 238, 3, 14), south);
+  b.trench(zig(B.x - 45, B.x + 45, B.z + 50, 2.5, 15), south);
+  b.trench([{ x: F.x, z: F.z + 22 }, { x: F.x + 6, z: F.z + 40 }, { x: F.x - 2, z: F.z + 58 }], south);
+  b.barbedWire(W.guardhouse5.x - 20, W.guardhouse5.z + 35, W.guardhouse5.x + 40, W.guardhouse5.z + 38);
+  b.barbedWire(G4.x - 40, G4.z + 40, G4.x + 30, G4.z + 34);
+
   // Forest and scattered trees.
   b.forest(9, -540, 520, -320, W.wallZ - 20, 0.55);
   for (let i = 0; i < 60; i++) {

@@ -176,6 +176,13 @@ export const WESTERPLATTE = {
   fort: { x: 40, z: -205 },
   powerPlant: { x: -300, z: -40 },
   ferryPost: { x: -505, z: 370 },
+  guardhouse3: { x: -455, z: 85 },
+  guardhouse4: { x: 330, z: 120 },
+  /** Outposts: "Wał" by the wall, "Kolejowa" on the railway, "Łazienki" by the beach. */
+  outpostWall: { x: 110, z: 392 },
+  outpostRail: { x: 235, z: 318 },
+  outpostBeach: { x: 300, z: -150 },
+  ncoHouse: { x: 35, z: 70 },
   wallZ: 432,
   wallFromX: -545,
   wallToX: 500,
@@ -237,7 +244,8 @@ export const westerplatteTerrain: TerrainDef = {
     const shore = westerplatteShore(x, z);
     if (shore < 30) return 0;
     const clear = [WESTERPLATTE.barracks, WESTERPLATTE.guardhouse1, WESTERPLATTE.polishBase, WESTERPLATTE.gate, WESTERPLATTE.fort,
-      WESTERPLATTE.powerPlant, WESTERPLATTE.guardhouse2, WESTERPLATTE.guardhouse5, WESTERPLATTE.ferryPost];
+      WESTERPLATTE.powerPlant, WESTERPLATTE.guardhouse2, WESTERPLATTE.guardhouse5, WESTERPLATTE.ferryPost, WESTERPLATTE.guardhouse3,
+      WESTERPLATTE.guardhouse4, WESTERPLATTE.outpostWall, WESTERPLATTE.outpostRail, WESTERPLATTE.outpostBeach, WESTERPLATTE.ncoHouse];
     let d = 1;
     for (const c of clear) d = Math.min(d, smoothstep(30, 70, Math.hypot(x - c.x, z - c.z)));
     if (z > WESTERPLATTE.wallZ) d *= 0.35; // town gardens south of the wall

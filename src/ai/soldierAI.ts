@@ -7,6 +7,7 @@ import type { CoverPoint } from '../world/builder';
 import type { NavPoint } from '../world/nav';
 import type { Soldier, SoldierInput } from '../entities/soldier';
 import type { BattleContext, Combatant } from '../entities/types';
+import type { Squad } from './squad';
 
 export interface AIOrder {
   /** Where to go (objective or rally point). */
@@ -47,10 +48,33 @@ export class SoldierAI {
   /** Running from a grenade: where to and until when. */
   private scatter: { x: number; z: number; until: number } | null = null;
   readonly state = { label: 'idle' };
+  /** Squad membership and the squad's instructions. */
+  squad: Squad | null = null;
+  team = 0;
+  /** Covering fire team: stay in cover instead of advancing. */
+  holdPosition = false;
+  /** Fire at this point (last known enemy position) when nobody is in sight. */
+  suppressAt: Vector3 | null = null;
+  /** Assault phase: grenades come out sooner. */
+  grenadeEager = false;
+  /** Follows the player (a player squad leader); the AI squad does not override it. */
+  playerLed = false;
+  /** Level of detail: 0 near the player, 1 middle distance, 2 far (thinks less often). */
+  lod = 0;
+  private suppressWait = 0;
 
   constructor(s: Soldier, skill = 0.5) {
     this.s = s;
     this.skill = skill;
+  }
+
+  /** A squad mate reports an enemy: look and be ready there even without seeing him yet. */
+  hearContact(target: Combatant, pos: Vector3, time: number): void {
+    if (this.targetVisible) return;
+    if (this.target && this.target.alive && this.target !== target && time - this.lastSeenTime < 10) return;
+    this.target = target;
+    this.lastSeen.copy(pos);
+    this.lastSeenTime = Math.max(this.lastSeenTime, time - 4);
   }
 
   private releaseCover(): void {
@@ -144,6 +168,44 @@ export class SoldierAI {
     return true;
   }
 
+  /**
+   * Suppressive fire at a point the squad last saw the enemy: bursts from machine guns, slow aimed
+   * shots from rifles, never through friends and never into a wall right in front.
+   */
+  private suppressFire(dt: number, ctx: BattleContext, moving: boolean): boolean {
+    const s = this.s;
+    const p = this.suppressAt!;
+    const w = s.weapon;
+    const eye = s.eye();
+    const dist = p.distanceTo(eye);
+    if (moving || dist > 420 || dist < 15 || s.busy > 0 || w.ammo <= 0 && w.reserve <= 0) return false;
+    const aim = p.clone().add(new Vector3(Math.sin(ctx.time * 1.7 + s.id) * 2.5, 0.4, Math.cos(ctx.time * 1.3 + s.id) * 2.5));
+    const to = aim.clone().sub(eye);
+    const wantYaw = Math.atan2(-to.x, -to.z);
+    const wantPitch = Math.atan2(to.y, Math.hypot(to.x, to.z));
+    const turn = 3 * dt;
+    s.yaw += clamp(wrapRad(wantYaw - s.yaw), -turn, turn);
+    s.pitch += clamp(wantPitch - s.pitch, -turn, turn);
+    const aligned = Math.abs(wrapRad(wantYaw - s.yaw)) < 4 * DEG;
+    const blocked = ctx.world.col.raycast(eye, to.clone().normalize(), 14, { opaqueOnly: true });
+    let fire = false;
+    if (aligned && !blocked && this.suppressWait <= 0 && this.lineOfFireClear(ctx, eye, aim, dist)) {
+      if (w.spec.mode === 'auto') {
+        if (this.burst <= 0) this.burst = 5 + Math.floor(Math.random() * 6);
+        fire = true;
+      } else fire = Math.random() < 0.5;
+    }
+    s.aiming = !moving && dist > 40;
+    if (s.trigger(fire, ctx, 1.2)) {
+      if (w.spec.mode === 'auto') {
+        this.burst--;
+        if (this.burst <= 0) this.suppressWait = 1.2 + Math.random() * 1.5;
+      } else this.suppressWait = 2.5 + Math.random() * 3;
+    }
+    if (w.ammo === 0 && !w.reloading) s.reload();
+    return true;
+  }
+
   update(dt: number, ctx: BattleContext): void {
     const s = this.s;
     if (!s.alive) {
@@ -154,9 +216,10 @@ export class SoldierAI {
     this.repath -= dt;
     this.reaction -= dt;
     this.shotWait -= dt;
-    this.grenadeTimer -= dt;
+    this.grenadeTimer -= dt * (this.grenadeEager ? 2 : 1);
+    this.suppressWait -= dt;
     if (this.think <= 0) {
-      this.think = 0.3 + Math.random() * 0.15;
+      this.think = [0.3, 0.6, 1.2][this.lod] + Math.random() * 0.15;
       this.perceive(ctx);
       this.decide(ctx);
     }
@@ -206,12 +269,12 @@ export class SoldierAI {
       }
     }
     const attacker = this.order?.mode === 'attack';
-    if (attacker && !this.targetVisible) this.releaseCover();
+    if (attacker && !this.targetVisible && !this.holdPosition) this.releaseCover();
     if (this.target && this.targetVisible) {
       const threat = this.target.center;
       const dist = threat.distanceTo(s.pos);
       const wantCover = supp > 0.45 || s.injury.health < 45 || s.weapon.reloading;
-      if (attacker && this.order) {
+      if (attacker && this.order && !this.holdPosition) {
         // Leap-frog: from cover to the next cover that is closer to the objective.
         const o = this.order;
         const myD = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
@@ -261,7 +324,7 @@ export class SoldierAI {
       }
     } else if (this.cover && (engaging || order?.mode === 'defend')) {
       moveTo = { x: this.cover.x, z: this.cover.z };
-    } else if (engaging && order?.mode === 'attack') {
+    } else if (engaging && order?.mode === 'attack' && !this.holdPosition) {
       // Bounding advance: move a few seconds, then stop and fire.
       this.moveTimer -= dt;
       if (this.moveTimer <= 0) {
@@ -275,6 +338,16 @@ export class SoldierAI {
       const lf = this.leader.forwardFlat();
       const slot = (s.id % 6) - 2.5;
       moveTo = { x: this.leader.pos.x - lf.x * 4 + lf.z * slot * 2.5, z: this.leader.pos.z - lf.z * 4 - lf.x * slot * 2.5 };
+    } else if (order && this.holdPosition && order.mode === 'attack') {
+      // Covering team: stay put (in cover if there is any close by).
+      if (!this.cover) {
+        const c = this.findCover(ctx, this.suppressAt ?? this.lastSeen, s.pos, 12);
+        if (c) {
+          this.cover = c;
+          c.claimedBy = s.id;
+        }
+      }
+      if (this.cover) moveTo = { x: this.cover.x, z: this.cover.z };
     } else if (order) {
       if (order.mode === 'defend' && !this.cover) {
         const c = this.findCover(ctx, null, new Vector3(order.x, 0, order.z), order.radius + 25);
@@ -380,6 +453,8 @@ export class SoldierAI {
         }
         if (Math.random() < 0.3) this.aimOffset.multiplyScalar(0.6);
       }
+    } else if (this.suppressAt && this.suppressFire(dt, ctx, moving)) {
+      // firing at the last known enemy position
     } else {
       s.trigger(false, ctx);
       s.aiming = false;

@@ -13,6 +13,7 @@ import { Mission } from '../sim/objectives';
 import { COUNTRYSIDE, TERRAINS } from '../sim/terrain';
 import { AircraftAI, TankAI } from '../ai/vehicleAI';
 import { SoldierAI } from '../ai/soldierAI';
+import { Squad } from '../ai/squad';
 import { Aircraft } from '../entities/aircraft';
 import { Effects } from '../entities/effects';
 import { DebrisSystem } from '../entities/debris';
@@ -33,6 +34,7 @@ import { findWheeled } from '../sim/vehicles';
 import { ConvoyAI } from '../ai/convoyAI';
 import { BZURA, WESTERPLATTE, Vec2 } from '../sim/terrain';
 import { ScenarioDef, SpawnDef } from './scenarios';
+import { EventDirector, eventsFor } from './events';
 
 export interface KillEvent {
   time: number;
@@ -83,6 +85,10 @@ export class Battle implements BattleContext {
   vehicles: WheeledVehicle[] = [];
   readonly convoyAI = new Map<WheeledVehicle, ConvoyAI>();
   readonly soldierAI = new Map<Soldier, SoldierAI>();
+  readonly squads: Squad[] = [];
+  private squadCount: Record<number, number> = { [Faction.Poland]: 0, [Faction.Germany]: 0 };
+  private lodTimer = 0;
+  private squadTimer = 0;
   readonly tankAI = new Map<Tank, TankAI>();
   readonly planeAI = new Map<Aircraft, AircraftAI>();
   readonly kills: KillEvent[] = [];
@@ -120,6 +126,19 @@ export class Battle implements BattleContext {
   private engineOwner: Combatant | null = null;
   private resultRecorded = false;
   private bomberRuns = 0;
+  /** Bomb runs completed on the air map's target (for events). */
+  get bombRuns(): number {
+    return this.bomberRuns;
+  }
+  bombTargetPos: Vector3 | null = null;
+  readonly events: EventDirector;
+  /** Actions scheduled in battle time (paused with the game, unlike browser timers). */
+  private readonly timers: { at: number; fn: () => void }[] = [];
+
+  /** Runs fn after `seconds` of battle time. */
+  later(seconds: number, fn: () => void): void {
+    this.timers.push({ at: this.time + seconds, fn });
+  }
 
   get realism() {
     return settings.realism;
@@ -150,6 +169,7 @@ export class Battle implements BattleContext {
     this.setupSpawns();
     this.populate();
     this.populateVehicles();
+    this.events = new EventDirector(eventsFor(this));
   }
 
   // ------------------------------------------------------------------------------------------
@@ -367,19 +387,92 @@ export class Battle implements BattleContext {
     const cls = SQUAD_CLASSES[count % SQUAD_CLASSES.length];
     const s = this.spawnSoldier(f, cls, near);
     const ai = new SoldierAI(s, this.rng.range(0.35, 0.75));
-    s.squad = Math.floor(count / 6);
     this.soldierAI.set(s, ai);
+    const sq = this.squadFor(f, s.pos);
+    sq.add(ai);
+    s.squad = sq.id;
     this.assignOrder(ai);
+  }
+
+  /** Joins the forming squad nearby, or starts a new one (at most 6 men). */
+  private squadFor(f: Faction, pos: Vector3): Squad {
+    for (const sq of this.squads) {
+      if (sq.faction !== f || sq.state === 'regroup' || sq.members.length >= 6) continue;
+      const lead = sq.leader;
+      if (lead && lead.s.pos.distanceTo(pos) < 70) return sq;
+    }
+    // Reinforcements arriving one at a time fill up under-strength squads.
+    let weakest: Squad | null = null;
+    for (const sq of this.squads) {
+      if (sq.faction !== f || sq.state === 'regroup' || sq.alive.length >= 4) continue;
+      if (!weakest || sq.alive.length < weakest.alive.length) weakest = sq;
+    }
+    if (weakest && weakest.alive.length > 0) return weakest;
+    const n = ++this.squadCount[f];
+    const sq = new Squad(f, f === Faction.Poland ? `${n}. drużyna` : `${n}. Gruppe`);
+    this.squads.push(sq);
+    return sq;
   }
 
   private assignOrder(ai: SoldierAI): void {
     const zone = this.mission.activeCapture?.zone?.def;
-    if (!zone) {
-      ai.order = null;
+    const attacking = ai.s.faction === this.scenario.attacker;
+    const order = zone ? { x: zone.x, z: zone.z, radius: zone.radius, mode: attacking ? 'attack' as const : 'defend' as const } : null;
+    if (ai.squad) {
+      ai.squad.order = order;
+      if (!ai.order && order) ai.order = { ...order, x: order.x + this.rng.range(-8, 8), z: order.z + this.rng.range(-8, 8) };
       return;
     }
-    const attacking = ai.s.faction === this.scenario.attacker;
-    ai.order = { x: zone.x + this.rng.range(-8, 8), z: zone.z + this.rng.range(-8, 8), radius: zone.radius, mode: attacking ? 'attack' : 'defend' };
+    ai.order = order ? { ...order, x: order.x + this.rng.range(-8, 8), z: order.z + this.rng.range(-8, 8) } : null;
+  }
+
+  /**
+   * Squads, regrouping and AI level of detail: soldiers far from the player think less often and
+   * animate at a lower rate.
+   */
+  private updateSquads(dt: number): void {
+    for (const sq of this.squads) sq.update(dt, this);
+    this.squadTimer -= dt;
+    if (this.squadTimer <= 0) {
+      this.squadTimer = 2;
+      for (let i = this.squads.length - 1; i >= 0; i--) {
+        const sq = this.squads[i];
+        if (!sq.alive.length) {
+          this.squads.splice(i, 1);
+          continue;
+        }
+        // A worn-down attacking squad falls back to the nearest open spawn and joins another squad.
+        if (sq.alive.length <= 2 && !sq.rally && sq.order?.mode === 'attack') {
+          const lead = sq.leader!;
+          let best: SpawnState | null = null;
+          for (const sp of this.spawnsFor(sq.faction)) {
+            if (!this.spawnStatus(sp, sq.faction).ok) continue;
+            if (!best || sp.pos.distanceTo(lead.s.pos) < best.pos.distanceTo(lead.s.pos)) best = sp;
+          }
+          if (best) sq.rally = { x: best.pos.x, z: best.pos.z };
+        }
+        if (sq.rally && sq.leader && Math.hypot(sq.leader.s.pos.x - sq.rally.x, sq.leader.s.pos.z - sq.rally.z) < 25) {
+          const other = this.squads.find((o) => o !== sq && o.faction === sq.faction && o.alive.length >= 2 && o.alive.length + sq.alive.length <= 7 && o.state !== 'regroup');
+          if (other) {
+            for (const m of sq.alive) {
+              other.add(m);
+              m.s.squad = other.id;
+            }
+            sq.members.length = 0;
+          } else sq.rally = null;
+        }
+      }
+    }
+    this.lodTimer -= dt;
+    if (this.lodTimer <= 0) {
+      this.lodTimer = 0.5;
+      const pp = this.playerPosition() ?? (this.mission.activeCapture?.zone ? new Vector3(this.mission.activeCapture.zone.def.x, 0, this.mission.activeCapture.zone.def.z) : null);
+      for (const [s, ai] of this.soldierAI) {
+        const d = pp ? Math.hypot(s.pos.x - pp.x, s.pos.z - pp.z) : 0;
+        ai.lod = d < 150 ? 0 : d < 400 ? 1 : 2;
+        s.lod = ai.lod;
+      }
+    }
   }
 
   private spawnTank(f: Faction, id: string, at: Vector3, yaw: number, ai: boolean): Tank {
@@ -452,6 +545,7 @@ export class Battle implements BattleContext {
     const E = C.bomberEntry;
     const town = C.town;
     const target = new Vector3(town.x, h(town.x, town.z), town.z);
+    this.bombTargetPos = target;
     const heading = (Math.atan2(town.x - E.x, -(town.z - E.z)) * 180) / Math.PI;
     const leaderPos = new Vector3(E.x, 2600, E.z);
     const bombers = ['he111p2', 'he111p2', 'do17z', 'he111p2', 'do17z'];
@@ -613,6 +707,32 @@ export class Battle implements BattleContext {
     }
   }
 
+  /**
+   * Scripted air raid: a flight of aircraft arrives from the attacker's side, bombs a point and flies
+   * off; the aircraft are removed once well clear of the map.
+   */
+  airRaid(f: Faction, id: string, count: number, target: Vector3, alt: number): void {
+    const t = this.world.terrain;
+    const cz = (t.minZ + t.maxZ) / 2;
+    const fromSouth = target.z < cz + 3000;
+    const start = new Vector3(target.x + 400, alt, (fromSouth ? t.maxZ : t.minZ) + (fromSouth ? 3200 : -3200));
+    const heading = fromSouth ? 0 : 180;
+    target.y = this.world.heightAt(target.x, target.z);
+    let leader: Aircraft | null = null;
+    for (let i = 0; i < count; i++) {
+      const off = new Vector3((i % 2 ? 1 : -1) * Math.ceil(i / 2) * 45, 0, Math.ceil(i / 2) * 55);
+      const a = this.spawnAircraft(f, id, true, 'bomber', start.clone().add(off), heading, 85);
+      a.tag = 'raid';
+      const ai = this.planeAI.get(a)!;
+      ai.bombTarget = target.clone().add(new Vector3(this.rng.range(-25, 25), 0, this.rng.range(-20, 20)));
+      ai.cruiseAlt = alt;
+      if (leader) {
+        ai.leader = leader;
+        ai.formation.copy(off);
+      } else leader = a;
+    }
+  }
+
   /** Radio / HUD message. */
   say(from: string, text: string): void {
     this.radio.push({ time: this.time, from, text });
@@ -694,6 +814,7 @@ export class Battle implements BattleContext {
       let n = 0;
       for (const [o, ai] of this.soldierAI) if (o.faction === s.faction && o.alive && n < 5 && o.pos.distanceTo(s.pos) < 60) {
         ai.leader = s;
+        ai.playerLed = true;
         n++;
       }
     }
@@ -849,6 +970,7 @@ export class Battle implements BattleContext {
     const sc = this.scenario;
 
     // AI
+    this.updateSquads(dt);
     for (const [s, ai] of this.soldierAI) if (s.alive) ai.update(dt, this);
     for (const [t, ai] of this.tankAI) if (t.alive) ai.update(dt, this);
     for (const ai of this.planeAI.values()) ai.update(dt, this);
@@ -866,6 +988,13 @@ export class Battle implements BattleContext {
     }
     this.debris.update(dt);
     this.grenades.update(dt, this);
+    this.events.update(this);
+    for (let i = this.timers.length - 1; i >= 0; i--) {
+      if (this.timers[i].at > this.time) continue;
+      const t = this.timers[i];
+      this.timers.splice(i, 1);
+      t.fn();
+    }
     for (const c of this.crates) c.update(dt);
     if (this.scenario.mode === 'aircraft') this.airAwareness(dt);
 
@@ -925,7 +1054,7 @@ export class Battle implements BattleContext {
           this.effects.muzzleFlash(from, new Vector3(1, 0.1, 0), 12);
           audio.shot('tankGun', from);
           const p = new Vector3(x, this.world.col.heightAt(x, z) + 0.5, z);
-          window.setTimeout(() => this.explode(p, 18, null), 1800);
+          this.later(1.8, () => this.explode(p, 18, null));
           break;
         }
       }
@@ -1069,7 +1198,9 @@ export class Battle implements BattleContext {
     }
     for (let i = this.aircraft.length - 1; i >= 0; i--) {
       const a = this.aircraft[i];
-      if (!a.alive && a.state.crashed && this.time - a.destroyedAt > 120 && a !== this.playerAircraft) {
+      const t = this.world.terrain;
+      const gone = a.tag === 'raid' && (a.pos.x < t.minX - 6000 || a.pos.x > t.maxX + 6000 || a.pos.z < t.minZ - 6000 || a.pos.z > t.maxZ + 6000);
+      if (gone || (!a.alive && a.state.crashed && this.time - a.destroyedAt > 120 && a !== this.playerAircraft)) {
         this.world.scene.remove(a.model);
         this.planeAI.delete(a);
         this.aircraft.splice(i, 1);

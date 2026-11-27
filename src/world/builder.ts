@@ -148,6 +148,36 @@ export class Builder {
     }
   }
 
+  /**
+   * Field trench line along a zig-zag: earth parapet toward the enemy, a lower parados behind,
+   * duckboards between, and cover points along the fire step. Built up rather than dug, because
+   * the terrain grid is coarser than a trench.
+   */
+  trench(points: { x: number; z: number }[], threat: { x: number; z: number }): void {
+    for (let i = 0; i + 1 < points.length; i++) {
+      const a = points[i], c = points[i + 1];
+      const len = Math.hypot(c.x - a.x, c.z - a.z);
+      const ux = (c.x - a.x) / len, uz = (c.z - a.z) / len;
+      let nx = -uz, nz = ux;
+      const mx = (a.x + c.x) / 2, mz = (a.z + c.z) / 2;
+      if ((threat.x - mx) * nx + (threat.z - mz) * nz < 0) {
+        nx = -nx;
+        nz = -nz;
+      }
+      this.berm(a.x + nx * 1.2, a.z + nz * 1.2, c.x + nx * 1.2, c.z + nz * 1.2, threat);
+      // Parados (rear wall) and duckboards
+      const yaw = Math.atan2(-(c.z - a.z), c.x - a.x);
+      const n = Math.max(1, Math.ceil(len / 4));
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n;
+        const x = a.x + (c.x - a.x) * t - nx * 1.3, z = a.z + (c.z - a.z) * t - nz * 1.3;
+        this.box(x, this.ground(x, z) - 0.3, z, len / n + 0.3, 0.85, 1.0, yaw, PALETTE.earth, 'earth', { params: { roughness: 1 } });
+        const bx = a.x + (c.x - a.x) * t, bz = a.z + (c.z - a.z) * t;
+        this.add(new BoxGeometry(len / n, 0.05, 0.6), mat(PALETTE.woodDark), bx, this.ground(bx, bz) + 0.03, bz, yaw);
+      }
+    }
+  }
+
   /** Barbed-wire entanglement: low posts and wire, blocks walking, does not stop bullets. */
   barbedWire(ax: number, az: number, bx: number, bz: number): void {
     const len = Math.hypot(bx - ax, bz - az);

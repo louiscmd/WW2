@@ -94,6 +94,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { id: 'pl_barracks', name: 'Barracks (defensive position)', kind: 'position', faction: Faction.Poland, zone: 'koszary', x: W.barracks.x - 20, z: W.barracks.z - 14, crate: true, classes: [0, 1, 2, 4, 6] },
       { id: 'pl_wart2', name: 'Guardhouse No. 2', kind: 'position', faction: Faction.Poland, x: W.guardhouse2.x + 6, z: W.guardhouse2.z - 12, crate: true, classes: [0, 1, 2, 3] },
       { id: 'pl_fort', name: 'The Fort (north shore)', kind: 'position', faction: Faction.Poland, x: W.fort.x + 8, z: W.fort.z + 22, crate: false, classes: [0, 2, 3] },
+      { id: 'pl_wart4', name: 'Guardhouse No. 4', kind: 'position', faction: Faction.Poland, x: W.guardhouse4.x - 8, z: W.guardhouse4.z - 14, crate: false, classes: [0, 2, 3, 6] },
       { id: 'pl_wart1', name: 'Guardhouse No. 1', kind: 'position', faction: Faction.Poland, zone: 'wartownia1', x: W.guardhouse1.x - 10, z: W.guardhouse1.z - 16, crate: true, classes: [0, 2, 1] },
       { id: 'de_base', name: 'Assembly area (main base)', kind: 'base', faction: Faction.Germany, x: W.germanBase.x, z: W.germanBase.z, crate: true },
       { id: 'de_gate', name: 'Railway gate breach', kind: 'fob', faction: Faction.Germany, zone: 'gate', x: W.gate.x + 12, z: W.gate.z + 40, crate: true, classes: [0, 1, 2, 4, 6] },
@@ -101,7 +102,8 @@ export const SCENARIOS: ScenarioDef[] = [
     ],
     historical:
       'Around 200 defenders of Westerplatte under Major Henryk Sucharski held out for seven days against naval bombardment, artillery, ' +
-      'dive bombers and repeated assaults. The map is inspired by, not a survey of, the real depot.',
+      'dive bombers and repeated assaults. The map is inspired by, not a survey of, the real depot. The mission compresses several days ' +
+      'into one: the opening salvo was fired at 04:45 on 1 September, the heavy dive-bomber raid came on 2 September.',
   },
   {
     id: 'bzura',
