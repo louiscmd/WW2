@@ -2,7 +2,7 @@
 // hit markers, kill feed, aircraft instruments, tank sight and module status.
 import { PerspectiveCamera, Vector3 } from 'three';
 import { clamp, compassHeadingDeg, DEG, pitchDeg, bankDeg } from '../core/math';
-import { settings } from '../core/settings';
+import { keyName, settings } from '../core/settings';
 import { Faction } from '../sim/ballistics';
 import { canDrive, canFire, crewAlive } from '../sim/armor';
 import type { Battle } from '../game/battle';
@@ -94,6 +94,7 @@ export class Hud {
 
     this.objectives(b, cam);
     this.killFeed(b);
+    this.radioLog(b);
     if (b.playerSoldier && !b.playerSoldier.inVehicle) this.infantry(b, pc);
     else if (b.playerTank) this.tankHud(b, pc);
     else if (b.playerAircraft) this.airHud(b, pc, cam);
@@ -186,6 +187,66 @@ export class Hud {
         g.strokeRect(s.x - 8, s.y - 8, 16, 16);
       }
     }
+  }
+
+  private radioLog(b: Battle): void {
+    let y = this.h * 0.42;
+    for (const m of b.radio.slice(-4)) {
+      const age = b.time - m.time;
+      if (age > 14) continue;
+      const a = age > 11 ? (14 - age) / 3 : 1;
+      this.text(`${m.from.toUpperCase()}:`, 16, y, 12, `rgba(240,211,138,${a})`, 'left', true);
+      this.text(m.text, 16, y + 15, 12, `rgba(236,228,204,${0.9 * a})`);
+      y += 36;
+    }
+  }
+
+  /** Marker shapes by target category. */
+  marker(x: number, y: number, kind: 'fighter' | 'bomber' | 'ground' | 'aa' | 'waypoint', color: string, label: string): void {
+    const g = this.g;
+    g.strokeStyle = color;
+    g.fillStyle = color;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    if (kind === 'fighter') {
+      g.moveTo(x, y - 7); g.lineTo(x + 7, y + 6); g.lineTo(x - 7, y + 6); g.closePath(); g.stroke();
+    } else if (kind === 'bomber') {
+      g.moveTo(x - 11, y); g.lineTo(x, y - 6); g.lineTo(x + 11, y); g.lineTo(x, y + 6); g.closePath(); g.stroke();
+    } else if (kind === 'aa') {
+      g.moveTo(x - 6, y + 6); g.lineTo(x, y - 7); g.lineTo(x + 6, y + 6); g.moveTo(x - 7, y); g.lineTo(x + 7, y); g.stroke();
+    } else if (kind === 'ground') {
+      g.rect(x - 6, y - 5, 12, 10); g.stroke();
+    } else {
+      g.moveTo(x, y - 9); g.lineTo(x + 7, y); g.lineTo(x, y + 9); g.lineTo(x - 7, y); g.closePath(); g.stroke();
+      g.beginPath(); g.arc(x, y, 2, 0, Math.PI * 2); g.fill();
+    }
+    g.lineWidth = 1;
+    if (label) this.text(label, x, y + 16, 10, color, 'center');
+  }
+
+  /** Off-screen targets get an arrow on the screen edge. */
+  private edgeArrow(p: Vector3, cam: PerspectiveCamera, color: string, label: string): void {
+    const v = p.clone().project(cam);
+    let x = v.x, y = v.y;
+    if (v.z > 1) {
+      x = -x;
+      y = -y;
+    }
+    if (Math.abs(x) <= 0.95 && Math.abs(y) <= 0.9 && v.z <= 1) return;
+    const k = 0.9 / Math.max(Math.abs(x), Math.abs(y), 1e-3);
+    x *= k;
+    y *= k;
+    const sx = (x * 0.5 + 0.5) * this.w, sy = (-y * 0.5 + 0.5) * this.h;
+    const ang = Math.atan2(-y, x);
+    const g = this.g;
+    g.save();
+    g.translate(sx, sy);
+    g.rotate(ang);
+    g.fillStyle = color;
+    g.beginPath();
+    g.moveTo(12, 0); g.lineTo(-6, -7); g.lineTo(-6, 7); g.closePath(); g.fill();
+    g.restore();
+    this.text(label, sx, sy + 18, 10, color, 'center');
   }
 
   private killFeed(b: Battle): void {
@@ -389,8 +450,79 @@ export class Hud {
       g.stroke();
       this.text(`REAR GUN  ${a.gunners[0]?.ammo ?? 0}`, W / 2, H - 30, 13, INK, 'center', true);
     }
+    // Enemy markers, filtered by the realism setting.
+    const mode = settings.realismOptions.enemyMarkers;
+    const RED_M = 'rgba(220,70,60,0.95)';
+    if (mode !== 'none') {
+      const groups: { x: number; y: number; kind: string; n: number; d: number }[] = [];
+      for (const c of b.aircraft) {
+        if (!c.alive || c.faction === b.playerFaction) continue;
+        let pos: Vector3 | null = null;
+        if (mode === 'all' && c.pos.distanceTo(s.pos) < 20000) pos = c.pos;
+        else {
+          const det = b.detected.get(c);
+          if (det && b.time - det.t < (det.reported ? 45 : 12)) pos = b.time - det.t < 2 ? c.pos : det.pos;
+        }
+        if (!pos) continue;
+        const sc = this.project(pos, cam);
+        if (sc.behind) continue;
+        const kind = c.spec.role === 'mediumBomber' || c.spec.role === 'lightBomber' || c.spec.role === 'diveBomber' ? 'bomber' : 'fighter';
+        // Group contacts that overlap on screen (a formation far away) into one marker with a count.
+        const near = groups.find((gr) => Math.hypot(gr.x - sc.x, gr.y - sc.y) < 26 && gr.kind === (c.state.onGround ? 'ground' : kind));
+        if (near) near.n++;
+        else groups.push({ x: sc.x, y: sc.y, kind: c.state.onGround ? 'ground' : kind, n: 1, d: pos.distanceTo(s.pos) });
+      }
+      for (const gr of groups) {
+        const what = gr.n > 1 ? `${gr.n} ${gr.kind === 'bomber' ? 'BOMBERS' : gr.kind === 'ground' ? 'PARKED' : 'FIGHTERS'} ` : '';
+        this.marker(gr.x, gr.y, gr.kind as 'fighter' | 'bomber' | 'ground', RED_M, `${what}${(gr.d / 1000).toFixed(1)} km`);
+      }
+      for (const gun of b.aaGuns) {
+        if (!gun.alive || gun.faction === b.playerFaction) continue;
+        const d = gun.center.distanceTo(s.pos);
+        if (mode === 'detected' && d > 2500) continue;
+        if (d > 12000) continue;
+        const sc = this.project(gun.center, cam);
+        if (!sc.behind) this.marker(sc.x, sc.y, 'aa', RED_M, 'FLAK');
+      }
+    }
+    // Navigation waypoint: the raid while it is on, home afterwards (not in simulation mode).
+    if (mode !== 'none') {
+      let wp: Vector3 | null = null;
+      let label = '';
+      const homeRw = b.homeRunway(b.playerFaction, s.pos);
+      const lowAmmo = a.spec.guns.length > 0 && a.gunAmmoLeft() < 40;
+      if (b.awaitingLanding || lowAmmo || b.mission.result) {
+        if (homeRw) {
+          wp = new Vector3(homeRw.x, homeRw.y + 30, homeRw.z);
+          label = `LAND ${((wp.distanceTo(s.pos)) / 1000).toFixed(1)} km`;
+        }
+      } else {
+        const raid = b.aircraft.find((x) => x.alive && x.tag === 'bombers');
+        if (raid) {
+          const det = b.detected.get(raid);
+          const p = mode === 'all' ? raid.pos : det ? det.pos : null;
+          if (p) {
+            wp = p;
+            label = `${b.playerFaction === b.scenario.attacker ? 'ESCORT' : 'INTERCEPT'} ${(p.distanceTo(s.pos) / 1000).toFixed(1)} km`;
+          }
+        }
+      }
+      if (wp) {
+        const sc = this.project(wp, cam);
+        if (!sc.behind) this.marker(sc.x, sc.y, 'waypoint', '#f0d38a', label);
+        this.edgeArrow(wp, cam, '#f0d38a', label);
+      }
+    }
+    if (b.awaitingLanding) this.text('OBJECTIVES COMPLETE - RETURN TO BASE AND LAND', W / 2, 140, 15, '#f0d38a', 'center', true);
+    if (!s.engineRunning && !s.crashed && !s.crashLanded && a.alive) {
+      if (s.engineStarting > 0) this.text('STARTING ENGINE...', W / 2, H * 0.62, 16, '#f0d38a', 'center', true);
+      else if (a.controls.engineOn === false) this.text(`ENGINE OFF - PRESS ${keyName('engine')} TO START`, W / 2, H * 0.62, 16, '#f0d38a', 'center', true);
+    }
+    if (s.crashLanded) this.text(s.ditched ? 'DITCHED' : 'CRASH-LANDED - AIRCRAFT LOST, PILOT ALIVE', W / 2, H * 0.4, 18, RED, 'center', true);
+
     // Instrument panel (bottom left)
     const x0 = 20, y0 = H - 170;
+    const broken = s.damage.instruments < 0.5;
     g.fillStyle = 'rgba(16,16,14,0.72)';
     g.fillRect(x0, y0, 420, 155);
     g.strokeStyle = DIM;
@@ -411,9 +543,10 @@ export class Hud {
       this.text(label, cx, cy + 40, 10, DIM, 'center');
       this.text(value, cx, cy + 14, 11, INK, 'center', true);
     };
-    dial(x0 + 45, y0 + 50, 'IAS km/h', `${Math.round(s.iasKmh)}`, s.iasKmh / 700, s.iasKmh > a.spec.neverExceedKmh * 0.95);
-    dial(x0 + 125, y0 + 50, 'ALT m', `${Math.round(s.pos.y - b.world.col.heightAt(s.pos.x, s.pos.z))}`, ((s.pos.y % 1000) + 1000) % 1000 / 1000);
-    dial(x0 + 205, y0 + 50, 'CLIMB m/s', `${s.vel.y.toFixed(1)}`, 0.5 + s.vel.y / 40);
+    const jam = (v: string): string => (broken ? '--' : v);
+    dial(x0 + 45, y0 + 50, 'IAS km/h', jam(`${Math.round(s.iasKmh)}`), broken ? 0.3 : s.iasKmh / 700, s.iasKmh > a.spec.neverExceedKmh * 0.95);
+    dial(x0 + 125, y0 + 50, 'ALT m', jam(`${Math.round(s.pos.y - b.world.heightAt(s.pos.x, s.pos.z))}`), broken ? 0.6 : ((s.pos.y % 1000) + 1000) % 1000 / 1000);
+    dial(x0 + 205, y0 + 50, 'CLIMB m/s', jam(`${s.vel.y.toFixed(1)}`), broken ? 0.5 : 0.5 + s.vel.y / 40);
     // Artificial horizon
     const hx = x0 + 300, hy = y0 + 50;
     g.save();
@@ -455,13 +588,21 @@ export class Hud {
     if (s.stalled && !s.onGround) this.text('STALL', W / 2, H * 0.3, 22, RED, 'center', true);
     else if (s.alphaDeg > a.aero.alphaStall / DEG * 0.85 && !s.onGround) this.text('STALL WARNING', W / 2, H * 0.3, 16, '#e0b060', 'center', true);
     if (s.damage.onFire) this.text('ENGINE FIRE', W / 2, H * 0.3 + 26, 18, RED, 'center', true);
-    if (!s.engineRunning && !s.crashed) this.text('ENGINE STOPPED', W / 2, H * 0.3 + 48, 16, RED, 'center', true);
+    if (!s.engineRunning && !s.crashed && !s.onGround && a.controls.engineOn) this.text('ENGINE STOPPED', W / 2, H * 0.3 + 48, 16, RED, 'center', true);
     const dmg: string[] = [];
     if (s.damage.wingL < 0.7) dmg.push('L WING');
     if (s.damage.wingR < 0.7) dmg.push('R WING');
     if (s.damage.tail < 0.7) dmg.push('TAIL');
     if (s.damage.engine < 0.7) dmg.push('ENGINE');
     if (s.damage.fuelLeak > 0) dmg.push('FUEL LEAK');
+    if (s.damage.propeller < 0.6) dmg.push('PROPELLER');
+    if (s.damage.oilLeak > 0) dmg.push(`OIL ${Math.round(s.oilLevel * 100)}%`);
+    if (s.damage.coolantLeak > 0) dmg.push(`COOLANT ${Math.round(s.coolantLevel * 100)}%`);
+    if (s.damage.gearL <= 0 || s.damage.gearR <= 0) dmg.push('GEAR');
+    if (s.damage.hydraulics < 0.25) dmg.push('HYDRAULICS');
+    if (broken) dmg.push('INSTRUMENTS');
+    if (s.damage.pilot < 0.7) dmg.push('PILOT WOUNDED');
+    if (s.damage.wingLDetached || s.damage.wingRDetached) dmg.push('WING LOST');
     if (dmg.length) this.text(`DAMAGE: ${dmg.join(' · ')}`, W - 24, H - 40, 12, '#e0b060', 'right', true);
     this.text(`[C] ${pc.airCam.toUpperCase()}  [RMB] LOOK  SHIFT/CTRL THROTTLE  [G] GEAR  [V] FLAPS  [B] BOMB`, W / 2, H - 14, 11, DIM, 'center');
   }

@@ -4,7 +4,7 @@ import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { audio } from '../core/audio';
 import { Input } from '../core/input';
 import { clamp, DEG, lerp, wrapRad } from '../core/math';
-import { settings } from '../core/settings';
+import { key, settings } from '../core/settings';
 import { headingAltitudeDir, autopilot } from '../sim/autopilot';
 import { compassHeadingDeg } from '../core/math';
 import { InfantryClass } from '../sim/infantry';
@@ -280,6 +280,7 @@ export class PlayerController {
       if (input.wasPressed('KeyG') && a.spec.retractableGear) c.gearDown = !c.gearDown;
       if (input.wasPressed('KeyV') && a.spec.flaps) c.flaps = ((c.flaps + 1) % 3) as 0 | 1 | 2;
       if (input.wasPressed('KeyN')) c.diveBrakes = !c.diveBrakes;
+      if (input.wasPressed(key('engine'))) c.engineOn = !c.engineOn;
       a.triggerGuns = input.isDown('Mouse0') || input.isDown('Space');
       if (input.wasPressed('KeyB')) a.dropBomb(b);
       if (s.onGround && s.vel.length() < 2) this.interactHint = '[F] Climb out';

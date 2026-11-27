@@ -217,6 +217,26 @@ export class AudioSystem {
     this.burst(this.sfx, t + 0.35, 'bandpass', 1800, 5, 0.12, 0.002, 0.05);
   }
 
+  /** Starter whine, then the engine coughs and catches. */
+  engineStart(pos: Vector3): void {
+    if (!this.ctx) return;
+    const [out, t] = this.chain(pos, 8);
+    const ctx = this.ctx;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(60, t - 2.5);
+    o.frequency.linearRampToValueAtTime(380, t - 0.3);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, Math.max(ctx.currentTime, t - 2.5));
+    g.gain.exponentialRampToValueAtTime(0.12, t - 1.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o.connect(g).connect(out);
+    o.start(Math.max(ctx.currentTime, t - 2.5));
+    o.stop(t + 0.3);
+    for (let i = 0; i < 4; i++) this.thump(out, t + i * 0.18 + Math.random() * 0.05, 90, 40, 0.5, 0.12);
+    this.burst(out, t, 'lowpass', 800, 0.7, 0.4, 0.01, 0.4);
+  }
+
   /** Continuous engine sound. Radial and inline aero engines, or a tank engine with track clatter. */
   engine(kind: 'radial' | 'inline' | 'tank'): EngineHandle | null {
     if (!this.ctx) return null;

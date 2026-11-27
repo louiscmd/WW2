@@ -6,7 +6,7 @@ import type { Faction, Munition } from '../sim/ballistics';
 import type { World } from '../world/world';
 import type { Effects } from './effects';
 
-export type EntityKind = 'soldier' | 'tank' | 'aircraft';
+export type EntityKind = 'soldier' | 'tank' | 'aircraft' | 'emplacement' | 'vehicle';
 
 export interface EntityHit {
   /** Distance along the ray. */

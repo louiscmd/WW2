@@ -1,14 +1,14 @@
 // Builds static map content: every visual box can also register a collider, and static geometry is
 // merged per material so a whole map renders in a few dozen draw calls.
 import {
-  BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, DynamicDrawUsage, Euler, IcosahedronGeometry, InstancedMesh,
-  Matrix4, Mesh, MeshStandardMaterial, Quaternion, Scene, Vector3,
+  BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Scene, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng } from '../core/math';
 import type { SurfaceMaterial } from '../sim/ballistics';
 import { mat, PALETTE } from './assets';
 import { CollisionWorld } from './collision';
+import type { TreeData, TreeKind } from './vegetation';
 
 export interface CoverPoint {
   x: number;
@@ -25,16 +25,7 @@ const _q = new Quaternion();
 const _s = new Vector3();
 const _p = new Vector3();
 const _e = new Euler();
-const Y = new Vector3(0, 1, 0);
 
-interface TreeInstance {
-  x: number;
-  y: number;
-  z: number;
-  h: number;
-  kind: 'pine' | 'leaf';
-  tint: number;
-}
 
 export class Builder {
   readonly scene: Scene;
@@ -42,7 +33,9 @@ export class Builder {
   readonly rng: Rng;
   readonly cover: CoverPoint[] = [];
   private readonly buckets = new Map<MeshStandardMaterial, BufferGeometry[]>();
-  private readonly trees: TreeInstance[] = [];
+  readonly trees: TreeData[] = [];
+  /** Building footprints for the tactical map: [x, z, w, d, yaw]. */
+  readonly footprints: [number, number, number, number, number][] = [];
 
   constructor(scene: Scene, col: CollisionWorld, seed: number) {
     this.scene = scene;
@@ -179,6 +172,7 @@ export class Builder {
   /** Gabled-roof house (solid). */
   house(x: number, z: number, yaw: number, w: number, d: number, h: number, wallColor: number, roofColor: number,
     wallMat: SurfaceMaterial = 'brick'): void {
+    this.footprint(x, z, w, d, yaw);
     const g = this.ground(x, z) - 0.3;
     this.box(x, g, z, w, h + 0.3, d, yaw, wallColor, wallMat);
     // windows and door (dark insets on the facades)
@@ -209,6 +203,7 @@ export class Builder {
    * Soldiers can stand inside and shoot out through the slits.
    */
   blockhouse(x: number, z: number, yaw: number, w: number, d: number, doorSide: 'n' | 's' | 'e' | 'w', color = PALETTE.concrete): void {
+    this.footprint(x, z, w, d, yaw);
     const g = Math.max(this.ground(x - w / 2, z - d / 2), this.ground(x + w / 2, z + d / 2), this.ground(x, z)) - 0.05;
     const t = 0.6; // wall thickness
     const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -259,13 +254,14 @@ export class Builder {
     }
   }
 
-  tree(x: number, z: number, h: number, kind: 'pine' | 'leaf'): void {
+  tree(x: number, z: number, h: number, kind: 'pine' | 'leaf' | 'birch' | TreeKind): void {
     const y = this.ground(x, z);
-    this.trees.push({ x, y, z, h, kind, tint: this.rng.range(0.75, 1.15) });
+    const k: TreeKind = typeof kind === 'number' ? kind : kind === 'pine' ? 0 : kind === 'leaf' ? 1 : 2;
+    this.trees.push({ x, y, z, h, kind: k, tint: this.rng.range(0.8, 1.15), rot: this.rng.range(0, 6.28) });
     this.col.addBox(x, y + 2, z, 0.18 + h * 0.008, 2, 0.18 + h * 0.008, 0, 'wood', true, true);
   }
 
-  /** Scatter trees according to the terrain's forest density. */
+  /** Scatter trees according to the terrain's forest density (Scots pine, oak/linden, birch). */
   forest(step: number, minX: number, maxX: number, minZ: number, maxZ: number, pineShare = 0.6): void {
     const t = this.col.terrain;
     for (let z = minZ; z < maxZ; z += step) {
@@ -275,9 +271,90 @@ export class Builder {
         const dens = t.forest(px, pz);
         if (dens <= 0.05 || this.rng.next() > dens) continue;
         if (this.ground(px, pz) < t.waterLevel + 0.6) continue;
-        this.tree(px, pz, this.rng.range(11, 22), this.rng.next() < pineShare ? 'pine' : 'leaf');
+        const r = this.rng.next();
+        this.tree(px, pz, this.rng.range(12, 24), r < pineShare ? 0 : r < pineShare + (1 - pineShare) * 0.7 ? 1 : 2);
       }
     }
+  }
+
+  /** Aircraft hangar: walls plus a curved roof (half cylinder). Open front faces +local Z. */
+  hangar(x: number, z: number, yaw: number, w: number, d: number, h: number, color = 0x6f6c5c): void {
+    this.footprint(x, z, w, d, yaw);
+    const g = this.ground(x, z) - 0.2;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
+    let [px, pz] = at(0, -d / 2);
+    this.box(px, g, pz, w, h, 0.4, yaw, color, 'wood');
+    for (const side of [-1, 1]) {
+      [px, pz] = at(side * w / 2, 0);
+      this.box(px, g, pz, 0.4, h, d, yaw, color, 'wood');
+    }
+    const roof = new CylinderGeometry(w / 2, w / 2, d, 16, 1, true, -Math.PI / 2, Math.PI);
+    this.add(roof, mat(0x55574e, { side: 2 }), x, g + h, z, yaw, Math.PI / 2, 0);
+    this.col.addBox(x, g + h + w / 4, z, w / 2, w / 4, d / 2, yaw, 'wood');
+  }
+
+  /** Village church with a tower. */
+  church(x: number, z: number, yaw: number): void {
+    this.footprint(x, z, 12, 24, yaw);
+    const g = this.ground(x, z) - 0.3;
+    this.box(x, g, z, 12, 9, 22, yaw, PALETTE.plaster, 'brick');
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const tx = x + -13 * s, tz = z - 13 * c;
+    this.box(tx, g, tz, 6, 22, 6, yaw, PALETTE.plaster, 'brick');
+    this.add(new CylinderGeometry(0.1, 3.8, 7, 4), mat(0x3e4a48), tx, g + 25.5, tz, yaw + Math.PI / 4);
+    const pitch = 0.62;
+    for (const side of [-1, 1]) {
+      const lx = side * 3.2;
+      this.add(new BoxGeometry(7.4, 0.2, 23), mat(0x5a3b2c), x + lx * c, g + 11.2, z - lx * s, yaw, 0, -side * pitch);
+    }
+  }
+
+  /** Shell-damaged building: broken walls, missing roof, rubble. */
+  ruin(x: number, z: number, yaw: number, w: number, d: number, h: number, wallColor = PALETTE.brick): void {
+    this.footprint(x, z, w, d, yaw);
+    const g = this.ground(x, z) - 0.2;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
+    const walls: [number, number, number, number][] = [[0, -d / 2, w, 0.4], [0, d / 2, w, 0.4], [-w / 2, 0, 0.4, d], [w / 2, 0, 0.4, d]];
+    for (const [lx, lz, ww, dd] of walls) {
+      const segs = 4;
+      for (let i = 0; i < segs; i++) {
+        const t = (i + 0.5) / segs - 0.5;
+        const sx = lx + (ww > dd ? t * ww : 0), sz = lz + (dd > ww ? t * dd : 0);
+        const hh = h * (0.25 + this.rng.next() * 0.75);
+        if (this.rng.next() < 0.2) continue;
+        const [px, pz] = at(sx, sz);
+        this.box(px, g, pz, ww > dd ? ww / segs : 0.4, hh, dd > ww ? dd / segs : 0.4, yaw, wallColor, 'brick');
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      const [px, pz] = at(this.rng.range(-w / 2, w / 2), this.rng.range(-d / 2, d / 2));
+      this.box(px, g - 0.2, pz, this.rng.range(1, 2.5), this.rng.range(0.4, 1.1), this.rng.range(1, 2.5), this.rng.range(0, 3), this.rng.next() < 0.5 ? wallColor : 0x6a655c, 'brick');
+    }
+    for (let i = 0; i < 3; i++) {
+      const [px, pz] = at(this.rng.range(-w / 3, w / 3), this.rng.range(-d / 3, d / 3));
+      this.box(px, g + h * 0.4, pz, 0.25, 0.25, this.rng.range(3, 6), this.rng.range(0, 3), PALETTE.woodDark, null, { pitch: this.rng.range(-0.6, 0.6) });
+    }
+  }
+
+  /** Wooden fence along a line. */
+  fence(ax: number, az: number, bx: number, bz: number): void {
+    const len = Math.hypot(bx - ax, bz - az);
+    const yaw = Math.atan2(-(bz - az), bx - ax);
+    const n = Math.max(1, Math.ceil(len / 2.5));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      this.add(new BoxGeometry(0.1, 1.2, 0.1), mat(PALETTE.woodDark), x, this.ground(x, z) + 0.6, z);
+    }
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2, g = this.ground(mx, mz);
+    for (const hh of [0.5, 0.95]) this.add(new BoxGeometry(len, 0.08, 0.04), mat(PALETTE.wood), mx, g + hh, mz, yaw);
+  }
+
+  /** Records a building footprint for the tactical map. */
+  footprint(x: number, z: number, w: number, d: number, yaw: number): void {
+    this.footprints.push([x, z, w, d, yaw]);
   }
 
   /** Merges all buckets into meshes and builds instanced trees. */
@@ -294,42 +371,5 @@ export class Builder {
       }
     }
     this.buckets.clear();
-    if (this.trees.length) {
-      const trunk = new InstancedMesh(new CylinderGeometry(0.12, 0.22, 1, 6), mat(0x4b3a2a), this.trees.length);
-      const pines = this.trees.filter((t) => t.kind === 'pine');
-      const leafs = this.trees.filter((t) => t.kind === 'leaf');
-      const pineCrown = new InstancedMesh(new ConeGeometry(1, 1, 7), mat(0xffffff, { roughness: 1 }), Math.max(1, pines.length * 2));
-      const leafCrown = new InstancedMesh(new IcosahedronGeometry(1, 1), mat(0xffffff, { roughness: 1 }), Math.max(1, leafs.length));
-      const col = new Color();
-      this.trees.forEach((t, i) => {
-        _m.compose(_p.set(t.x, t.y + t.h * 0.35, t.z), _q.identity(), _s.set(1 + t.h * 0.03, t.h * 0.7, 1 + t.h * 0.03));
-        trunk.setMatrixAt(i, _m);
-      });
-      pines.forEach((t, i) => {
-        const yawQ = _q.setFromAxisAngle(Y, t.tint * 10);
-        _m.compose(_p.set(t.x, t.y + t.h * 0.62, t.z), yawQ, _s.set(t.h * 0.17, t.h * 0.55, t.h * 0.17));
-        pineCrown.setMatrixAt(i * 2, _m);
-        _m.compose(_p.set(t.x, t.y + t.h * 0.85, t.z), yawQ, _s.set(t.h * 0.11, t.h * 0.35, t.h * 0.11));
-        pineCrown.setMatrixAt(i * 2 + 1, _m);
-        col.setHex(0x2f4a2a).multiplyScalar(t.tint);
-        pineCrown.setColorAt(i * 2, col);
-        pineCrown.setColorAt(i * 2 + 1, col);
-      });
-      leafs.forEach((t, i) => {
-        _m.compose(_p.set(t.x, t.y + t.h * 0.72, t.z), _q.identity(), _s.set(t.h * 0.26, t.h * 0.3, t.h * 0.26));
-        leafCrown.setMatrixAt(i, _m);
-        col.setHex(0x4a5e2c).multiplyScalar(t.tint);
-        leafCrown.setColorAt(i, col);
-      });
-      for (const im of [trunk, pineCrown, leafCrown]) {
-        im.castShadow = true;
-        im.receiveShadow = true;
-        im.instanceMatrix.setUsage(DynamicDrawUsage);
-        im.instanceMatrix.needsUpdate = true;
-        if (im.instanceColor) im.instanceColor.needsUpdate = true;
-        im.computeBoundingSphere();
-        this.scene.add(im);
-      }
-    }
   }
 }

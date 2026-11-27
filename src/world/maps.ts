@@ -191,7 +191,8 @@ export function buildWesterplatte(w: World): MapLayout {
 
   b.finish();
   w.cover = b.cover;
-  w.buildTerrainMesh();
+  w.footprints.push(...b.footprints);
+  w.finalize(b.trees, new Vector3(PB.x, 2, PB.z));
   w.buildNav(2, 0.45);
   return {
     spawns: {
@@ -258,7 +259,8 @@ export function buildBzura(w: World): MapLayout {
   b.forest(12, -1180, 1180, -1180, 1180, 0.4);
   b.finish();
   w.cover = b.cover;
-  w.buildTerrainMesh();
+  w.footprints.push(...b.footprints);
+  w.finalize(b.trees, new Vector3(Z.polishBase.x, 5, Z.polishBase.z));
   w.buildNav(4, 2.2);
   return {
     spawns: {
@@ -272,38 +274,93 @@ export function buildBzura(w: World): MapLayout {
 export function buildCountryside(w: World): MapLayout {
   const C = COUNTRYSIDE;
   const b = new Builder(w.scene, w.col, 77);
-  const A = C.airfield;
-  const ag = b.ground(A.x, A.z);
-  // Grass strip markers, hangars, tents, fuel drums
-  for (let i = -4; i <= 4; i++) b.add(new BoxGeometry(2, 0.1, 2), mat(0xe8e4d8), A.x + i * 100, ag + 0.05, A.z - 32);
-  for (let i = 0; i < 3; i++) b.house(A.x - 200 + i * 45, A.z + 90, 0, 30, 22, 7, 0x6b6a5a, 0x4f4e46, 'wood');
-  for (let i = 0; i < 6; i++) b.box(A.x + 120 + i * 14, ag, A.z + 80, 6, 2.4, 5, 0, 0x6e6c4c, 'wood');
-  flagPole(b, A.x - 260, A.z + 60);
-  // Villages
-  for (const v of C.villages) {
-    for (let i = 0; i < 14; i++) {
-      const x = v.x + b.rng.range(-160, 160), z = v.z + b.rng.range(-80, 80);
+
+  // ---- Airfields: grass strips with boundary markers, landing T, hangars, tents, fuel, windsock ----
+  const airfield = (cx: number, cz: number, len: number, polish: boolean, main: boolean): void => {
+    const g = b.ground(cx, cz);
+    for (let i = -len / 2; i <= len / 2; i += 100) {
+      for (const side of [-35, 35]) b.add(new BoxGeometry(3, 0.12, 1.2), mat(0xe8e4d8), cx + i, g + 0.06, cz + side);
+    }
+    // Landing T at the downwind end
+    b.add(new BoxGeometry(14, 0.1, 2.5), mat(0xf0ece0), cx + len / 2 - 60, g + 0.05, cz);
+    b.add(new BoxGeometry(2.5, 0.1, 10), mat(0xf0ece0), cx + len / 2 - 66, g + 0.05, cz);
+    const hz = cz + (main ? 180 : 130);
+    for (let i = 0; i < (main ? 4 : 2); i++) b.hangar(cx - 250 + i * 70, hz, 0, 30, 24, 7, polish ? 0x6d6a55 : 0x5d6157);
+    for (let i = 0; i < 6; i++) b.box(cx + 150 + i * 16, g, hz - 10, 6, 2.6, 5, 0, polish ? 0x6e6c4c : 0x5a5d4f, 'wood');
+    for (let i = 0; i < 12; i++) b.cylinder(cx - 330 + (i % 4) * 1.3, g, hz + 30 + Math.floor(i / 4) * 1.3, 0.3, 0.3, 0.9, 0x40463a, 'steel');
+    b.house(cx + 60, hz + 40, 0, 12, 8, 3.2, polish ? PALETTE.wood : PALETTE.plaster, polish ? PALETTE.roofTile : 0x4c4a46, 'wood');
+    b.cylinder(cx + len / 2 - 20, g, cz - 60, 0.06, 0.06, 7, 0xd8d4c8, null, 6);
+    b.add(new CylinderGeometry(0.25, 0.5, 2.2, 8, 1, true), mat(0xd96a2a, { side: 2 }), cx + len / 2 - 18.9, g + 6.4, cz - 60, 0, 0, Math.PI / 2);
+    if (polish) flagPole(b, cx - 300, hz - 20);
+    // Camouflage nets and trees at the edge of field airfields
+    if (!main) for (let i = 0; i < 40; i++) b.tree(cx + b.rng.range(-len / 2, len / 2), cz + b.rng.range(-260, -120), b.rng.range(14, 22), b.rng.next() < 0.5 ? 0 : 2);
+  };
+  airfield(C.airfield.x, C.airfield.z, C.runwayLength, true, false);
+  airfield(C.airbase.x, C.airbase.z, 1500, true, true);
+  airfield(C.germanAirfield.x, C.germanAirfield.z, 1500, false, true);
+
+  // ---- Town: brick blocks along a street grid, church, railway station ----
+  const T = C.town;
+  for (let gx = -5; gx <= 5; gx++) {
+    for (let gz = -4; gz <= 4; gz++) {
+      const x = T.x + gx * 48 + b.rng.range(-4, 4), z = T.z + gz * 42 + b.rng.range(-4, 4);
+      if (Math.hypot(gx, gz) > 5.5 || (gx === 0 && gz === 0)) continue;
       if (w.col.heightAt(x, z) < w.terrain.waterLevel + 2) continue;
-      b.house(x, z, b.rng.range(0, 3.1), 10, 7, 3, b.rng.next() < 0.5 ? 0xc9bfa6 : PALETTE.wood, b.rng.next() < 0.5 ? PALETTE.roofThatch : PALETTE.roofTile);
+      for (const off of [-12, 12]) {
+        b.house(x + off, z, 0, b.rng.range(14, 20), b.rng.range(11, 15), b.rng.range(7, 13), b.rng.next() < 0.6 ? PALETTE.brick : PALETTE.plaster, b.rng.next() < 0.5 ? 0x4c3f36 : PALETTE.roofTile);
+      }
     }
   }
-  // Target town: blocks, a station and the bridge
-  const T = C.town;
-  for (let i = 0; i < 40; i++) {
-    const x = T.x + b.rng.range(-260, 260), z = T.z + b.rng.range(-200, 120);
-    b.house(x, z, b.rng.range(-0.2, 0.2), b.rng.range(12, 22), b.rng.range(10, 16), b.rng.range(6, 12), b.rng.next() < 0.6 ? PALETTE.brick : PALETTE.plaster, 0x4c3f36);
+  b.church(T.x, T.z, 0);
+  b.house(T.x + 40, T.z + 420, 0, 46, 14, 9, PALETTE.brick, 0x3f3b36); // railway station
+  // Road bridge over the river and a rail bridge
+  const bridge = (x: number, rz: number, width: number): void => {
+    const y = w.terrain.waterLevel + 7;
+    b.box(x, y, rz, width, 1.4, 300, 0, PALETTE.steel, 'steel');
+    for (const side of [-1, 1]) b.box(x + side * (width / 2 - 0.3), y + 1.4, rz, 0.3, 2.4, 300, 0, 0x3b3d3b, 'steel', { opaque: false });
+    for (let k = -120; k <= 120; k += 60) b.box(x, w.terrain.waterLevel - 6, rz + k, 6, 13, 6, 0, PALETTE.concreteDark, 'concrete');
+  };
+  bridge(C.bridge.x, C.bridge.z, 9);
+
+  // ---- Villages along the roads, with farms and fences ----
+  for (const v of C.villages) {
+    for (let i = 0; i < 16; i++) {
+      const a = b.rng.range(0, Math.PI * 2), r = b.rng.range(20, 170);
+      const x = v.x + Math.cos(a) * r, z = v.z + Math.sin(a) * r * 0.6;
+      if (w.col.heightAt(x, z) < w.terrain.waterLevel + 2) continue;
+      const thatch = b.rng.next() < 0.6;
+      const yaw = b.rng.range(-0.3, 0.3) + (b.rng.next() < 0.5 ? 0 : Math.PI / 2);
+      b.house(x, z, yaw, b.rng.range(9, 12), b.rng.range(6.5, 8), 3, thatch ? 0xcbc2a8 : PALETTE.wood, thatch ? PALETTE.roofThatch : PALETTE.roofTile, thatch ? 'wood' : 'brick');
+      if (b.rng.next() < 0.4) b.house(x + 18, z + 6, yaw, 14, 8, 4, PALETTE.wood, PALETTE.roofThatch, 'wood'); // barn
+      if (b.rng.next() < 0.5) b.fence(x - 10, z + 9, x + 12, z + 9);
+    }
+    if (b.rng.next() < 0.6) b.church(v.x + 30, v.z - 40, b.rng.range(0, 1));
   }
-  const brg = C.bridge;
-  b.box(brg.x, w.terrain.waterLevel + 4, brg.z, 9, 1.2, 180, 0, PALETTE.steel, 'steel');
-  for (let zz = -80; zz <= 80; zz += 40) b.box(brg.x, w.terrain.waterLevel - 5, brg.z + zz, 4, 9.5, 4, 0, PALETTE.concreteDark, 'concrete');
-  b.forest(110, -7900, 7900, -7900, 7900, 0.5);
+
+  // ---- German supply column halted on the road west of the front ----
+  for (let i = 0; i < C.germanColumn.length - 1; i++) {
+    const a = C.germanColumn[i], c = C.germanColumn[i + 1];
+    for (let t = 0.1; t < 0.9; t += 0.22) {
+      const x = a.x + (c.x - a.x) * t, z = a.z + (c.z - a.z) * t;
+      truck(b, x, z, Math.atan2(-(c.z - a.z), c.x - a.x), 0x4e5347);
+    }
+  }
+  // Artillery park near the German airfield
+  for (let i = 0; i < 4; i++) {
+    const x = C.germanAirfield.x + 500 + i * 25, z = C.germanAirfield.z + 420;
+    const g = b.ground(x, z);
+    b.box(x, g, z, 1.8, 1.2, 1.2, 0, 0x4d5145, 'steel');
+    b.add(new CylinderGeometry(0.08, 0.1, 3, 8), mat(0x3a3d38), x, g + 1.5, z - 1.4, 0, Math.PI / 2 - 0.4, 0);
+  }
+
   b.finish();
   w.cover = b.cover;
-  w.buildTerrainMesh();
+  w.footprints.push(...b.footprints);
+  w.finalize(null, new Vector3(C.airfield.x, 300, C.airfield.z), 34000);
   return {
     spawns: {
-      [Faction.Poland]: [{ x: A.x, z: A.z }],
-      [Faction.Germany]: [C.bomberEntry],
+      [Faction.Poland]: [{ x: C.airfield.x, z: C.airfield.z }, { x: C.airbase.x, z: C.airbase.z }],
+      [Faction.Germany]: [{ x: C.germanAirfield.x, z: C.germanAirfield.z }],
     },
   };
 }

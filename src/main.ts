@@ -4,6 +4,7 @@ import { ACESFilmicToneMapping, PCFSoftShadowMap, PerspectiveCamera, SRGBColorSp
 import { audio } from './core/audio';
 import { Input } from './core/input';
 import { settings } from './core/settings';
+import { quality } from './core/quality';
 import { Faction } from './sim/ballistics';
 import { Battle, DeployChoice } from './game/battle';
 import { PlayerController } from './game/player';
@@ -33,6 +34,8 @@ class Game {
   private fpsN = 0;
   private faction: Faction = Faction.Poland;
   private respawnAt = 0;
+  /** Developer photo mode for the menu world: [x, y, z, lookX, lookY, lookZ]. */
+  debugView: number[] | null = null;
 
   constructor() {
     this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
@@ -63,9 +66,11 @@ class Game {
   }
 
   private applySettings(): void {
-    const q = settings.quality;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 1.5 : q === 'medium' ? 1 : 0.75));
-    this.renderer.shadowMap.enabled = q !== 'low';
+    const q = quality();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q.pixelRatioCap) * q.renderScale);
+    this.renderer.shadowMap.enabled = q.shadows;
+    this.battle?.world.applyQuality();
+    this.menuWorld?.applyQuality();
     audio.setVolume(settings.volume);
     this.resize();
   }
@@ -182,11 +187,16 @@ class Game {
       if (this.menuWorld) {
         this.menuT += dt;
         const t = this.menuT * 0.03;
-        this.camera.position.set(220 + Math.cos(t) * 260, 38, 260 + Math.sin(t) * 160);
-        this.camera.lookAt(new Vector3(0, 6, 120));
+        if (this.debugView) {
+          this.camera.position.set(this.debugView[0], this.debugView[1], this.debugView[2]);
+          this.camera.lookAt(this.debugView[3], this.debugView[4], this.debugView[5]);
+        } else {
+          this.camera.position.set(220 + Math.cos(t) * 260, 38, 260 + Math.sin(t) * 160);
+          this.camera.lookAt(new Vector3(0, 6, 120));
+        }
         this.camera.fov = 60;
         this.camera.updateProjectionMatrix();
-        this.menuWorld.focusShadows(new Vector3(60, 0, 180));
+        this.menuWorld.update(dt, this.camera.position, new Vector3(60, 0, 180), this.camera.far);
         this.renderer.render(this.menuWorld.scene, this.camera);
       }
       return;
@@ -203,7 +213,7 @@ class Game {
         b.stopEngine();
         this.ui.deploy(b, this.respawnAt, false, this.faction);
       }
-      if (b.mission.result && (this.state as State) !== 'ended' && b.time > 1) {
+      if (b.mission.result && !b.awaitingLanding && (this.state as State) !== 'ended' && b.time > 1) {
         this.state = 'ended';
         this.input.enabled = false;
         this.input.unlock();
@@ -221,8 +231,20 @@ class Game {
       const ap = b.aircraft.find((a) => a.alive && a.tag === 'bombers');
       this.camera.lookAt(b.scenario.mode === 'aircraft' && ap ? ap.pos : new Vector3(z.x, y, z.z));
     }
-    const focus = b.playerPosition() ?? this.camera.position;
-    b.world.focusShadows(b.playerAircraft ? this.camera.position.clone().add(this.camera.getWorldDirection(new Vector3()).multiplyScalar(40)) : focus);
+    if (this.debugView) {
+      this.camera.position.set(this.debugView[0], this.debugView[1], this.debugView[2]);
+      this.camera.lookAt(this.debugView[3], this.debugView[4], this.debugView[5]);
+    }
+    const focus = this.debugView ? this.camera.position : b.playerPosition() ?? this.camera.position;
+    // Aircraft need a far horizon; infantry need a fine near plane for the weapon and cockpit.
+    const air = b.scenario.mode === 'aircraft';
+    const near = air ? 0.35 : 0.08, far = air ? 110000 : 24000;
+    if (this.camera.near !== near || this.camera.far !== far) {
+      this.camera.near = near;
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
+    b.world.update(dt, this.camera.position, b.playerAircraft ? this.camera.position.clone().add(this.camera.getWorldDirection(new Vector3()).multiplyScalar(40)) : focus, far);
     this.renderer.autoClear = true;
     this.renderer.render(b.world.scene, this.camera);
     const s = b.playerSoldier;

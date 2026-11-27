@@ -188,10 +188,28 @@ export interface AircraftDamage {
   structure: number;
   fuelLeak: number;
   onFire: boolean;
+  /** 1 = intact; damaged blades lose thrust and vibrate; 0 = destroyed (bent on a prop strike). */
+  propeller: number;
+  /** Oil system: leaks drain oilLevel; with no oil the engine overheats and seizes. */
+  oilLeak: number;
+  /** Liquid-cooled engines: coolant leaks make the engine overheat. */
+  coolantLeak: number;
+  gearL: number;
+  gearR: number;
+  gearTail: number;
+  /** Hydraulics (retractable gear and flaps). */
+  hydraulics: number;
+  /** Cockpit instruments. */
+  instruments: number;
+  wingLDetached: boolean;
+  wingRDetached: boolean;
+  tailDetached: boolean;
 }
 
 export const newDamage = (): AircraftDamage => ({
   engine: 1, wingL: 1, wingR: 1, tail: 1, elevator: 1, aileron: 1, rudder: 1, pilot: 1, structure: 1, fuelLeak: 0, onFire: false,
+  propeller: 1, oilLeak: 0, coolantLeak: 0, gearL: 1, gearR: 1, gearTail: 1, hydraulics: 1, instruments: 1,
+  wingLDetached: false, wingRDetached: false, tailDetached: false,
 });
 
 export interface AircraftControls {
@@ -203,9 +221,11 @@ export interface AircraftControls {
   flaps: 0 | 1 | 2;
   gearDown: boolean;
   diveBrakes: boolean;
+  /** Desired engine state: turning it on runs the starter sequence. */
+  engineOn: boolean;
 }
 
-export const neutralControls = (): AircraftControls => ({ pitch: 0, roll: 0, yaw: 0, throttle: 0.8, brakes: 0, flaps: 0, gearDown: true, diveBrakes: false });
+export const neutralControls = (): AircraftControls => ({ pitch: 0, roll: 0, yaw: 0, throttle: 0.8, brakes: 0, flaps: 0, gearDown: true, diveBrakes: false, engineOn: true });
 
 export interface FlightAssists {
   autoCoordinate: boolean;
@@ -223,7 +243,14 @@ export interface GroundSample {
   height: number;
   normal: Vector3;
   friction: number;
+  /** The surface under the aircraft is water (height = water level). */
+  water?: boolean;
 }
+
+/** Things that happened this step, consumed by the game for effects, debris and messages. */
+export type FlightEvent =
+  | 'engineStarted' | 'engineStopped' | 'engineSeized' | 'gearCollapseL' | 'gearCollapseR' | 'gearCollapseTail' | 'propStrike'
+  | 'wingDetachL' | 'wingDetachR' | 'tailDetach' | 'bellyLanding' | 'ditched' | 'breakup' | 'touchdown' | 'hardLanding' | 'treeStrike';
 
 export interface AircraftState {
   pos: Vector3;
@@ -251,6 +278,20 @@ export interface AircraftState {
   iasKmh: number;
   tasKmh: number;
   time: number;
+  /** Seconds left in the starter sequence (0 = not starting). */
+  engineStarting: number;
+  oilLevel: number;
+  coolantLevel: number;
+  /** Stopped after a belly landing or ditching: not flyable, crew can survive. */
+  crashLanded: boolean;
+  ditched: boolean;
+  /** Impact speed (m/s, along the ground normal) of the hardest contact so far. */
+  maxImpact: number;
+  /** Speed at break-up, for choosing the crash effects. */
+  breakupSpeed: number;
+  events: FlightEvent[];
+  /** Which gear legs were touching last step (damage is judged at the moment of touchdown). */
+  legTouch: [boolean, boolean, boolean];
 }
 
 function baseState(a: AircraftSpec, aero: AeroModel): AircraftState {
@@ -260,6 +301,7 @@ function baseState(a: AircraftSpec, aero: AeroModel): AircraftState {
     trimAlpha: aero.trimAlpha, bombsRemaining: a.bombs.map((b) => b.count), gunAmmo: a.guns.map((g) => g.ammo),
     gunnerAmmo: a.gunners.map((g) => g.ammo), damage: newDamage(), onGround: false, crashed: false, stalled: false,
     gearCollapsed: false, gLoad: 1, alphaDeg: 0, betaDeg: 0, iasKmh: 0, tasKmh: 0, time: 0,
+    engineStarting: 0, oilLevel: 1, coolantLevel: 1, crashLanded: false, ditched: false, maxImpact: 0, breakupSpeed: 0, events: [], legTouch: [false, false, false],
   };
 }
 
@@ -280,6 +322,8 @@ export function makeGroundStart(a: AircraftSpec, aero: AeroModel, ground: Vector
   const main = aero.mainGearL.clone().applyQuaternion(s.quat);
   s.pos.set(ground.x, ground.y - main.y - 0.08, ground.z);
   s.onGround = true;
+  s.engineRunning = false;
+  s.engineTemp = 15;
   return s;
 }
 
@@ -306,14 +350,19 @@ export function applyAircraftHit(d: AircraftDamage, zone: AircraftZone, m: Munit
     case 'engine':
       d.engine = Math.max(0, d.engine - 0.12 * dmg);
       if (rng.next() < fireChance * 0.6) d.onFire = true;
+      if (rng.next() < 0.35 * dmg) d.oilLeak += 0.004 * dmg;
+      if (rng.next() < 0.3 * dmg) d.coolantLeak += 0.006 * dmg;
+      if (rng.next() < 0.25 * dmg) d.propeller = Math.max(0, d.propeller - 0.2);
       break;
     case 'wingL':
       d.wingL = Math.max(0, d.wingL - 0.08 * dmg);
       if (rng.next() < 0.15 * dmg) d.aileron = Math.max(0, d.aileron - 0.25);
+      if (rng.next() < 0.08 * dmg) d.gearL = Math.max(0, d.gearL - 0.5);
       break;
     case 'wingR':
       d.wingR = Math.max(0, d.wingR - 0.08 * dmg);
       if (rng.next() < 0.15 * dmg) d.aileron = Math.max(0, d.aileron - 0.25);
+      if (rng.next() < 0.08 * dmg) d.gearR = Math.max(0, d.gearR - 0.5);
       break;
     case 'tail':
       d.tail = Math.max(0, d.tail - 0.1 * dmg);
@@ -322,6 +371,8 @@ export function applyAircraftHit(d: AircraftDamage, zone: AircraftZone, m: Munit
       break;
     case 'cockpit':
       if (rng.next() < 0.35) d.pilot = Math.max(0, d.pilot - 0.5 * dmg);
+      if (rng.next() < 0.4) d.instruments = Math.max(0, d.instruments - 0.3 * dmg);
+      if (rng.next() < 0.15 * dmg) d.hydraulics = Math.max(0, d.hydraulics - 0.5);
       break;
     case 'fuel':
       d.fuelLeak += 0.15 * dmg;
@@ -333,7 +384,7 @@ export function applyAircraftHit(d: AircraftDamage, zone: AircraftZone, m: Munit
   d.structure = Math.max(0, d.structure - 0.025 * dmg);
 }
 
-export const isDestroyed = (s: AircraftState): boolean => s.crashed || s.damage.structure <= 0 || s.damage.pilot <= 0;
+export const isDestroyed = (s: AircraftState): boolean => s.crashed || s.crashLanded || s.damage.structure <= 0 || s.damage.pilot <= 0;
 
 // ---------------------------------------------------------------------------------------------
 // Integration
@@ -381,6 +432,7 @@ function addContact(s: AircraftState, point: Vector3, k: number, c: number, latM
 
 const BELLY = new Vector3();
 const NOSE = new Vector3();
+const TAIL_PT = new Vector3();
 const TIP_L = new Vector3();
 const TIP_R = new Vector3();
 
@@ -394,22 +446,47 @@ export function stepAircraft(a: AircraftSpec, aero: AeroModel, s: AircraftState,
   NOSE.set(0, 0, -0.5 * a.length);
   TIP_L.set(-0.5 * a.wingSpan, 0, 0);
   TIP_R.set(0.5 * a.wingSpan, 0, 0);
+  TAIL_PT.set(0, 0.1, 0.5 * a.length);
 
   for (let step = 0; step < steps && !s.crashed; step++) {
     let c = input;
     if (s.damage.pilot <= 0) c = { ...neutralControls(), throttle: input.throttle, pitch: -0.15 };
 
     // Systems
+    const d = s.damage;
     s.throttleActual = moveToward(s.throttleActual, clamp01(c.throttle), 0.8 * h);
+    const hydraulicOk = d.hydraulics > 0.25;
     const flapTarget = a.flaps ? (c.flaps === 0 ? 0 : c.flaps === 1 ? 0.4 : 1) : 0;
-    s.flapsFraction = moveToward(s.flapsFraction, flapTarget, 0.25 * h);
-    if (a.retractableGear && !s.gearCollapsed) s.gearFraction = moveToward(s.gearFraction, c.gearDown ? 1 : 0, 0.18 * h);
+    if (hydraulicOk || !a.retractableGear) s.flapsFraction = moveToward(s.flapsFraction, flapTarget, 0.25 * h);
+    if (a.retractableGear && !s.gearCollapsed && hydraulicOk) s.gearFraction = moveToward(s.gearFraction, c.gearDown ? 1 : 0, 0.18 * h);
     if (s.gearCollapsed) s.gearFraction = 0;
-    s.fuelKg = Math.max(0, s.fuelKg - s.damage.fuelLeak * h);
-    if (s.fuelKg <= 0 || s.damage.engine <= 0) s.engineRunning = false;
-    if (s.damage.onFire) {
-      s.damage.engine = Math.max(0, s.damage.engine - 0.02 * h);
-      s.damage.structure = Math.max(0, s.damage.structure - 0.025 * h);
+    s.fuelKg = Math.max(0, s.fuelKg - d.fuelLeak * h);
+    s.oilLevel = Math.max(0, s.oilLevel - d.oilLeak * h);
+    s.coolantLevel = Math.max(0, s.coolantLevel - d.coolantLeak * h);
+    if (d.onFire) {
+      d.engine = Math.max(0, d.engine - 0.02 * h);
+      d.structure = Math.max(0, d.structure - 0.025 * h);
+    }
+    // Engine start/stop. A started engine needs fuel, an engine that is not wrecked and some oil.
+    if (c.engineOn && !s.engineRunning && s.engineStarting <= 0 && d.engine > 0.08 && s.fuelKg > 0) {
+      s.engineStarting = a.engines === 2 ? 6 : 3.5;
+    }
+    if (s.engineStarting > 0) {
+      s.engineStarting -= h;
+      if (!c.engineOn) s.engineStarting = 0;
+      else if (s.engineStarting <= 0) {
+        s.engineStarting = 0;
+        s.engineRunning = true;
+        s.events.push('engineStarted');
+      }
+    }
+    if (!c.engineOn && s.engineRunning) {
+      s.engineRunning = false;
+      s.events.push('engineStopped');
+    }
+    if (s.engineRunning && (s.fuelKg <= 0 || d.engine <= 0)) {
+      s.engineRunning = false;
+      s.events.push('engineStopped');
     }
 
     const mass = aircraftMass(a, aero, s);
@@ -420,17 +497,28 @@ export function stepAircraft(a: AircraftSpec, aero: AeroModel, s: AircraftState,
     const qbar = 0.5 * rho * v * v;
     const span = a.wingSpan, chord = aero.meanChord, area = a.wingArea;
 
-    // Engine
+    // Engine: power falls with damage, a damaged propeller wastes thrust.
     const powerW = s.engineRunning
-      ? totalPowerW(a) * enginePowerFactor(a, s.pos.y) * s.throttleActual * (0.25 + 0.75 * s.damage.engine)
+      ? totalPowerW(a) * enginePowerFactor(a, s.pos.y) * Math.max(0.08, s.throttleActual) * (0.25 + 0.75 * d.engine)
       : 0;
-    const thrust = Math.min(aero.staticThrustPerWatt * powerW, (PROP_EFFICIENCY * powerW) / Math.max(v, 1));
+    const propEff = 0.15 + 0.85 * d.propeller;
+    const thrust = Math.min(aero.staticThrustPerWatt * powerW, (PROP_EFFICIENCY * powerW) / Math.max(v, 1)) * propEff;
     s.fuelKg = Math.max(0, s.fuelKg - ((powerW * 0.001 * SFC_KG_PER_KWH) / 3600) * h);
-    if (assists.engineOverheat) {
+    {
+      const ambient = 15;
       const cooling = 15 * clamp01(v / 120);
-      const target = 60 + 52 * s.throttleActual - cooling + (1 - s.damage.engine) * 40;
+      const liquid = isLiquidCooled(a);
+      const coolantPenalty = liquid ? (1 - s.coolantLevel) * 90 : 0;
+      const oilPenalty = (1 - s.oilLevel) * 70;
+      const target = s.engineRunning ? 60 + 52 * s.throttleActual - cooling + (1 - d.engine) * 40 + coolantPenalty + oilPenalty : ambient;
       s.engineTemp += (target - s.engineTemp) * 0.04 * h;
-      if (s.engineTemp > 112) s.damage.engine = Math.max(0, s.damage.engine - 0.004 * (s.engineTemp - 112) * h);
+      if (assists.engineOverheat && s.engineTemp > 112) d.engine = Math.max(0, d.engine - 0.004 * (s.engineTemp - 112) * h);
+      // Seizure: no oil at power, or extreme heat.
+      if (s.engineRunning && (s.oilLevel <= 0.05 || s.engineTemp > 150)) {
+        d.engine = 0;
+        s.engineRunning = false;
+        s.events.push('engineSeized');
+      }
     }
 
     const forceBody = new Vector3(0, 0, -thrust);
@@ -462,8 +550,10 @@ export function stepAircraft(a: AircraftSpec, aero: AeroModel, s: AircraftState,
         stallSeverity = smoothstep(0, 6 * DEG, overshoot);
         s.stalled = true;
       }
-      const wingAvg = 0.5 * (s.damage.wingL + s.damage.wingR);
-      const lift = qbar * area * cl * (0.3 + 0.7 * wingAvg);
+      const wl = d.wingLDetached ? 0 : d.wingL, wr = d.wingRDetached ? 0 : d.wingR;
+      const wingAvg = 0.5 * (wl + wr);
+      const oneWing = d.wingLDetached || d.wingRDetached;
+      const lift = qbar * area * cl * (oneWing ? 0.4 : 0.3 + 0.7 * wingAvg);
 
       // Drag
       const gearDrag = a.retractableGear ? 0.022 * s.gearFraction : 0;
@@ -498,17 +588,22 @@ export function stepAircraft(a: AircraftSpec, aero: AeroModel, s: AircraftState,
         s.trimAlpha = moveToward(s.trimAlpha, alphaNeed, 1.5 * DEG * h);
       }
 
-      const stallControl = 1 - 0.5 * stallSeverity;
+      const stallControl = (1 - 0.5 * stallSeverity) * (0.35 + 0.65 * d.pilot);
       const elevator = 0.3 * pitchIn * a.pitchAuthority * stiff * (0.2 + 0.8 * s.damage.elevator) * stallControl;
-      const cm = -1.2 * (alpha - s.trimAlpha) + elevator - 30 * qHat;
-      pitchM += qbar * area * chord * cm * (0.4 + 0.6 * s.damage.tail);
+      const tailEff = d.tailDetached ? 0 : 0.4 + 0.6 * d.tail;
+      const cm = -1.2 * (alpha - s.trimAlpha) * (d.tailDetached ? 0.15 : 1) + elevator * tailEff - 30 * qHat;
+      pitchM += qbar * area * chord * cm * (d.tailDetached ? 1 : 0.4 + 0.6 * d.tail);
+      if (d.tailDetached) pitchM -= qbar * area * chord * 0.08; // nose drops without a tailplane
 
-      const aileron = 0.045 * c.roll * a.rollAuthority * stiff * (0.2 + 0.8 * s.damage.aileron) * stallControl;
+      const aileron = 0.045 * c.roll * a.rollAuthority * stiff * (0.2 + 0.8 * s.damage.aileron) * stallControl * (d.wingLDetached || d.wingRDetached ? 0.3 : 1);
       const dropSign = Math.sign(r + 0.01) || 1;
       const wingDrop = 0.06 * stallSeverity * dropSign * (a.slats ? 0.35 : 1);
       const clRoll = aileron - 0.5 * pHat - 0.08 * beta + wingDrop;
       rollM += qbar * area * span * clRoll;
-      rollM += 0.5 * lift * (s.damage.wingL - s.damage.wingR) * span * 0.25;
+      // Lift imbalance between damaged or missing wings rolls the aircraft toward the weak side.
+      const liftL = d.wingLDetached ? 0 : 0.3 + 0.7 * d.wingL, liftR = d.wingRDetached ? 0 : 0.3 + 0.7 * d.wingR;
+      rollM += 0.5 * qbar * area * Math.max(cl, 0.3) * (liftL - liftR) * span * 0.3;
+      if (d.propeller < 0.6 && s.engineRunning) rollM += Math.sin(s.time * 47) * qbar * area * span * 0.002 * (1 - d.propeller); // vibration
 
       const rudder = 0.055 * yawIn * a.yawAuthority * stiff * (0.2 + 0.8 * s.damage.rudder);
       const torque = -0.012 * s.throttleActual * clamp(45 / vd, 0, 3);
@@ -525,36 +620,115 @@ export function stepAircraft(a: AircraftSpec, aero: AeroModel, s: AircraftState,
     }
     s.tasKmh = v * 3.6;
 
-    // Ground contact
+    // Ground and water contact, evaluated per component.
     const contact: Contact = { force: new Vector3(), torque: new Vector3(), touching: false, impactSpeed: 0 };
     const gearOut = s.gearFraction > 0.95 && !s.gearCollapsed;
-    if (gearOut) {
-      addContact(s, aero.mainGearL, aero.mainK, aero.mainC, 0.8, 0, c.brakes, ground, contact);
-      addContact(s, aero.mainGearR, aero.mainK, aero.mainC, 0.8, 0, c.brakes, ground, contact);
-      // Right rudder turns the tail wheel left, which swings the nose right.
-      addContact(s, aero.tailWheel, aero.tailK, aero.tailC, 0.5, c.yaw * 18 * DEG, 0, ground, contact);
-    }
-    const hard: Contact = { force: new Vector3(), torque: new Vector3(), touching: false, impactSpeed: 0 };
-    const rough: GroundSample = { height: ground.height, normal: ground.normal, friction: 0.45 };
-    const bk = aero.mainK * 2, bc = aero.mainC * 2;
-    addContact(s, BELLY, bk, bc, 1, 0, 1, rough, hard);
-    addContact(s, NOSE, bk, bc, 1, 0, 1, rough, hard);
-    addContact(s, TIP_L, bk, bc, 1, 0, 1, rough, hard);
-    addContact(s, TIP_R, bk, bc, 1, 0, 1, rough, hard);
-
-    if (contact.touching && contact.impactSpeed > 4.5 && gearOut) s.gearCollapsed = true;
-    if (hard.touching) {
-      const speed = s.vel.length();
-      if (hard.impactSpeed > 6 || speed > 55 || s.damage.structure <= 0) {
-        s.crashed = true;
-        s.damage.structure = 0;
-        s.vel.set(0, 0, 0);
-        s.omega.set(0, 0, 0);
-        break;
+    const water = !!ground.water;
+    const gnd: GroundSample = water ? { height: ground.height, normal: ground.normal, friction: 0.4, water: true } : ground;
+    if (gearOut && !water) {
+      const legs: [Vector3, 'gearL' | 'gearR' | 'gearTail', number, number, number][] = [
+        [aero.mainGearL, 'gearL', aero.mainK, aero.mainC, 0],
+        [aero.mainGearR, 'gearR', aero.mainK, aero.mainC, 0],
+        // Right rudder turns the tail wheel left, which swings the nose right.
+        [aero.tailWheel, 'gearTail', aero.tailK, aero.tailC, c.yaw * 18 * DEG],
+      ];
+      for (let li = 0; li < legs.length; li++) {
+        const [pt, leg, k, cc, steer] = legs[li];
+        if (d[leg] <= 0) continue;
+        const one: Contact = { force: new Vector3(), torque: new Vector3(), touching: false, impactSpeed: 0 };
+        addContact(s, pt, k * (0.5 + 0.5 * d[leg]), cc, leg === 'gearTail' ? 0.5 : 0.8, steer, leg === 'gearTail' ? 0 : c.brakes, gnd, one);
+        const wasTouching = s.legTouch[li];
+        s.legTouch[li] = one.touching;
+        if (!one.touching) continue;
+        contact.force.add(one.force);
+        contact.torque.add(one.torque);
+        contact.touching = true;
+        contact.impactSpeed = Math.max(contact.impactSpeed, one.impactSpeed);
+        if (wasTouching) continue; // damage is decided at the moment of touchdown
+        if (one.impactSpeed > 4.6) {
+          d[leg] = 0;
+          s.events.push(leg === 'gearL' ? 'gearCollapseL' : leg === 'gearR' ? 'gearCollapseR' : 'gearCollapseTail');
+        } else if (one.impactSpeed > 3.2) {
+          d[leg] = Math.max(0, d[leg] - 0.4);
+          s.events.push('hardLanding');
+        }
       }
-      s.damage.structure = Math.max(0, s.damage.structure - 0.02 * speed * h);
+      if (d.gearL <= 0 && d.gearR <= 0) s.gearCollapsed = true;
+    }
+    // Hard points: belly, nose (propeller), wing tips and tail.
+    const bk = aero.mainK * 2, bc = aero.mainC * 2;
+    const rough: GroundSample = { height: gnd.height, normal: gnd.normal, friction: water ? 0.25 : 0.45, water };
+    const hard: Contact = { force: new Vector3(), torque: new Vector3(), touching: false, impactSpeed: 0 };
+    const speed = s.vel.length();
+    const points: [Vector3, string][] = [[BELLY, 'belly'], [NOSE, 'nose'], [TAIL_PT, 'tail']];
+    if (!d.wingLDetached) points.push([TIP_L, 'tipL']);
+    if (!d.wingRDetached) points.push([TIP_R, 'tipR']);
+    let breakup = false;
+    for (const [pt, name] of points) {
+      const one: Contact = { force: new Vector3(), torque: new Vector3(), touching: false, impactSpeed: 0 };
+      addContact(s, pt, water ? bk * 0.35 : bk, bc, water ? 0.3 : 1, 0, 1, rough, one);
+      if (!one.touching) continue;
+      hard.force.add(one.force);
+      hard.torque.add(one.torque);
+      hard.touching = true;
+      hard.impactSpeed = Math.max(hard.impactSpeed, one.impactSpeed);
+      const vn = one.impactSpeed;
+      s.maxImpact = Math.max(s.maxImpact, vn);
+      if (name === 'nose') {
+        if (d.propeller > 0 && (s.engineRunning || speed > 8)) {
+          d.propeller = 0;
+          s.events.push('propStrike');
+        }
+        if (vn > 9) d.engine = 0;
+        if (vn > 12 && speed > 35) breakup = true;
+      } else if (name === 'tipL' || name === 'tipR') {
+        const left = name === 'tipL';
+        if (speed > 28 || vn > 8) {
+          if (left) d.wingLDetached = true;
+          else d.wingRDetached = true;
+          d.fuelLeak += 0.6;
+          s.events.push(left ? 'wingDetachL' : 'wingDetachR');
+        } else if (left) d.wingL = Math.max(0, d.wingL - vn * 0.05);
+        else d.wingR = Math.max(0, d.wingR - vn * 0.05);
+      } else if (name === 'tail') {
+        if (vn > 8) {
+          d.tailDetached = true;
+          s.events.push('tailDetach');
+        } else d.tail = Math.max(0, d.tail - vn * 0.04);
+      } else {
+        // Belly: a controlled belly landing is survivable; a steep impact is not.
+        if (vn > 11 || (vn > 7 && speed > 60)) breakup = true;
+        else if (!s.crashLanded && speed > 12 && !s.events.includes('bellyLanding')) s.events.push('bellyLanding');
+        d.structure = Math.max(0.02, d.structure - 0.0035 * speed * h);
+      }
+      if (water && (vn > 9 || speed > 62)) breakup = true;
+    }
+    if (hard.touching && speed > 85) breakup = true;
+    if (breakup) {
+      s.crashed = true;
+      s.breakupSpeed = speed;
+      d.structure = 0;
+      s.events.push('breakup');
+      s.omega.set(0, 0, 0);
+      break;
     }
     s.onGround = contact.touching || hard.touching;
+    // Came to rest on its belly or in the water: crash-landed (not flyable, crew can survive).
+    if (hard.touching && !gearOut && speed < 1.5 && !s.crashLanded) {
+      s.crashLanded = true;
+      s.engineRunning = false;
+      if (water) {
+        s.ditched = true;
+        s.events.push('ditched');
+      }
+    }
+    if (contact.touching && !hard.touching && s.vel.y < -0.5 && contact.impactSpeed > 0.5 && !s.events.includes('touchdown')) s.events.push('touchdown');
+    if (water) {
+      // Water drag on anything in the water.
+      if (hard.touching || contact.touching) s.vel.multiplyScalar(1 - Math.min(0.5, 1.8 * h));
+      // Buoyancy fades: a ditched aircraft slowly sinks.
+      if (s.ditched) s.pos.y -= 0.03 * h;
+    }
 
     // Totals: torque in body frame, standard right-hand vector = (M, -N, -L)
     const forceWorld = forceBody.applyQuaternion(s.quat).add(contact.force).add(hard.force);
@@ -576,7 +750,19 @@ export function stepAircraft(a: AircraftSpec, aero: AeroModel, s: AircraftState,
       s.damage.wingL = Math.max(0, s.damage.wingL - o);
       s.damage.wingR = Math.max(0, s.damage.wingR - o);
     }
-    if (s.damage.wingL <= 0.05 || s.damage.wingR <= 0.05 || s.damage.tail <= 0) s.damage.structure = Math.min(s.damage.structure, 0.05);
+    // Overstressed wings fold; a wing with no strength left separates.
+    if (!s.damage.wingLDetached && s.damage.wingL <= 0.02) {
+      s.damage.wingLDetached = true;
+      s.events.push('wingDetachL');
+    }
+    if (!s.damage.wingRDetached && s.damage.wingR <= 0.02) {
+      s.damage.wingRDetached = true;
+      s.events.push('wingDetachR');
+    }
+    if (!s.damage.tailDetached && s.damage.tail <= 0.02) {
+      s.damage.tailDetached = true;
+      s.events.push('tailDetach');
+    }
     s.time += h;
   }
 }
@@ -728,3 +914,25 @@ export function aeroFor(a: AircraftSpec): AeroModel {
   }
   return m;
 }
+
+/** Public-source reference information shown in the hangar (approximate; see DEVELOPMENT_STATUS.md). */
+export interface AircraftInfo {
+  country: string;
+  inService: string;
+  engine: string;
+  liquidCooled: boolean;
+}
+
+export const AIRCRAFT_INFO: Record<string, AircraftInfo> = {
+  pzl_p11c: { country: 'Poland (PZL, Warsaw)', inService: '1935', engine: 'Bristol Mercury radial, licence-built by PZL', liquidCooled: false },
+  pzl_p7a: { country: 'Poland (PZL, Warsaw)', inService: '1933', engine: 'Bristol Jupiter radial, licence-built', liquidCooled: false },
+  pzl_23b: { country: 'Poland (PZL, Warsaw)', inService: '1936', engine: 'Bristol Pegasus radial, licence-built by PZL', liquidCooled: false },
+  pzl_37b: { country: 'Poland (PZL, Warsaw)', inService: '1938', engine: '2 x Bristol Pegasus XX radial, licence-built by PZL', liquidCooled: false },
+  bf109e1: { country: 'Germany (Messerschmitt)', inService: '1939', engine: 'Daimler-Benz DB 601A, inverted V12, liquid-cooled', liquidCooled: true },
+  bf110c: { country: 'Germany (Messerschmitt)', inService: '1939', engine: '2 x Daimler-Benz DB 601A, liquid-cooled', liquidCooled: true },
+  ju87b1: { country: 'Germany (Junkers)', inService: '1938', engine: 'Junkers Jumo 211, inverted V12, liquid-cooled', liquidCooled: true },
+  he111p2: { country: 'Germany (Heinkel)', inService: '1939', engine: '2 x Daimler-Benz DB 601A, liquid-cooled', liquidCooled: true },
+  do17z: { country: 'Germany (Dornier)', inService: '1939', engine: '2 x Bramo 323 Fafnir radial', liquidCooled: false },
+};
+
+export const isLiquidCooled = (a: AircraftSpec): boolean => AIRCRAFT_INFO[a.id]?.liquidCooled ?? false;

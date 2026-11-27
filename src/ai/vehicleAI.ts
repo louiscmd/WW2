@@ -2,7 +2,8 @@
 // control inputs a human uses, so they obey the same physics.
 import { Vector3 } from 'three';
 import { clamp, DEG, GRAVITY, wrapRad } from '../core/math';
-import { autopilot, headingAltitudeDir, leadPoint } from '../sim/autopilot';
+import { autopilot, headingAltitudeDir, landingAutopilot, leadPoint, Runway, takeoffAutopilot } from '../sim/autopilot';
+import { aircraftMass } from '../sim/flight';
 import { isBomber } from '../sim/flight';
 import type { NavPoint } from '../world/nav';
 import type { Aircraft } from '../entities/aircraft';
@@ -28,6 +29,11 @@ export class AircraftAI {
   private breakOff = 0;
   /** Bombers report when they have released over the target. */
   onBombRun: (() => void) | null = null;
+  /** Home airfield for take-off and landing. */
+  home: Runway | null = null;
+  /** Parked aircraft wait until this time before starting their engines (scramble order). */
+  holdUntil = 0;
+  phase: 'parked' | 'takeoff' | 'mission' | 'rtb' | 'landing' | 'landed' = 'mission';
 
   constructor(a: Aircraft, role: PilotRole) {
     this.a = a;
@@ -65,7 +71,46 @@ export class AircraftAI {
       me.triggerGuns = false;
       return;
     }
-    const ground = ctx.world.col.heightAt(s.pos.x, s.pos.z);
+    const ground = ctx.world.heightAt(s.pos.x, s.pos.z);
+    const mass = aircraftMass(me.spec, me.aero, s);
+    // ---- Ground phases: parked, take-off run, landed ----
+    if (this.phase === 'parked' || (this.phase === 'mission' && s.onGround && s.vel.length() < 5 && ctx.time < 1)) {
+      this.phase = 'parked';
+      me.controls = { ...me.controls, throttle: 0, brakes: 1, engineOn: ctx.time > this.holdUntil - 4 };
+      if (ctx.time >= this.holdUntil && s.engineRunning) this.phase = 'takeoff';
+      return;
+    }
+    if (this.phase === 'takeoff') {
+      const hdg = this.home ? this.home.headingDeg : 0;
+      me.controls = takeoffAutopilot(me.spec, me.aero, s, hdg, mass);
+      if (!s.onGround && s.pos.y - ground > 120) this.phase = 'mission';
+      return;
+    }
+    if (this.phase === 'landed') {
+      me.controls = { ...me.controls, throttle: 0, brakes: 1, engineOn: false };
+      return;
+    }
+    // ---- Return to base when out of ammunition, low on fuel or damaged ----
+    if (this.phase === 'mission' && this.home && this.role !== 'bomber') {
+      const ammoOut = me.spec.guns.length > 0 && me.gunAmmoLeft() < me.spec.guns.reduce((a, g) => a + g.ammo, 0) * 0.08;
+      if (ammoOut || s.fuelKg < me.spec.fuelKg * 0.2 || s.damage.structure < 0.45 || s.damage.engine < 0.4) this.phase = 'rtb';
+    }
+    if (this.phase === 'rtb' || this.phase === 'landing') {
+      me.triggerGuns = false;
+      const h = this.home!;
+      const dHome = Math.hypot(h.x - s.pos.x, h.z - s.pos.z);
+      if (dHome < 9000 || this.phase === 'landing') {
+        this.phase = 'landing';
+        const r = landingAutopilot(me.spec, me.aero, s, h, mass);
+        me.controls = r.c;
+        if (r.phase === 'stopped') this.phase = 'landed';
+      } else {
+        const hd = (h.headingDeg * Math.PI) / 180;
+        const entry = new Vector3(h.x - Math.sin(hd) * 7000, h.y + 600, h.z + Math.cos(hd) * 7000);
+        me.controls = autopilot(me.spec, me.aero, s, entry.sub(s.pos).normalize(), ground, { speed: 85, minAgl: 200, aggression: 0.4 });
+      }
+      return;
+    }
     this.think -= dt;
     if (this.think <= 0) {
       this.think = 0.5 + Math.random() * 0.3;
@@ -165,6 +210,7 @@ export class AircraftAI {
       this.onBombRun?.();
       this.routeIndex = 0;
       this.route = [this.a.pos.clone().add(new Vector3(-6000, 0, 2000))];
+      if (this.home) this.phase = 'rtb';
     }
   }
 }

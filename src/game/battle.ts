@@ -14,6 +14,10 @@ import { AircraftAI, TankAI } from '../ai/vehicleAI';
 import { SoldierAI } from '../ai/soldierAI';
 import { Aircraft } from '../entities/aircraft';
 import { Effects } from '../entities/effects';
+import { DebrisSystem } from '../entities/debris';
+import { AAGun } from '../entities/aaGun';
+import type { Runway } from '../sim/autopilot';
+import { compassHeadingDeg } from '../core/math';
 import { ProjectileSystem } from '../entities/projectiles';
 import { Soldier } from '../entities/soldier';
 import { Tank } from '../entities/tank';
@@ -60,6 +64,17 @@ export class Battle implements BattleContext {
   readonly tankAI = new Map<Tank, TankAI>();
   readonly planeAI = new Map<Aircraft, AircraftAI>();
   readonly kills: KillEvent[] = [];
+  readonly radio: { time: number; from: string; text: string }[] = [];
+  readonly debris: DebrisSystem;
+  readonly aaGuns: AAGun[] = [];
+  readonly runways: { faction: Faction; name: string; rw: Runway }[] = [];
+  /** Enemy positions known to the player's side: time last seen and where. */
+  readonly detected = new Map<Combatant, { t: number; pos: Vector3; reported: boolean }>();
+  /** Air missions: objectives done, the player must still land at a friendly airfield. */
+  awaitingLanding = false;
+  landedAtBase = false;
+  private radioTimer = 20;
+  private detectTimer = 0;
   /** Player state */
   playerFaction: Faction = Faction.Poland;
   playerSoldier: Soldier | null = null;
@@ -86,6 +101,7 @@ export class Battle implements BattleContext {
     this.scenario = scenario;
     this.world = new World(TERRAINS[scenario.map], scenario.atmosphere, renderer);
     this.effects = new Effects(this.world.scene);
+    this.debris = new DebrisSystem(this.world.scene, this.effects, this.world.heightAt, this.world.terrain.waterLevel);
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world) : buildCountryside(this.world);
     this.mission = new Mission({ attacker: scenario.attacker, timeLimitS: scenario.timeLimitS, tickets: { ...scenario.tickets }, sequential: true });
     for (const z of scenario.zones) this.mission.addCapture(z, opponent(scenario.attacker));
@@ -104,6 +120,7 @@ export class Battle implements BattleContext {
     for (const s of this.soldiers) if (!s.inVehicle) yield s;
     for (const t of this.tanks) yield t;
     for (const a of this.aircraft) yield a;
+    for (const g of this.aaGuns) yield g;
   }
 
   fire(p: ProjectileSpawn): void {
@@ -148,9 +165,13 @@ export class Battle implements BattleContext {
       if (victim.kind === 'tank') profile.tankKills++;
     }
     if (this.isPlayer(victim)) {
-      this.stats.deaths++;
-      profile.deaths++;
+      const survived = victim.kind === 'aircraft' && (victim as Aircraft).crewSurvived;
+      if (!survived) {
+        this.stats.deaths++;
+        profile.deaths++;
+      }
       this.playerDeadAt = this.time;
+      if (survived) this.say('You', (victim as Aircraft).state.ditched ? 'Ditched. Out of the cockpit before she sinks.' : 'Down in one piece. The aircraft is a write-off.');
     }
     saveProfile();
   }
@@ -219,7 +240,9 @@ export class Battle implements BattleContext {
 
   spawnAircraft(f: Faction, id: string, ai: boolean, role: 'fighter' | 'escort' | 'bomber', pos: Vector3, heading: number, speed: number): Aircraft {
     const a = new Aircraft(findAircraft(id), f);
-    a.placeInAir(pos, heading, speed);
+    if (speed > 0) a.placeInAir(pos, heading, speed);
+    else a.placeOnGround(new Vector3(pos.x, this.world.heightAt(pos.x, pos.z), pos.z), heading);
+    a.debris = this.debris;
     this.world.scene.add(a.model);
     this.aircraft.push(a);
     if (ai) {
@@ -259,9 +282,16 @@ export class Battle implements BattleContext {
   }
 
   private populateAir(): void {
-    const E = COUNTRYSIDE.bomberEntry;
-    const town = COUNTRYSIDE.town;
-    const target = new Vector3(town.x, this.world.col.heightAt(town.x, town.z), town.z);
+    const C = COUNTRYSIDE;
+    const h = (x: number, z: number): number => this.world.heightAt(x, z);
+    const plRw: Runway = { x: C.airfield.x, z: C.airfield.z, y: h(C.airfield.x, C.airfield.z), headingDeg: 270, length: C.runwayLength };
+    const plMain: Runway = { x: C.airbase.x, z: C.airbase.z, y: h(C.airbase.x, C.airbase.z), headingDeg: 270, length: 1500 };
+    const deRw: Runway = { x: C.germanAirfield.x, z: C.germanAirfield.z, y: h(C.germanAirfield.x, C.germanAirfield.z), headingDeg: 90, length: 1500 };
+    this.runways.push({ faction: Faction.Poland, name: 'Forward airfield', rw: plRw }, { faction: Faction.Poland, name: 'Main air base', rw: plMain },
+      { faction: Faction.Germany, name: 'Luftwaffe airfield', rw: deRw });
+    const E = C.bomberEntry;
+    const town = C.town;
+    const target = new Vector3(town.x, h(town.x, town.z), town.z);
     const heading = (Math.atan2(town.x - E.x, -(town.z - E.z)) * 180) / Math.PI;
     const leaderPos = new Vector3(E.x, 2600, E.z);
     const bombers = ['he111p2', 'he111p2', 'do17z', 'he111p2', 'do17z'];
@@ -273,6 +303,7 @@ export class Battle implements BattleContext {
       const ai = this.planeAI.get(a)!;
       ai.bombTarget = target;
       ai.cruiseAlt = 2600;
+      ai.home = deRw;
       if (leader) {
         ai.leader = leader;
         ai.formation.copy(offset);
@@ -281,6 +312,7 @@ export class Battle implements BattleContext {
         this.bomberRuns++;
         this.mission.onLoss(Faction.Poland, 'town');
         this.kills.push({ time: this.time, text: `${a.name} released bombs over the target`, player: false });
+        if (this.playerFaction === Faction.Poland) this.say('Ground observer', `Bombs falling on the railway junction! (${this.bomberRuns}/3)`);
       };
     });
     for (let i = 0; i < 3; i++) {
@@ -290,14 +322,51 @@ export class Battle implements BattleContext {
       ai.leader = leader;
       ai.formation.copy(off);
       ai.cruiseAlt = 3100;
+      ai.home = deRw;
     }
-    // Polish flight (the player joins at deploy time).
-    const af = COUNTRYSIDE.airfield;
-    for (let i = 0; i < 3; i++) {
-      const a = this.spawnAircraft(Faction.Poland, i === 2 ? 'pzl_p7a' : 'pzl_p11c', true, 'fighter', new Vector3(af.x - 400 - i * 120, 1500 + i * 80, af.z - 200 - i * 60), 270, 85);
-      this.planeAI.get(a)!.cruiseAlt = 2400;
-      this.planeAI.get(a)!.route = [new Vector3(0, 2400, -1500), new Vector3(-3000, 2400, -1800)];
+    // Polish flight parked on the forward strip; it scrambles when the observers report the raid.
+    const fx = C.airfield.x + C.runwayLength / 2 - 140;
+    ['pzl_p11c', 'pzl_p11c', 'pzl_p7a'].forEach((id, i) => {
+      const a = this.spawnAircraft(Faction.Poland, id, true, 'fighter', new Vector3(fx + 40 + i * 35, 0, C.airfield.z + (i % 2 ? 22 : -22)), 270, 0);
+      const ai = this.planeAI.get(a)!;
+      ai.phase = 'parked';
+      ai.holdUntil = 35 + i * 12;
+      ai.home = plRw;
+      ai.cruiseAlt = 2400;
+      ai.route = [new Vector3(-2000, 2400, 0), new Vector3(-8000, 2600, -1000)];
+    });
+    // Ju 87s parked at the German airfield: ground targets for a strafing pass.
+    for (let i = 0; i < 4; i++) {
+      const a = this.spawnAircraft(Faction.Germany, 'ju87b1', false, 'fighter', new Vector3(C.germanAirfield.x - 300 + i * 45, 0, C.germanAirfield.z + 90), 0, 0);
+      a.tag = 'parked';
     }
+    // Anti-aircraft positions: west of the front German, east of it Polish.
+    for (const p of C.aaSites) {
+      const g = new AAGun(p.x < 0 ? Faction.Germany : Faction.Poland, new Vector3(p.x, h(p.x, p.z), p.z));
+      this.aaGuns.push(g);
+      this.world.scene.add(g.model);
+    }
+  }
+
+  /** Radio / HUD message. */
+  say(from: string, text: string): void {
+    this.radio.push({ time: this.time, from, text });
+    if (this.radio.length > 6) this.radio.shift();
+  }
+
+  /** Friendly runway nearest to a point. */
+  homeRunway(f: Faction, near: Vector3): Runway | null {
+    let best: Runway | null = null;
+    let bd = Infinity;
+    for (const r of this.runways) {
+      if (r.faction !== f) continue;
+      const d = Math.hypot(r.rw.x - near.x, r.rw.z - near.z);
+      if (d < bd) {
+        bd = d;
+        best = r.rw;
+      }
+    }
+    return best;
   }
 
   // ------------------------------------------------------------------------------------------
@@ -313,23 +382,28 @@ export class Battle implements BattleContext {
     const sc = this.scenario;
     if (sc.mode === 'aircraft') {
       const id = choice.vehicle ?? (choice.faction === Faction.Poland ? 'pzl_p11c' : 'bf109e1');
-      if (choice.faction === Faction.Poland) {
-        const af = COUNTRYSIDE.airfield;
-        const a = this.spawnAircraft(Faction.Poland, id, false, 'fighter', new Vector3(af.x + 300, 0, af.z), 270, 0);
-        if (choice.airStart) a.placeInAir(new Vector3(af.x - 200, 1800, af.z - 300), 270, 85);
-        else a.placeOnGround(new Vector3(af.x + 300, this.world.col.heightAt(af.x + 300, af.z), af.z), 270);
-        a.playerSeat = 0;
-        a.name = `${profile.callsign} (${a.spec.name})`;
-        this.playerAircraft = a;
+      const rw = this.runways.find((r) => r.faction === choice.faction)!.rw;
+      const hd = (rw.headingDeg * Math.PI) / 180;
+      const dir = new Vector3(Math.sin(hd), 0, -Math.cos(hd));
+      let a: Aircraft;
+      if (choice.airStart) {
+        const p = new Vector3(rw.x, rw.y + 1800, rw.z).addScaledVector(dir, 2500);
+        a = this.spawnAircraft(choice.faction, id, false, 'fighter', p, rw.headingDeg, 85);
+        a.controls.engineOn = true;
+        a.controls.throttle = 0.8;
       } else {
-        const lead = this.aircraft.find((x) => x.alive && x.tag === 'bombers');
-        const pos = lead ? lead.pos.clone().add(new Vector3(0, 450, 300)) : new Vector3(COUNTRYSIDE.bomberEntry.x, 3000, COUNTRYSIDE.bomberEntry.z);
-        const heading = lead ? lead.state.quat ? (Math.atan2(lead.forward().x, -lead.forward().z) * 180) / Math.PI : 90 : 90;
-        const a = this.spawnAircraft(Faction.Germany, id, false, 'escort', pos, heading, 115);
-        a.playerSeat = 0;
-        a.name = `${profile.callsign} (${a.spec.name})`;
-        this.playerAircraft = a;
+        // Lined up at the start of the strip, engine cold.
+        const p = new Vector3(rw.x, 0, rw.z).addScaledVector(dir, -rw.length / 2 + 60);
+        a = this.spawnAircraft(choice.faction, id, false, 'fighter', p, rw.headingDeg, 0);
+        a.controls.engineOn = false;
+        a.controls.throttle = 0;
+        a.controls.brakes = 1;
+        this.say('Ground crew', 'Chocks away. Press I to start the engine, then open the throttle.');
       }
+      a.playerSeat = 0;
+      a.name = `${profile.callsign} (${a.spec.name})`;
+      this.playerAircraft = a;
+      if (!profile.aircraftFlown.includes(a.spec.id)) profile.aircraftFlown.push(a.spec.id);
       this.startEngine('aircraft');
       return;
     }
@@ -471,6 +545,9 @@ export class Battle implements BattleContext {
     this.separateSoldiers();
     for (const t of this.tanks) t.update(dt, this);
     for (const a of this.aircraft) a.update(dt, this);
+    for (const g of this.aaGuns) g.update(dt, this);
+    this.debris.update(dt);
+    if (this.scenario.mode === 'aircraft') this.airAwareness(dt);
 
     // Suppression targets for projectiles
     this.projectiles.suppressible = this.soldiers.filter((s) => s.alive && !s.inVehicle).map((s) => ({
@@ -546,11 +623,67 @@ export class Battle implements BattleContext {
         this.engine.set(t.pos, t.alive ? rpm : 0, t.alive ? 0.4 + Math.abs(t.throttle) * 0.6 : 0);
       }
     }
+    // Air missions end on the ground: objectives done, then land at a friendly field.
+    if (this.mission.result && this.scenario.mode === 'aircraft' && this.mission.result.winner === this.playerFaction && !this.landedAtBase) {
+      const a = this.playerAircraft;
+      if (a && a.alive && !a.state.onGround) {
+        if (!this.awaitingLanding) this.say('Command', 'Objectives complete. Return to base and land.');
+        this.awaitingLanding = true;
+      } else if (a && a.alive && a.state.onGround && a.state.vel.length() < 2) {
+        const rw = this.homeRunway(this.playerFaction, a.pos);
+        if (rw && Math.hypot(rw.x - a.pos.x, rw.z - a.pos.z) < 1500) {
+          this.landedAtBase = true;
+          this.awaitingLanding = false;
+          this.say('Ground crew', 'Welcome back. Aircraft secured.');
+        }
+      } else {
+        this.awaitingLanding = false;
+      }
+    }
     if (this.mission.result && !this.resultRecorded) {
       this.resultRecorded = true;
       profile.missionsPlayed++;
       if (this.mission.result.winner === this.playerFaction) profile.missionsWon++;
       saveProfile();
+    }
+  }
+
+  /**
+   * What the player's side knows about enemy aircraft: what the player can see (range and
+   * aspect), plus periodic reports from the ground observer network (Polish side) or the bomber
+   * formation (German side).
+   */
+  private airAwareness(dt: number): void {
+    const me = this.playerAircraft;
+    this.detectTimer -= dt;
+    if (me && this.detectTimer <= 0) {
+      this.detectTimer = 0.5;
+      for (const c of this.aircraft) {
+        if (!c.alive || c.faction === this.playerFaction) continue;
+        const d = c.pos.distanceTo(me.pos);
+        const visual = c.spec.role === 'mediumBomber' ? 6000 : 3500;
+        if (d < visual) this.detected.set(c, { t: this.time, pos: c.pos.clone(), reported: false });
+      }
+    }
+    this.radioTimer -= dt;
+    if (this.radioTimer <= 0) {
+      this.radioTimer = 40;
+      const formation = this.aircraft.find((a) => a.alive && a.tag === 'bombers');
+      const home = this.runways.find((r) => r.faction === this.playerFaction);
+      if (formation && home) {
+        const rel = formation.pos.clone().sub(new Vector3(home.rw.x, 0, home.rw.z));
+        const brg = Math.round(compassHeadingDeg(rel.clone().setY(0).normalize()));
+        const km = Math.round(rel.setY(0).length() / 1000);
+        const hdg = Math.round(compassHeadingDeg(formation.forward()) / 10) * 10;
+        const alt = Math.round(formation.pos.y / 100) * 100;
+        if (this.playerFaction === Faction.Poland) {
+          this.say('Observation post', `Bomber formation, bearing ${brg} from the airfield, ${km} km, about ${alt} m, heading ${hdg}.`);
+          if (this.time < 60) this.say('Squadron leader', 'Scramble! Climb east of the river and meet them head-on.');
+        } else {
+          this.say('Bomber leader', `Formation at ${alt} m, heading ${hdg}. Watch for fighters from the east.`);
+        }
+        for (const a of this.aircraft) if (a.alive && a.tag === 'bombers') this.detected.set(a, { t: this.time, pos: a.pos.clone(), reported: true });
+      }
     }
   }
 

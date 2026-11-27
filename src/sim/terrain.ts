@@ -1,7 +1,8 @@
-// Deterministic terrain for each map: height functions, surface types and key layout points.
-// Shared by the renderer, the collision world, AI and tests, so everybody agrees on the ground.
-import { clamp, fbm, lerp, pointSegmentDistance, smoothstep, valueNoise } from '../core/math';
-import { Vector3 } from 'three';
+// Deterministic terrain for each map: height functions, continuous surface blending, roads, rails,
+// lakes and key layout points. Shared by the renderer, collision, AI, the tactical map and tests.
+// Height functions are defined everywhere (not only inside the playable area) so the visible world
+// continues naturally to the horizon instead of ending in a square island.
+import { clamp, fbm, lerp, smoothstep, valueNoise } from '../core/math';
 
 export type Surface = 'sand' | 'grass' | 'forest' | 'dirt' | 'road' | 'fieldA' | 'fieldB' | 'fieldC' | 'mud' | 'concrete';
 
@@ -10,31 +11,154 @@ export interface Vec2 {
   z: number;
 }
 
+export type RoadKind = 'asphalt' | 'cobble' | 'dirt';
+
+export interface Road {
+  kind: RoadKind;
+  width: number;
+  points: Vec2[];
+}
+
+export interface Lake {
+  x: number;
+  z: number;
+  r: number;
+}
+
 export interface TerrainDef {
   id: string;
+  name: string;
+  /** Playable area. */
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
-  /** Grid spacing used for rendering and collision (m). */
+  /** Grid spacing used for collision and the finest render LOD (m). */
   cell: number;
   waterLevel: number;
+  /** Visual terrain continues this far beyond the playable area. */
+  margin: number;
+  /** Radius of the low-detail horizon ring around the map centre. */
+  horizon: number;
+  /** Sea/beach shores use sand; river and lake shores use mud. */
+  sandyShore: boolean;
   height(x: number, z: number): number;
   surface(x: number, z: number, h: number): Surface;
   /** 0..1 tree density. */
   forest(x: number, z: number): number;
+  /** 0..1 cultivated strip fields. */
+  farmland(x: number, z: number): number;
+  /** 0..1 paved/urban ground (squares, quays, airfield aprons). */
+  urban(x: number, z: number): number;
   roads: Vec2[][];
+  typedRoads: Road[];
+  rails: Vec2[][];
+  lakes: Lake[];
 }
 
-const nearPolyline = (p: Vec2, lines: Vec2[][], width: number): boolean => {
-  const v = new Vector3(p.x, 0, p.z);
-  for (const line of lines) {
-    for (let i = 0; i + 1 < line.length; i++) {
-      if (pointSegmentDistance(v, new Vector3(line[i].x, 0, line[i].z), new Vector3(line[i + 1].x, 0, line[i + 1].z)) < width) return true;
+// ---------------------------------------------------------------------------------------------
+// Fast nearest-road queries (segments bucketed in a grid)
+// ---------------------------------------------------------------------------------------------
+interface Seg {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  half: number;
+  kind: RoadKind;
+}
+
+const BUCKET = 200;
+const roadIndexCache = new WeakMap<Road[], Map<number, Seg[]>>();
+
+function roadIndex(roads: Road[]): Map<number, Seg[]> {
+  let idx = roadIndexCache.get(roads);
+  if (idx) return idx;
+  idx = new Map();
+  for (const r of roads) {
+    for (let i = 0; i + 1 < r.points.length; i++) {
+      const a = r.points[i], b = r.points[i + 1];
+      const seg: Seg = { ax: a.x, az: a.z, bx: b.x, bz: b.z, half: r.width / 2, kind: r.kind };
+      const i0 = Math.floor((Math.min(a.x, b.x) - 20) / BUCKET), i1 = Math.floor((Math.max(a.x, b.x) + 20) / BUCKET);
+      const j0 = Math.floor((Math.min(a.z, b.z) - 20) / BUCKET), j1 = Math.floor((Math.max(a.z, b.z) + 20) / BUCKET);
+      for (let j = j0; j <= j1; j++) for (let i2 = i0; i2 <= i1; i2++) {
+        const k = i2 * 100003 + j;
+        let l = idx.get(k);
+        if (!l) idx.set(k, (l = []));
+        l.push(seg);
+      }
     }
   }
-  return false;
-};
+  roadIndexCache.set(roads, idx);
+  return idx;
+}
+
+/** Distance from a point to the edge of the nearest road (negative = on the road). */
+export function roadEdgeDistance(roads: Road[], x: number, z: number): { d: number; kind: RoadKind | null } {
+  const idx = roadIndex(roads);
+  const l = idx.get(Math.floor(x / BUCKET) * 100003 + Math.floor(z / BUCKET));
+  let best = Infinity;
+  let kind: RoadKind | null = null;
+  if (!l) return { d: best, kind };
+  for (const s of l) {
+    const abx = s.bx - s.ax, abz = s.bz - s.az;
+    const len2 = abx * abx + abz * abz || 1;
+    const t = clamp(((x - s.ax) * abx + (z - s.az) * abz) / len2, 0, 1);
+    const dx = s.ax + abx * t - x, dz = s.az + abz * t - z;
+    const d = Math.sqrt(dx * dx + dz * dz) - s.half;
+    if (d < best) {
+      best = d;
+      kind = s.kind;
+    }
+  }
+  return { d: best, kind };
+}
+
+/** Continuous render weights: [grass, farmland, forest floor, sand, dirt, mud, urban, scorched]. */
+export function surfaceWeights(t: TerrainDef, x: number, z: number, h: number, out: Float32Array): void {
+  out.fill(0);
+  let rest = 1;
+  const take = (ch: number, w: number): void => {
+    const v = Math.min(rest, Math.max(0, w));
+    out[ch] += v;
+    rest -= v;
+  };
+  const wl = t.waterLevel;
+  const shoreNoise = 0.6 * valueNoise(x / 13, z / 13, 3);
+  const shore = 1 - smoothstep(wl + 0.5 + shoreNoise, wl + (t.sandyShore ? 2.4 : 1.6) + shoreNoise, h);
+  const rd = roadEdgeDistance(t.typedRoads, x, z);
+  const roadside = 1 - smoothstep(0, 3.5, rd.d + valueNoise(x / 4, z / 4, 8) * 1.2);
+  take(4, roadside * (rd.kind === 'dirt' ? 1 : 0.6));
+  take(t.sandyShore ? 3 : 5, shore);
+  take(6, t.urban(x, z));
+  take(2, smoothstep(0.22, 0.5, t.forest(x, z)));
+  take(1, t.farmland(x, z));
+  out[0] += rest;
+}
+
+function pl(...pts: [number, number][]): Vec2[] {
+  return pts.map(([x, z]) => ({ x, z }));
+}
+
+/** Smooth rectangle mask (1 inside), rotated by angle. */
+function rectMask(x: number, z: number, cx: number, cz: number, hx: number, hz: number, feather: number, angle = 0): number {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const dx = x - cx, dz = z - cz;
+  const lx = Math.abs(dx * c - dz * s), lz = Math.abs(dx * s + dz * c);
+  return (1 - smoothstep(hx, hx + feather, lx)) * (1 - smoothstep(hz, hz + feather, lz));
+}
+
+function lakeDepth(lakes: Lake[], x: number, z: number): number {
+  let m = 0;
+  for (const l of lakes) {
+    const d = Math.hypot(x - l.x, z - l.z);
+    if (d > l.r * 1.6) continue;
+    const a = Math.atan2(z - l.z, x - l.x);
+    const r = l.r * (1 + 0.22 * Math.sin(a * 3 + l.x) + 0.12 * Math.sin(a * 7 + l.z));
+    m = Math.max(m, 1 - smoothstep(r * 0.75, r, d));
+  }
+  return m;
+}
 
 // =============================================================================================
 // WESTERPLATTE (inspired by the Polish Military Transit Depot, Gdansk, 1-7 September 1939)
@@ -67,43 +191,69 @@ export const WESTERPLATTE = {
 };
 
 function westerplatteShore(x: number, z: number): number {
-  const north = z - (-300 + 30 * Math.sin(x / 170) + 14 * Math.sin(x / 53 + 1));
-  const east = 760 - 0.35 * (z + 300) - x;
-  const canal = x - (-560 + 10 * Math.sin(z / 90));
+  const n = 9 * fbm(x / 70, z / 70, 4, 3);
+  const north = z - (-300 + 30 * Math.sin(x / 170) + 14 * Math.sin(x / 53 + 1)) + n;
+  const east = 760 - 0.35 * (z + 300) - x + n;
+  const canal = x - (-560 + 3 * Math.sin(z / 90)); // the canal is man-made: straight quay
   return Math.min(north, east, canal);
 }
 
+const W_ROADS: Road[] = [
+  { kind: 'cobble', width: 5, points: WESTERPLATTE.roads[0] },
+  { kind: 'dirt', width: 3.5, points: WESTERPLATTE.roads[1] },
+  { kind: 'dirt', width: 3.5, points: WESTERPLATTE.roads[2] },
+  { kind: 'cobble', width: 6, points: pl([-200, 650], [100, 650], [360, 650], [620, 640]) },
+  { kind: 'asphalt', width: 7, points: pl([-1600, 900], [-900, 820], [-200, 650]) },
+];
+
 export const westerplatteTerrain: TerrainDef = {
   id: 'westerplatte',
+  name: 'Westerplatte',
   minX: -900, maxX: 900, minZ: -560, maxZ: 800,
   cell: 4,
   waterLevel: 0,
+  margin: 1400,
+  horizon: 9000,
+  sandyShore: true,
   height(x, z) {
-    if (x < -720) return 2.6 + 0.15 * valueNoise(x / 40, z / 40, 7);
+    if (x < -720) return 2.6 + 0.15 * valueNoise(x / 40, z / 40, 7); // Nowy Port quays
     const shore = westerplatteShore(x, z);
-    if (shore < 0) return Math.max(-7, shore * 0.15);
+    if (shore < 0) return Math.max(-9, shore * 0.12);
     let h = Math.min(1.6, 0.25 + shore * 0.05);
     h += smoothstep(12, 90, shore) * (1.0 + 1.8 * fbm(x / 110, z / 110, 11, 4));
+    // gentle dunes behind the beach
+    h += smoothstep(4, 30, shore) * (1 - smoothstep(30, 90, shore)) * 1.4 * Math.max(0, fbm(x / 35, z / 35, 17, 2));
     return h;
   },
   surface(x, z, h) {
     if (x < -715) return 'concrete';
     if (h < 1.2) return 'sand';
-    if (nearPolyline({ x, z }, WESTERPLATTE.roads, 3.2)) return 'road';
-    if (nearPolyline({ x, z }, [WESTERPLATTE.railway], 3.5)) return 'dirt';
+    if (roadEdgeDistance(W_ROADS, x, z).d < 0) return 'road';
     return this.forest(x, z) > 0.35 ? 'forest' : 'grass';
   },
   forest(x, z) {
-    if (z > WESTERPLATTE.wallZ - 25 || x < -540) return 0;
+    if (z > WESTERPLATTE.wallZ - 25 && z < WESTERPLATTE.wallZ + 120) return 0;
+    if (x < -540 && x > -740) return 0;
     const shore = westerplatteShore(x, z);
     if (shore < 30) return 0;
     const clear = [WESTERPLATTE.barracks, WESTERPLATTE.guardhouse1, WESTERPLATTE.polishBase, WESTERPLATTE.gate, WESTERPLATTE.fort,
       WESTERPLATTE.powerPlant, WESTERPLATTE.guardhouse2, WESTERPLATTE.guardhouse5, WESTERPLATTE.ferryPost];
     let d = 1;
     for (const c of clear) d = Math.min(d, smoothstep(30, 70, Math.hypot(x - c.x, z - c.z)));
+    if (z > WESTERPLATTE.wallZ) d *= 0.35; // town gardens south of the wall
     return clamp(smoothstep(-0.25, 0.35, fbm(x / 150, z / 150, 21, 3)) * d, 0, 1);
   },
+  farmland(x, z) {
+    return z > 900 ? 0.8 * smoothstep(-0.2, 0.2, valueNoise(x / 300, z / 300, 5)) : 0;
+  },
+  urban(x, z) {
+    if (x < -715) return 0.95;
+    return 0.6 * rectMask(x, z, WESTERPLATTE.barracks.x, WESTERPLATTE.barracks.z, 22, 12, 6);
+  },
   roads: WESTERPLATTE.roads,
+  typedRoads: W_ROADS,
+  rails: [WESTERPLATTE.railway],
+  lakes: [],
 };
 
 // =============================================================================================
@@ -125,14 +275,26 @@ export const BZURA = {
 
 export const bzuraRiverZ = (x: number): number => 0 + 95 * Math.sin(x / 330) * smoothstep(0, 120, Math.abs(x)) + 35 * Math.sin(x / 97);
 
+const B_ROADS: Road[] = [
+  { kind: 'dirt', width: 4.5, points: pl([-60, -2400], ...BZURA.roads[0].map((p) => [p.x, p.z] as [number, number]), [120, 2400]) },
+  { kind: 'dirt', width: 3.5, points: BZURA.roads[1] },
+  { kind: 'dirt', width: 4, points: pl([40, 260], [600, 380], [1150, 420], [2400, 520]) },
+  { kind: 'cobble', width: 5, points: pl([-20, 180], [40, 260], [90, 340]) },
+];
+
 export const bzuraTerrain: TerrainDef = {
   id: 'bzura',
+  name: 'Bzura valley',
   minX: -1200, maxX: 1200, minZ: -1200, maxZ: 1200,
   cell: 8,
   waterLevel: 0,
+  margin: 2400,
+  horizon: 12000,
+  sandyShore: false,
   height(x, z) {
     const d = Math.abs(z - bzuraRiverZ(x));
     let h = 5 + 9 * fbm(x / 520, z / 520, 31, 4) + 2.5 * fbm(x / 130, z / 130, 37, 3);
+    h += 25 * smoothstep(1500, 5000, Math.abs(z)) * fbm(x / 2000, z / 2000, 39, 3); // rolling plateau beyond
     h = lerp(1.2, h, smoothstep(25, 260, d));
     if (d < 18) h = lerp(-2.5, 1.2, smoothstep(9, 18, d));
     const vd = Math.hypot(x - BZURA.village.x, z - BZURA.village.z);
@@ -141,10 +303,9 @@ export const bzuraTerrain: TerrainDef = {
   },
   surface(x, z, h) {
     if (h < 0.9) return 'mud';
-    if (nearPolyline({ x, z }, BZURA.roads, 3.5)) return 'road';
+    if (roadEdgeDistance(B_ROADS, x, z).d < 0) return 'road';
     if (this.forest(x, z) > 0.35) return 'forest';
-    const f = valueNoise(x / 90, z / 140, 41);
-    return f < -0.3 ? 'fieldA' : f < 0.2 ? 'fieldB' : f < 0.5 ? 'fieldC' : 'grass';
+    return this.farmland(x, z) > 0.5 ? 'fieldA' : 'grass';
   },
   forest(x, z) {
     const d = Math.abs(z - bzuraRiverZ(x));
@@ -153,57 +314,135 @@ export const bzuraTerrain: TerrainDef = {
     if (Math.abs(x) < 60) return 0;
     return smoothstep(0.15, 0.45, fbm(x / 260, z / 260, 53, 3));
   },
+  farmland(x, z) {
+    const d = Math.abs(z - bzuraRiverZ(x));
+    if (d < 70) return 0;
+    const v = Math.hypot(x - BZURA.village.x, z - BZURA.village.z);
+    return 0.9 * smoothstep(60, 140, v) * (1 - smoothstep(0.1, 0.4, fbm(x / 260, z / 260, 53, 3))) * smoothstep(70, 140, d);
+  },
+  urban(x, z) {
+    return 0.35 * rectMask(x, z, BZURA.village.x, BZURA.village.z, 40, 120, 20);
+  },
   roads: BZURA.roads,
+  typedRoads: B_ROADS,
+  rails: [],
+  lakes: [],
 };
 
 // =============================================================================================
-// POLISH COUNTRYSIDE (air combat): rolling farmland, villages, a river and a grass airfield.
+// SOUTHERN POLAND AIR THEATRE (40 x 40 km): upland to the north, the Vistula valley with fish
+// ponds, Carpathian foothills rising in the south. Polish field and main airfields in the east,
+// a German airfield in the west. Layout is fictionalised; it is not a survey of a real area.
 // =============================================================================================
+export const countryRiverZ = (x: number): number => 4200 + 1800 * Math.sin(x / 7000) + 500 * Math.sin(x / 1900 + 1);
+
 export const COUNTRYSIDE = {
-  airfield: { x: 2600, z: 1500 },
+  /** Polish forward field airfield (player's base). Runway runs east-west. */
+  airfield: { x: 6000, z: 1500 },
   runwayHeadingDeg: 270,
-  runwayLength: 900,
-  town: { x: 5200, z: -2450 },
-  bridge: { x: 5200, z: -1890 },
-  villages: [{ x: -2500, z: 900 }, { x: 4200, z: -800 }, { x: -800, z: -4300 }, { x: 600, z: 3600 }, { x: -4800, z: -2200 }] as Vec2[],
-  bomberEntry: { x: -7200, z: -1800 },
-  roads: [
-    [{ x: -8000, z: -2400 }, { x: -2500, z: 900 }, { x: 5200, z: -2450 }, { x: 8000, z: -3000 }],
-    [{ x: 5200, z: -2450 }, { x: 5200, z: -1500 }, { x: 2600, z: 1500 }, { x: 600, z: 3600 }],
-  ] as Vec2[][],
+  runwayLength: 1200,
+  /** Polish main air base. */
+  airbase: { x: 15500, z: -2500 },
+  germanAirfield: { x: -15500, z: -2500 },
+  /** Bomber target: railway junction and bridge at the city. */
+  town: { x: 12500, z: 3200 },
+  bridge: { x: 12500, z: countryRiverZ(12500) },
+  villages: pl([-9000, 1200], [-3000, -4500], [2000, 6800], [-6500, 9000], [9000, -6500], [3500, -1500], [-12000, 7000], [16000, 9000], [-1000, 2500]),
+  bomberEntry: { x: -19500, z: -1500 },
+  aaSites: pl([5600, 1950], [6550, 1080], [12400, 2700], [12650, countryRiverZ(12650) + 260], [-15200, -2050], [-15900, -2950], [15000, -2000]),
+  germanColumn: pl([-20000, 2400], [-14000, 1700], [-9000, 1200], [-5000, 600], [-1000, 2500]),
+  lakes: [
+    { x: -2600, z: 5400, r: 420 }, { x: -1700, z: 6100, r: 300 }, { x: -3300, z: 6300, r: 260 },
+    { x: 7800, z: 7600, r: 380 }, { x: -11000, z: -9000, r: 500 },
+  ] as Lake[],
+  roads: [] as Vec2[][],
 };
 
-export const countryRiverZ = (x: number): number => -2200 + 600 * Math.sin(x / 2100) + 160 * Math.sin(x / 530);
+const C = COUNTRYSIDE;
+const C_ROADS: Road[] = [
+  { kind: 'asphalt', width: 7, points: pl([-26000, 1800], [-15500, -1600], [-9000, 1200], [-1000, 2500], [6000, 2400], [12500, 3000], [16000, 2500], [26000, 3500]) },
+  { kind: 'dirt', width: 5, points: pl([-20000, 2400], [-14000, 1700], [-9000, 1200]) },
+  { kind: 'dirt', width: 4.5, points: pl([-3000, -4500], [-1000, 2500], [2000, 6800], [-6500, 9000]) },
+  { kind: 'dirt', width: 4.5, points: pl([9000, -6500], [12500, 3000], [16000, 9000]) },
+  { kind: 'dirt', width: 4, points: pl([3500, -1500], [6000, 1500], [6000, 2400]) },
+  { kind: 'asphalt', width: 6, points: pl([12500, 3000], [15500, -2500], [17000, -9000]) },
+  { kind: 'dirt', width: 4, points: pl([-12000, 7000], [-9000, 1200], [-11000, -9000]) },
+];
+C.roads = C_ROADS.map((r) => r.points);
+const C_RAILS: Vec2[][] = [pl([-26000, -800], [-15500, -600], [-8000, 400], [0, 1000], [6500, 800], [12500, 3600], [20000, 5200], [26000, 6000])];
+
+function airfieldMask(x: number, z: number): number {
+  return Math.max(
+    rectMask(x, z, C.airfield.x, C.airfield.z, 700, 160, 260),
+    rectMask(x, z, C.airbase.x, C.airbase.z, 800, 300, 300),
+    rectMask(x, z, C.germanAirfield.x, C.germanAirfield.z, 800, 300, 300),
+  );
+}
+
+function countryBase(x: number, z: number): number {
+  let h = 230 + 55 * fbm(x / 9000, z / 9000, 61, 4) + 18 * fbm(x / 2200, z / 2200, 67, 3) + 3 * valueNoise(x / 300, z / 300, 69);
+  h += 70 * smoothstep(-6000, -16000, z) * (0.6 + 0.4 * fbm(x / 3000, z / 3000, 71, 3)); // northern upland
+  const ridge = 1 - Math.abs(fbm(x / 6000, z / 6000, 73, 4));
+  h += 900 * smoothstep(9000, 26000, z) * (0.45 + 0.55 * ridge); // Carpathian foothills to the south
+  return h;
+}
 
 export const countrysideTerrain: TerrainDef = {
   id: 'countryside',
-  minX: -8000, maxX: 8000, minZ: -8000, maxZ: 8000,
-  cell: 80,
-  waterLevel: 100,
+  name: 'Southern Poland',
+  minX: -20000, maxX: 20000, minZ: -20000, maxZ: 20000,
+  cell: 40,
+  waterLevel: 204,
+  margin: 14000,
+  horizon: 90000,
+  sandyShore: false,
   height(x, z) {
-    let h = 150 + 55 * fbm(x / 4200, z / 4200, 61, 5) + 12 * fbm(x / 700, z / 700, 67, 3);
+    let h = countryBase(x, z);
     const d = Math.abs(z - countryRiverZ(x));
-    h = lerp(104, h, smoothstep(60, 900, d));
-    if (d < 70) h = lerp(96, 104, smoothstep(35, 70, d));
-    const af = Math.max(Math.abs(x - COUNTRYSIDE.airfield.x) / 650, Math.abs(z - COUNTRYSIDE.airfield.z) / 260);
-    const afH = 150 + 55 * fbm(COUNTRYSIDE.airfield.x / 4200, COUNTRYSIDE.airfield.z / 4200, 61, 5);
-    h = lerp(afH, h, smoothstep(1, 1.6, af));
+    h = lerp(212, h, smoothstep(140, 1700, d));
+    if (d < 120) h = lerp(195, 212, smoothstep(60, 120, d));
+    const lk = lakeDepth(C.lakes, x, z);
+    if (lk > 0) h = lerp(h, 196, lk);
+    const af = airfieldMask(x, z);
+    if (af > 0) {
+      const ref = (cx: number, cz: number): number => countryBase(cx, cz);
+      const target = Math.hypot(x - C.airfield.x, z - C.airfield.z) < 2000 ? ref(C.airfield.x, C.airfield.z)
+        : Math.hypot(x - C.airbase.x, z - C.airbase.z) < 2500 ? ref(C.airbase.x, C.airbase.z) : ref(C.germanAirfield.x, C.germanAirfield.z);
+      h = lerp(h, Math.max(target, 212), af);
+    }
     return h;
   },
   surface(x, z, h) {
-    if (h < 101) return 'mud';
-    const af = Math.max(Math.abs(x - COUNTRYSIDE.airfield.x) / 520, Math.abs(z - COUNTRYSIDE.airfield.z) / 60);
-    if (af < 1) return 'grass';
+    if (h < this.waterLevel + 1) return 'mud';
+    if (airfieldMask(x, z) > 0.5) return 'grass';
     if (this.forest(x, z) > 0.35) return 'forest';
-    const f = valueNoise(x / 260, z / 380, 71);
-    return f < -0.35 ? 'fieldA' : f < 0.1 ? 'fieldB' : f < 0.45 ? 'fieldC' : 'grass';
+    return this.farmland(x, z) > 0.5 ? 'fieldA' : 'grass';
   },
   forest(x, z) {
-    const af = Math.hypot(x - COUNTRYSIDE.airfield.x, z - COUNTRYSIDE.airfield.z);
-    if (af < 1100) return 0;
-    return smoothstep(0.2, 0.5, fbm(x / 1500, z / 1500, 79, 3));
+    if (airfieldMask(x, z) > 0.05) return 0;
+    const d = Math.abs(z - countryRiverZ(x));
+    if (d < 200) return 0;
+    for (const v of C.villages) if (Math.hypot(x - v.x, z - v.z) < 500) return 0;
+    if (Math.hypot(x - C.town.x, z - C.town.z) < 1400) return 0;
+    const mountains = smoothstep(8000, 14000, z) * 0.5;
+    const upland = smoothstep(-5000, -12000, z) * 0.15;
+    return clamp(smoothstep(-0.02, 0.22, fbm(x / 2600, z / 2600, 79, 4) + upland) + mountains, 0, 1);
   },
-  roads: COUNTRYSIDE.roads,
+  farmland(x, z) {
+    if (airfieldMask(x, z) > 0.05) return 0;
+    const d = Math.abs(z - countryRiverZ(x));
+    return 0.9 * smoothstep(150, 400, d) * (1 - smoothstep(9000, 15000, z)) * (1 - lakeDepth(C.lakes, x, z));
+  },
+  urban(x, z) {
+    let u = 0.8 * (1 - smoothstep(600, 1300, Math.hypot(x - C.town.x, z - C.town.z)));
+    u = Math.max(u, 0.22 * airfieldMask(x, z)); // mown airfield grass
+    for (const v of C.villages) u = Math.max(u, 0.3 * (1 - smoothstep(120, 300, Math.hypot(x - v.x, z - v.z))));
+    return u;
+  },
+  roads: C.roads,
+  typedRoads: C_ROADS,
+  rails: C_RAILS,
+  lakes: C.lakes,
 };
 
 export const TERRAINS: Record<string, TerrainDef> = {

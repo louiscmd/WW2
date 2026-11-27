@@ -28,15 +28,15 @@ export interface ScenarioDef {
 }
 
 const DAWN: Atmosphere = {
-  sunAzimuth: 82, sunElevation: 7, sunColor: 0xffc58a, sunIntensity: 2.4, fogColor: 0xb7b2a6, fogDensity: 0.0035,
+  sunAzimuth: 82, sunElevation: 9, sunColor: 0xffc58a, sunIntensity: 2.6, fogColor: 0xa9aaa2, fogDensity: 0.0019,
   turbidity: 9, rayleigh: 2.2, exposure: 0.55, shadowRange: 70,
 };
 const MORNING: Atmosphere = {
-  sunAzimuth: 120, sunElevation: 26, sunColor: 0xfff0dc, sunIntensity: 2.8, fogColor: 0xbac4cc, fogDensity: 0.0012,
+  sunAzimuth: 120, sunElevation: 26, sunColor: 0xfff0dc, sunIntensity: 2.8, fogColor: 0xa7b3bb, fogDensity: 0.0008,
   turbidity: 6, rayleigh: 1.6, exposure: 0.5, shadowRange: 90,
 };
 const AFTERNOON: Atmosphere = {
-  sunAzimuth: 220, sunElevation: 34, sunColor: 0xfff4e4, sunIntensity: 3.0, fogColor: 0xb9c7d4, fogDensity: 0.00011,
+  sunAzimuth: 220, sunElevation: 34, sunColor: 0xfff4e4, sunIntensity: 3.0, fogColor: 0xa9bacb, fogDensity: 0.000045,
   turbidity: 4, rayleigh: 1.4, exposure: 0.5, shadowRange: 120,
 };
 

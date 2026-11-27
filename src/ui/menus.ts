@@ -290,7 +290,7 @@ export class Ui {
     const sc = b.scenario;
     let cls = b.lastDeploy?.cls ?? InfantryClass.Rifleman;
     let vehicle = b.lastDeploy?.vehicle ?? (sc.mode === 'tank' ? (faction === Faction.Poland ? '7tp' : 'pz2c') : sc.mode === 'aircraft' ? Battle.aircraftChoices(faction)[0] : undefined);
-    let airStart = b.lastDeploy?.airStart ?? true;
+    let airStart = b.lastDeploy?.airStart ?? false;
     const render = (): void => {
       let cards = '';
       let detail = '';
@@ -322,7 +322,7 @@ export class Ui {
         detail = `<div class="k" style="font-family:var(--stencil);font-size:20px">${esc(a.name)}</div><p>${esc(a.note)}</p>
           <p>Wing loading ${Math.round(a.maxTakeoffMass / a.wingArea)} kg/m² · ${a.engines} × ${Math.round(a.powerKwPerEngine * 1.341)} hp</p>
           <p class="muted">${a.guns.map((g) => esc(findWeapon(g.weapon).name)).join(', ') || 'No fixed guns'}${a.gunners.length ? ` · ${a.gunners.length} gunner position(s), AI-crewed` : ''}</p>
-          ${faction === Faction.Poland ? `<div class="faction-pick"><button class="card ${airStart ? 'selected' : ''}" data-a="1"><div class="k">AIR START</div><div class="s">1 800 m</div></button><button class="card ${!airStart ? 'selected' : ''}" data-a="0"><div class="k">RUNWAY</div><div class="s">Take off yourself</div></button></div>` : ''}`;
+          ${sc.mode === 'aircraft' ? `<div class="faction-pick"><button class="card ${!airStart ? 'selected' : ''}" data-a="0"><div class="k">RUNWAY</div><div class="s">Cold start, take off yourself</div></button><button class="card ${airStart ? 'selected' : ''}" data-a="1"><div class="k">AIR START</div><div class="s">Optional: 1 800 m</div></button></div>` : ''}`;
       }
       const wait = Math.max(0, respawnAt - b.time);
       const el = this.mount(`
