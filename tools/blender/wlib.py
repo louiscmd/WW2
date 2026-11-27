@@ -372,6 +372,105 @@ def steel_material(name, color=(0.045, 0.047, 0.05), rough=0.38, wear=0.35):
     return mat
 
 
+def paint_material(name, color, rough=0.62, dirt=0.55):
+    """Matt army paint on steel: mottled, chipped to bare metal on edges (pointiness), mud and dust
+    rising from the bottom (object Z), fine orange-peel bump."""
+    mat = bpy.data.materials.new(name)
+    nt, bsdf = _nodes(mat)
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    sep = nt.nodes.new('ShaderNodeSeparateXYZ')
+    nt.links.new(tc.outputs['Object'], sep.inputs['Vector'])
+    mottle = nt.nodes.new('ShaderNodeTexNoise')
+    mottle.inputs['Scale'].default_value = 3.5
+    mottle.inputs['Detail'].default_value = 6.0
+    nt.links.new(tc.outputs['Object'], mottle.inputs['Vector'])
+    fine = nt.nodes.new('ShaderNodeTexNoise')
+    fine.inputs['Scale'].default_value = 90.0
+    fine.inputs['Detail'].default_value = 8.0
+    nt.links.new(tc.outputs['Object'], fine.inputs['Vector'])
+    base = nt.nodes.new('ShaderNodeMix')
+    base.data_type = 'RGBA'
+    base.inputs['A'].default_value = (*[c * 0.82 for c in color], 1)
+    base.inputs['B'].default_value = (*[min(1, c * 1.12) for c in color], 1)
+    nt.links.new(mottle.outputs['Fac'], base.inputs['Factor'])
+    # mud: strongest near the ground, broken up by noise
+    mud_h = nt.nodes.new('ShaderNodeMapRange')
+    mud_h.inputs['From Min'].default_value = 0.9
+    mud_h.inputs['From Max'].default_value = 0.15
+    nt.links.new(sep.outputs['Z'], mud_h.inputs['Value'])
+    mud_n = nt.nodes.new('ShaderNodeMath')
+    mud_n.operation = 'MULTIPLY'
+    nt.links.new(mud_h.outputs['Result'], mud_n.inputs[0])
+    nt.links.new(mottle.outputs['Fac'], mud_n.inputs[1])
+    mud_k = nt.nodes.new('ShaderNodeMath')
+    mud_k.operation = 'MULTIPLY'
+    mud_k.inputs[1].default_value = dirt * 1.6
+    nt.links.new(mud_n.outputs['Value'], mud_k.inputs[0])
+    mud = nt.nodes.new('ShaderNodeMix')
+    mud.data_type = 'RGBA'
+    mud.clamp_factor = True
+    mud.inputs['B'].default_value = (0.12, 0.09, 0.06, 1)
+    nt.links.new(base.outputs['Result'], mud.inputs['A'])
+    nt.links.new(mud_k.outputs['Value'], mud.inputs['Factor'])
+    # chipped edges
+    geo = nt.nodes.new('ShaderNodeNewGeometry')
+    edge = nt.nodes.new('ShaderNodeMapRange')
+    edge.inputs['From Min'].default_value = 0.53
+    edge.inputs['From Max'].default_value = 0.6
+    nt.links.new(geo.outputs['Pointiness'], edge.inputs['Value'])
+    chip = nt.nodes.new('ShaderNodeMath')
+    chip.operation = 'MULTIPLY'
+    nt.links.new(edge.outputs['Result'], chip.inputs[0])
+    nt.links.new(fine.outputs['Fac'], chip.inputs[1])
+    col = nt.nodes.new('ShaderNodeMix')
+    col.data_type = 'RGBA'
+    col.clamp_factor = True
+    col.inputs['B'].default_value = (0.18, 0.17, 0.16, 1)
+    nt.links.new(mud.outputs['Result'], col.inputs['A'])
+    nt.links.new(chip.outputs['Value'], col.inputs['Factor'])
+    nt.links.new(col.outputs['Result'], bsdf.inputs['Base Color'])
+    rmap = nt.nodes.new('ShaderNodeMapRange')
+    rmap.inputs['To Min'].default_value = rough - 0.12
+    rmap.inputs['To Max'].default_value = min(1.0, rough + 0.2)
+    nt.links.new(mottle.outputs['Fac'], rmap.inputs['Value'])
+    nt.links.new(rmap.outputs['Result'], bsdf.inputs['Roughness'])
+    bump = nt.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = 0.06
+    bump.inputs['Distance'].default_value = 0.0004
+    nt.links.new(fine.outputs['Fac'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    bsdf.inputs['Metallic'].default_value = 0.0
+    return mat
+
+
+def canvas_material(name, color):
+    """Cotton duck canvas: woven bump, faded and stained."""
+    mat = bpy.data.materials.new(name)
+    nt, bsdf = _nodes(mat)
+    tc = nt.nodes.new('ShaderNodeTexCoord')
+    weave = nt.nodes.new('ShaderNodeTexWave')
+    weave.inputs['Scale'].default_value = 140.0
+    weave.inputs['Distortion'].default_value = 1.0
+    nt.links.new(tc.outputs['Object'], weave.inputs['Vector'])
+    stain = nt.nodes.new('ShaderNodeTexNoise')
+    stain.inputs['Scale'].default_value = 4.0
+    stain.inputs['Detail'].default_value = 5.0
+    nt.links.new(tc.outputs['Object'], stain.inputs['Vector'])
+    col = nt.nodes.new('ShaderNodeMix')
+    col.data_type = 'RGBA'
+    col.inputs['A'].default_value = (*[c * 0.75 for c in color], 1)
+    col.inputs['B'].default_value = (*[min(1, c * 1.15) for c in color], 1)
+    nt.links.new(stain.outputs['Fac'], col.inputs['Factor'])
+    nt.links.new(col.outputs['Result'], bsdf.inputs['Base Color'])
+    bsdf.inputs['Roughness'].default_value = 0.92
+    bump = nt.nodes.new('ShaderNodeBump')
+    bump.inputs['Strength'].default_value = 0.3
+    bump.inputs['Distance'].default_value = 0.0006
+    nt.links.new(weave.outputs['Fac'], bump.inputs['Height'])
+    nt.links.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
+    return mat
+
+
 def plain_material(name, color, rough=0.6, metal=0.0):
     mat = bpy.data.materials.new(name)
     nt, bsdf = _nodes(mat)

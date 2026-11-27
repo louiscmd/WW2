@@ -21,14 +21,19 @@ import { hasWeaponModel } from '../world/models';
 import { itemIcon } from './itemIcons';
 import { WeaponViewer } from './weaponViewer';
 import { TacticalMap } from './tacticalMap';
+import { findWheeled, spawnVehicles } from '../sim/vehicles';
 import { BATTLES, type BattleDef, battlesByYear } from '../game/battles';
 import { COUNTRIES, type CountryId } from '../sim/countries';
 import { flagSvg } from './flags';
-import { CAMPAIGN_TITLE, CHARACTERS, CampaignMission, completed, findMission, isUnlocked, markCompleted, MISSIONS } from '../game/campaign';
+import { battleModeScenarios, CAMPAIGN_TITLE, CHARACTERS, CampaignMission, completed, findMission, isUnlocked, markCompleted, MISSIONS } from '../game/campaign';
 import { keyName } from '../core/settings';
 import { TERRAINS } from '../sim/terrain';
 import { Battle, DeployChoice, SpawnState } from '../game/battle';
 import { ScenarioDef, SCENARIOS } from '../game/scenarios';
+
+let battleList: ScenarioDef[] | null = null;
+/** Built-in battles plus the story maps in Battle Mode. */
+export const allScenarios = (): ScenarioDef[] => (battleList ??= [...SCENARIOS, ...battleModeScenarios()]);
 
 export interface UiActions {
   startMission(sc: ScenarioDef, faction: Faction): void;
@@ -255,7 +260,7 @@ export class Ui {
 
   private bindMissionCards(panel: HTMLElement): void {
     panel.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((b) => b.addEventListener('click', () => {
-      const sc = SCENARIOS.find((s) => s.id === b.dataset.m)!;
+      const sc = allScenarios().find((s) => s.id === b.dataset.m)!;
       this.briefing(sc);
     }));
   }
@@ -264,7 +269,7 @@ export class Ui {
     if (s === 'story') {
       this.storyPanel(panel);
     } else if (s === 'play') {
-      panel.innerHTML = `<h2>Campaign: September 1939</h2><p class="muted">Choose an operation. Each one can be played from the Polish or the German side against AI.</p>${this.missionCards(SCENARIOS)}`;
+      panel.innerHTML = `<h2>Campaign: September 1939</h2><p class="muted">Choose an operation. Each one can be played from the Polish or the German side against AI.</p>${this.missionCards(allScenarios())}`;
       this.bindMissionCards(panel);
     } else if (s === 'infantry' || s === 'tanks' || s === 'aircraft') {
       const mode = s === 'infantry' ? 'infantry' : s === 'tanks' ? 'tank' : 'aircraft';
@@ -273,7 +278,7 @@ export class Ui {
         tank: 'Tank combat with angle-dependent armour penetration, ricochets, module and crew damage, gunner/driver/commander views.',
         aircraft: 'Flight with a six-degree-of-freedom model calibrated from each aircraft’s real performance, cockpit and external cameras.',
       }[mode];
-      panel.innerHTML = `<h2>${s.toUpperCase()}</h2><p class="muted">${text}</p>${this.missionCards(SCENARIOS.filter((x) => x.mode === mode))}`;
+      panel.innerHTML = `<h2>${s.toUpperCase()}</h2><p class="muted">${text}</p>${this.missionCards(allScenarios().filter((x) => x.mode === mode))}`;
       this.bindMissionCards(panel);
     } else if (s === 'missions') {
       panel.innerHTML = `<h2>Missions</h2>${SCENARIOS.map((sc) => `
@@ -801,12 +806,20 @@ export class Ui {
         }).join('');
         const l = findLoadout(faction, cls);
         const w = findWeapon(l.primary);
+        const sp = b.spawnsFor(faction).find((x) => x.def.id === spawnId);
+        const pool = spawnVehicles(faction, !sp || sp.def.kind === 'base' || sp.def.kind === 'staging' || sp.def.kind === 'airfield' ? 'base' : 'forward');
+        if (vehicle && !pool.includes(vehicle)) vehicle = undefined;
+        const kindName: Record<string, string> = { bicycle: 'Bicycle', motorcycle: 'Motorcycle', car: 'Car', truck: 'Lorry' };
+        const transport = `<h3 style="margin-top:14px">Transport</h3><div class="cards transport"><button class="card ${!vehicle ? 'selected' : ''}" data-tv=""><div class="k">On foot</div><div class="s">Walk from the spawn point</div></button>${pool.map((id) => {
+          const w = findWheeled(id);
+          return `<button class="card ${vehicle === id ? 'selected' : ''}" data-tv="${id}"><div class="k">${esc(w.name)}</div><div class="s">${kindName[w.kind]} · ${w.seats.length} seat${w.seats.length > 1 ? 's' : ''} · ${w.maxRoadKmh} km/h</div></button>`;
+        }).join('')}</div>${vehicle ? `<p class="muted small">${esc(findWheeled(vehicle).note)}</p>` : `<p class="muted small">${sp && pool.length < 4 ? 'Forward positions have bicycles and motorcycles; cars and lorries wait at the main base.' : ''}</p>`}`;
         detail = `<div class="k" style="font-family:var(--stencil);font-size:20px;letter-spacing:.08em">${CLASS_NAMES[cls]}</div>
           <p>${esc(l.notes)}</p>
           <p><b>${esc(w.name)}</b><br>${w.mode === 'bolt' ? 'Bolt action' : w.mode === 'auto' ? 'Automatic' : w.mode === 'semi' ? 'Semi-automatic' : 'Single shot'} · ${w.magazine} rounds · ${w.muzzleVelocity} m/s<br>
           ${esc(findMunition(w.munition).name)}</p>
           ${l.secondary ? `<p><b>${esc(findWeapon(l.secondary).name)}</b></p>` : ''}
-          <p class="muted">Bandages ${l.bandages}${l.medKits ? ` · Medical kits ${l.medKits}` : ''}${l.repairKits ? ` · Repair kits ${l.repairKits}` : ''}</p>`;
+          <p class="muted">Bandages ${l.bandages}${l.medKits ? ` · Medical kits ${l.medKits}` : ''}${l.repairKits ? ` · Repair kits ${l.repairKits}` : ''}</p>${transport}`;
       } else if (sc.mode === 'tank') {
         cards = TANKS.filter((t) => t.side === faction).map((t) => `<button class="card ${t.id === vehicle ? 'selected' : ''}" data-v="${t.id}"><div class="k">${esc(t.name)}</div><div class="s">${t.massT} t · ${t.armor.hullFront} mm front · ${esc(t.gunName ?? 'MG only')}</div></button>`).join('');
         const t = TANKS.find((x) => x.id === vehicle)!;
@@ -837,6 +850,7 @@ export class Ui {
       el.querySelectorAll<HTMLButtonElement>('[data-c]').forEach((x) => x.addEventListener('click', () => { cls = Number(x.dataset.c) as InfantryClass; render(); }));
       el.querySelectorAll<HTMLButtonElement>('[data-v]').forEach((x) => x.addEventListener('click', () => { vehicle = x.dataset.v; render(); }));
       el.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => x.addEventListener('click', () => { airStart = x.dataset.a === '1'; render(); }));
+      el.querySelectorAll<HTMLButtonElement>('[data-tv]').forEach((x) => x.addEventListener('click', () => { vehicle = x.dataset.tv || undefined; render(); }));
       const bindSpawns = (): void => {
         el.querySelectorAll<HTMLButtonElement>('[data-sp]').forEach((x) => x.addEventListener('click', () => {
           if (x.classList.contains('disabled')) return;

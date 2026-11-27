@@ -298,3 +298,8 @@ table.binds td, table.binds th { padding: 3px 8px; }
 @media (max-width: 700px) { .year { grid-template-columns: 1fr; } .year .yr { border: 0; position: static; } }
 .bcard .row { gap: 6px; }
 .bcard .btn { padding: 5px 12px; font-size: 13px; min-width: 0; }
+/* deploy screen: transport choice */
+.cards.transport { grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+.cards.transport .card { padding: 8px 10px; }
+.cards.transport .card .k { font-size: 14px; letter-spacing: 0.04em; }
+.cards.transport .card .s { font-size: 11px; }

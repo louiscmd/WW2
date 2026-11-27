@@ -1,10 +1,11 @@
-// Soft-skinned wheeled vehicles of 1939: trucks, staff cars and motorcycles with sidecars.
+// Soft-skinned wheeled vehicles of 1939: lorries, staff and light cars, motorcycles (solo and with
+// sidecar) and army bicycles.
 // Pure simulation (no rendering): specifications, a longitudinal/steering drive model with surface
 // grip and rolling resistance, fuel use, and component damage. Figures are approximate public
 // values; drag is derived so that each vehicle reaches its historical road speed on a level road.
 import { Faction } from './ballistics';
 
-export type WheeledKind = 'truck' | 'car' | 'motorcycle';
+export type WheeledKind = 'truck' | 'car' | 'motorcycle' | 'bicycle';
 
 export interface SeatDef {
   name: string;
@@ -35,6 +36,12 @@ export interface WheeledSpec {
   seats: SeatDef[];
   /** Infantry carried in the back (AI convoys dismount them under fire). */
   cargoSeats: number;
+  /** Motorcycles: with a sidecar on the right. */
+  sidecar?: boolean;
+  /** Lorries: number of axles (3 = six-wheeler with a rear tandem). */
+  axles?: number;
+  /** Rear tandem axle spacing, m. */
+  tandem?: number;
   color: number;
   note: string;
 }
@@ -42,11 +49,22 @@ export interface WheeledSpec {
 const PL = Faction.Poland;
 const DE = Faction.Germany;
 
+/** Bench seats along both sides of a lorry bed, for players riding in the back. */
+function benches(n: number, y: number, x: number, z0: number, z1: number): SeatDef[] {
+  const out: SeatDef[] = [];
+  const per = Math.ceil(n / 2);
+  for (let i = 0; i < per; i++) {
+    const z = z0 + ((z1 - z0) * (i + 0.5)) / per;
+    out.push({ name: `Bed, left ${i + 1}`, pos: [-x, y, z] }, { name: `Bed, right ${i + 1}`, pos: [x, y, z] });
+  }
+  return out.slice(0, n);
+}
+
 export const WHEELED: readonly WheeledSpec[] = [
   {
     id: 'pf621', name: 'Polski Fiat 621 L', side: PL, kind: 'truck', massKg: 4300, powerKw: 34, maxRoadKmh: 60,
     length: 6.0, width: 2.1, height: 2.6, wheelbase: 3.6, wheelR: 0.45, turnRadius: 8.5, fuelL: 75, litresPer100: 25,
-    seats: [{ name: 'Driver', pos: [-0.45, 1.25, -1.6], driver: true }, { name: 'Co-driver', pos: [0.45, 1.25, -1.6] }, { name: 'Cargo bed', pos: [0, 1.4, 0.9] }],
+    seats: [{ name: 'Driver', pos: [-0.45, 1.25, -1.6], driver: true }, { name: 'Co-driver', pos: [0.45, 1.25, -1.6] }, ...benches(8, 1.45, 0.72, 0.0, 2.7)],
     cargoSeats: 12, color: 0x55573c,
     note: 'Licence-built 2.5-tonne lorry, the standard Polish Army truck of 1939.',
   },
@@ -61,13 +79,13 @@ export const WHEELED: readonly WheeledSpec[] = [
     id: 'sokol1000', name: 'Sokół 1000 M111 with sidecar', side: PL, kind: 'motorcycle', massKg: 520, powerKw: 16, maxRoadKmh: 100,
     length: 2.3, width: 1.6, height: 1.1, wheelbase: 1.45, wheelR: 0.33, turnRadius: 4.0, fuelL: 16, litresPer100: 6,
     seats: [{ name: 'Rider', pos: [-0.25, 0.85, 0.05], driver: true }, { name: 'Sidecar', pos: [0.5, 0.55, 0.1] }],
-    cargoSeats: 0, color: 0x4f5238,
+    cargoSeats: 0, color: 0x4f5238, sidecar: true,
     note: 'Polish 1000 cc motorcycle (CWS Warsaw), used with a sidecar by reconnaissance units.',
   },
   {
     id: 'opelblitz', name: 'Opel Blitz 3.6-36S', side: DE, kind: 'truck', massKg: 5200, powerKw: 55, maxRoadKmh: 85,
     length: 6.0, width: 2.25, height: 2.7, wheelbase: 3.6, wheelR: 0.48, turnRadius: 8.0, fuelL: 82, litresPer100: 26,
-    seats: [{ name: 'Driver', pos: [-0.45, 1.3, -1.6], driver: true }, { name: 'Co-driver', pos: [0.45, 1.3, -1.6] }, { name: 'Cargo bed', pos: [0, 1.45, 0.9] }],
+    seats: [{ name: 'Driver', pos: [-0.45, 1.3, -1.6], driver: true }, { name: 'Co-driver', pos: [0.45, 1.3, -1.6] }, ...benches(8, 1.5, 0.78, 0.0, 2.7)],
     cargoSeats: 14, color: 0x4b4f4c,
     note: 'Three-tonne lorry, the most common German army truck.',
   },
@@ -82,10 +100,61 @@ export const WHEELED: readonly WheeledSpec[] = [
     id: 'bmwr12', name: 'BMW R 12 with sidecar', side: DE, kind: 'motorcycle', massKg: 560, powerKw: 13.5, maxRoadKmh: 85,
     length: 2.3, width: 1.6, height: 1.1, wheelbase: 1.4, wheelR: 0.33, turnRadius: 4.0, fuelL: 14, litresPer100: 6,
     seats: [{ name: 'Rider', pos: [-0.25, 0.85, 0.05], driver: true }, { name: 'Sidecar', pos: [0.5, 0.55, 0.1] }],
-    cargoSeats: 0, color: 0x4b4f4c,
+    cargoSeats: 0, color: 0x4b4f4c, sidecar: true,
     note: 'Sidecar combination of the motorcycle reconnaissance troops.',
   },
+  // ---- Light vehicles and bicycles ----
+  {
+    id: 'rower_pl', name: 'Rower wojskowy (army bicycle)', side: PL, kind: 'bicycle', massKg: 110, powerKw: 0.32, maxRoadKmh: 24,
+    length: 1.8, width: 0.6, height: 1.1, wheelbase: 1.12, wheelR: 0.35, turnRadius: 2.6, fuelL: 0, litresPer100: 0,
+    seats: [{ name: 'Rider', pos: [0, 0.95, 0.12], driver: true }],
+    cargoSeats: 0, color: 0x3d3f2c,
+    note: 'Polish infantry divisions and cavalry brigades had cyclist companies; a loaded soldier rode at 15-20 km/h on roads.',
+  },
+  {
+    id: 'fahrrad_de', name: 'Truppenfahrrad (army bicycle)', side: DE, kind: 'bicycle', massKg: 112, powerKw: 0.32, maxRoadKmh: 24,
+    length: 1.8, width: 0.6, height: 1.1, wheelbase: 1.12, wheelR: 0.35, turnRadius: 2.6, fuelL: 0, litresPer100: 0,
+    seats: [{ name: 'Rider', pos: [0, 0.95, 0.12], driver: true }],
+    cargoSeats: 0, color: 0x2f3230,
+    note: 'Bicycle squadrons carried German divisional reconnaissance in 1939; bicycles stayed in use throughout the war.',
+  },
+  {
+    id: 'sokol600', name: 'Sokół 600 RT M211', side: PL, kind: 'motorcycle', massKg: 270, powerKw: 11, maxRoadKmh: 105,
+    length: 2.1, width: 0.8, height: 1.1, wheelbase: 1.4, wheelR: 0.33, turnRadius: 3.0, fuelL: 13, litresPer100: 5,
+    seats: [{ name: 'Rider', pos: [0, 0.85, 0.05], driver: true }, { name: 'Pillion', pos: [0, 0.9, 0.42] }],
+    cargoSeats: 0, color: 0x4f5238,
+    note: 'Polish 600 cc solo motorcycle built by PZInż from 1935, used for liaison and dispatch riding.',
+  },
+  {
+    id: 'dkwnz350', name: 'DKW NZ 350', side: DE, kind: 'motorcycle', massKg: 250, powerKw: 13, maxRoadKmh: 100,
+    length: 2.1, width: 0.8, height: 1.05, wheelbase: 1.37, wheelR: 0.33, turnRadius: 3.0, fuelL: 12, litresPer100: 4.5,
+    seats: [{ name: 'Rider', pos: [0, 0.85, 0.05], driver: true }, { name: 'Pillion', pos: [0, 0.9, 0.42] }],
+    cargoSeats: 0, color: 0x4b4f4c,
+    note: 'Two-stroke 350 cc solo motorcycle, the most common German army solo machine from 1938.',
+  },
+  {
+    id: 'stoewer_r180', name: 'Stoewer R 180 (light standard car)', side: DE, kind: 'car', massKg: 1800, powerKw: 37, maxRoadKmh: 75,
+    length: 3.6, width: 1.57, height: 1.7, wheelbase: 2.4, wheelR: 0.36, turnRadius: 5.0, fuelL: 50, litresPer100: 18,
+    seats: [{ name: 'Driver', pos: [-0.33, 0.85, -0.2], driver: true }, { name: 'Passenger', pos: [0.33, 0.85, -0.2] }, { name: 'Rear left', pos: [-0.33, 0.9, 0.65] }, { name: 'Rear right', pos: [0.33, 0.9, 0.65] }],
+    cargoSeats: 0, color: 0x4b4f4c,
+    note: 'Four-wheel-drive, four-wheel-steer light car of the Wehrmacht standard vehicle programme (1936-40).',
+  },
+  {
+    id: 'henschel33', name: 'Henschel 33 D1 (six-wheeler)', side: DE, kind: 'truck', massKg: 6500, powerKw: 74, maxRoadKmh: 60,
+    length: 7.4, width: 2.25, height: 2.9, wheelbase: 3.65, wheelR: 0.5, turnRadius: 9.5, fuelL: 130, litresPer100: 35,
+    seats: [{ name: 'Driver', pos: [-0.45, 1.4, -2.3], driver: true }, { name: 'Co-driver', pos: [0.45, 1.4, -2.3] }, ...benches(12, 1.6, 0.8, -0.6, 3.2)],
+    cargoSeats: 18, color: 0x4b4f4c, axles: 3, tandem: 1.1,
+    note: 'Three-tonne six-wheeled lorry with twin rear axles; carried a rifle section with its kit across rough ground.',
+  },
 ];
+
+/** Vehicles a soldier can take from a spawn point of this kind (the main base has the full motor pool). */
+export function spawnVehicles(side: Faction, kind: 'base' | 'staging' | 'forward'): string[] {
+  const pl = side === PL;
+  const light = pl ? ['rower_pl', 'sokol600', 'sokol1000'] : ['fahrrad_de', 'dkwnz350', 'bmwr12'];
+  if (kind === 'forward') return light;
+  return [...light, ...(pl ? ['pf508', 'pf621'] : ['stoewer_r180', 'horch901', 'opelblitz', 'henschel33'])];
+}
 
 export const findWheeled = (id: string): WheeledSpec => {
   const s = WHEELED.find((v) => v.id === id);
@@ -106,11 +175,14 @@ export const GROUND: Record<GroundKind, { crr: number; grip: number }> = {
 
 const G = 9.81;
 const DRIVETRAIN = 0.85;
+/** Highest speed a driver holds on rough ground, m/s (no limit on roads). */
+const ROUGH_CAP: Record<GroundKind, number> = { road: 99, field: 55 / 3.6, forest: 30 / 3.6, sand: 35 / 3.6, mud: 25 / 3.6 };
 
 /** Aerodynamic drag factor (N per (m/s)^2) giving the historical top speed on a level road. */
 export function dragFactor(s: WheeledSpec): number {
   const v = s.maxRoadKmh / 3.6;
-  return Math.max(0.1, (s.powerKw * 1000 * DRIVETRAIN / v - GROUND.road.crr * s.massKg * G) / (v * v));
+  const crr = GROUND.road.crr * (s.kind === 'bicycle' ? 0.35 : 1);
+  return Math.max(0.1, (s.powerKw * 1000 * DRIVETRAIN / v - crr * s.massKg * G) / (v * v));
 }
 
 export interface WheeledDamage {
@@ -157,19 +229,25 @@ export function stepWheeled(s: WheeledSpec, d: WheeledDrive, dmg: WheeledDamage,
   const gr = GROUND[ground];
   const flat = dmg.tyres.filter((t) => t <= 0).length;
   const grip = gr.grip * (1 - flat * 0.12);
-  const crr = gr.crr + flat * 0.05;
+  // narrow, hard bicycle tyres roll far more easily than lorry tyres on the same ground
+  const crr = (s.kind === 'bicycle' ? gr.crr * 0.35 : gr.crr) + flat * 0.05;
   const m = s.massKg;
   const v = d.speed;
-  const running = d.engineOn && dmg.engine > 0 && d.fuel > 0;
+  const pedal = s.kind === 'bicycle';
+  const running = pedal || (d.engineOn && dmg.engine > 0 && d.fuel > 0);
   // Engine: constant power above a low-speed traction limit.
   let drive = 0;
   if (running && inp.throttle !== 0) {
     const p = s.powerKw * 1000 * DRIVETRAIN * (0.35 + 0.65 * dmg.engine);
-    const tractionLimit = grip * m * G * (s.kind === 'motorcycle' ? 0.55 : 0.5);
+    const tractionLimit = grip * m * G * (s.kind === 'motorcycle' || pedal ? 0.55 : 0.5);
     const reversing = inp.throttle < 0;
     if (reversing && v > 0.5) drive = 0; // must stop before reversing (brake below)
     else {
-      const f = Math.min(p / Math.max(Math.abs(v), 2.5), tractionLimit) * Math.abs(inp.throttle);
+      // a rider standing on the pedals pushes harder than his sustained power at walking pace
+      const push = pedal ? Math.max(0, 170 * (1 - Math.abs(v) / 2.5)) : 0;
+      // rough ground: beyond what the suspension (or the rider) can take, the driver backs off
+      const cap = ROUGH_CAP[ground];
+      const f = Math.abs(v) > cap ? 0 : Math.min(Math.max(p / Math.max(Math.abs(v), 2.5), push), tractionLimit) * Math.abs(inp.throttle);
       drive = reversing ? -Math.min(f, tractionLimit * 0.6) : f;
       if (reversing && v < -15 / 3.6) drive = 0; // reverse gear top speed
     }
@@ -196,10 +274,10 @@ export function stepWheeled(s: WheeledSpec, d: WheeledDrive, dmg: WheeledDamage,
   d.sliding = lat > grip * G;
   if (d.sliding) yawRate *= (grip * G) / lat;
   // A flat front tyre pulls to its side.
-  if (s.kind !== 'motorcycle') yawRate += ((dmg.tyres[0] <= 0 ? 1 : 0) - (dmg.tyres[1] <= 0 ? 1 : 0)) * 0.04 * Math.min(1, Math.abs(nv) / 5);
+  if (s.kind !== 'motorcycle' && s.kind !== 'bicycle') yawRate += ((dmg.tyres[0] <= 0 ? 1 : 0) - (dmg.tyres[1] <= 0 ? 1 : 0)) * 0.04 * Math.min(1, Math.abs(nv) / 5);
   d.yawRate = yawRate;
   // Fuel: proportional to work done plus idle; leaks from a holed tank.
-  if (running) {
+  if (running && !pedal) {
     const work = Math.max(0, drive * nv); // W
     const litresPerJ = s.litresPer100 / 100000 / ((dragFactor(s) * 15 * 15 + GROUND.road.crr * m * G) * 1); // calibrated at ~54 km/h
     d.fuel -= (work * litresPerJ + 0.0004 * s.powerKw / 30) * dt;

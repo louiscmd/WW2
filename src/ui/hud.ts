@@ -204,17 +204,21 @@ export class Hud {
     const kmh = Math.abs(v.drive.speed * 3.6);
     this.text(`${kmh.toFixed(0)}`, x, y0 + 48, 30, INK, 'left', true);
     this.text(`km/h${v.drive.speed < -0.3 ? '  REVERSE' : ''}`, x + 62, y0 + 54, 12, DIM);
-    this.text('FUEL', x, y0 + 80, 11, DIM);
-    this.bar(x + 44, y0 + 75, 150, 9, v.fuelFraction, v.fuelFraction < 0.15 ? RED : '#b9b08f');
-    this.text(`${v.drive.fuel.toFixed(0)} l${d.fuelLeak > 0 ? '  LEAKING' : ''}`, x + 202, y0 + 80, 11, d.fuelLeak > 0 ? RED : DIM);
-    const eng = d.engine <= 0 ? 'WRECKED' : !v.drive.engineOn ? 'OFF' : d.engine < 0.5 ? 'DAMAGED' : 'RUNNING';
-    this.text(`ENGINE ${eng}`, x, y0 + 98, 11, d.engine < 0.5 ? RED : DIM, 'left', true);
+    if (v.spec.kind === 'bicycle') {
+      this.text('PEDALLING', x, y0 + 80, 11, DIM, 'left', true);
+    } else {
+      this.text('FUEL', x, y0 + 80, 11, DIM);
+      this.bar(x + 44, y0 + 75, 150, 9, v.fuelFraction, v.fuelFraction < 0.15 ? RED : '#b9b08f');
+      this.text(`${v.drive.fuel.toFixed(0)} l${d.fuelLeak > 0 ? '  LEAKING' : ''}`, x + 202, y0 + 80, 11, d.fuelLeak > 0 ? RED : DIM);
+      const eng = d.engine <= 0 ? 'WRECKED' : !v.drive.engineOn ? 'OFF' : d.engine < 0.5 ? 'DAMAGED' : 'RUNNING';
+      this.text(`ENGINE ${eng}`, x, y0 + 98, 11, d.engine < 0.5 ? RED : DIM, 'left', true);
+    }
     // Tyres
-    const tyres = v.spec.kind === 'motorcycle' ? [0, 2] : [0, 1, 2, 3];
+    const tyres = v.spec.kind === 'motorcycle' || v.spec.kind === 'bicycle' ? [0, 2] : [0, 1, 2, 3];
     // Tyre diagram, front at the top: red = flat.
     for (const i of tyres) {
       g.fillStyle = d.tyres[i] > 0 ? 'rgba(185,176,143,0.9)' : RED;
-      g.fillRect(x + 150 + (v.spec.kind === 'motorcycle' ? 7 : (i % 2) * 14), y0 + 90 + Math.floor(i / 2) * 14, 8, 11);
+      g.fillRect(x + 150 + (v.spec.kind === 'motorcycle' || v.spec.kind === 'bicycle' ? 7 : (i % 2) * 14), y0 + 90 + Math.floor(i / 2) * 14, 8, 11);
     }
     this.text('TYRES', x + 186, y0 + 98, 11, DIM);
     this.bar(x, y0 + 112, 194, 6, Math.max(0, d.body), d.body < 0.35 ? RED : '#8c8770');

@@ -13,6 +13,7 @@ import { mat, PALETTE } from '../world/assets';
 import type { Soldier } from './soldier';
 import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
 import { HitBox, rayBoxes } from './vehicleUtil';
+import { vehicleModel } from '../world/models';
 
 let nextId = 40000;
 
@@ -59,6 +60,8 @@ export class WheeledVehicle implements Combatant {
   private readonly wheels: Object3D[] = [];
   private readonly steerWheels: Object3D[] = [];
   private readonly figures: (Object3D | null)[] = [];
+  /** Bicycle cranks (turn with the rear wheel). */
+  private crank: Object3D | null = null;
   private readonly rng = new Rng(Math.floor(Math.random() * 1e6));
   private burning = false;
   private engineWasOn = false;
@@ -163,18 +166,20 @@ export class WheeledVehicle implements Combatant {
         { zone: 'fuel', c: new Vector3(0, R + 0.35, L / 2 - 0.4), h: new Vector3(0.4, 0.18, 0.22) },
       );
     } else {
-      // Motorcycle (left) and sidecar (right)
-      const bx = -0.25;
+      // Motorcycle (left) and sidecar (right); solo motorcycles and bicycles on the centre line
+      const solo = !s.sidecar;
+      const bx = solo ? 0 : -0.25;
       box(0.12, 0.12, s.wheelbase * 0.9, dark, bx, R + 0.25, 0);
       box(0.22, 0.25, 0.4, dark, bx, R + 0.2, 0.0); // engine
       box(0.2, 0.16, 0.42, paint, bx, R + 0.5, -0.18); // tank
       box(0.2, 0.06, 0.3, dark, bx, R + 0.55, 0.22); // saddle
       box(0.6, 0.04, 0.04, chrome, bx, R + 0.75, -0.55); // handlebar
       box(0.05, 0.5, 0.05, chrome, bx, R + 0.45, -s.wheelbase / 2 + 0.05).rotation.x = 0.35;
-      const tub = box(0.55, 0.45, 1.45, paint, 0.5, 0.45, 0.1);
-      tub.scale.set(1, 1, 1);
-      box(0.6, 0.06, 0.25, paint, 0.5, 0.67, -0.55);
-      box(0.08, 0.08, 0.9, dark, 0.2, 0.3, 0.1); // sidecar frame
+      if (!solo) {
+        box(0.55, 0.45, 1.45, paint, 0.5, 0.45, 0.1);
+        box(0.6, 0.06, 0.25, paint, 0.5, 0.67, -0.55);
+        box(0.08, 0.08, 0.9, dark, 0.2, 0.3, 0.1); // sidecar frame
+      }
       const pivotF = new Object3D();
       pivotF.position.set(bx, R, -s.wheelbase / 2);
       const wf = new Mesh(wheel(R, 0.1), tyre);
@@ -186,19 +191,25 @@ export class WheeledVehicle implements Combatant {
       wr.position.set(bx, R, s.wheelbase / 2);
       this.model.add(wr);
       this.wheels.push(wr);
-      const ws = new Mesh(wheel(R * 0.95, 0.1), tyre);
-      ws.position.set(0.82, R * 0.95, 0.25);
-      this.model.add(ws);
-      this.wheels.push(ws);
-      this.boxes.push(
-        { zone: 'engine', c: new Vector3(bx, R + 0.2, 0), h: new Vector3(0.14, 0.15, 0.25) },
-        { zone: 'fuel', c: new Vector3(bx, R + 0.5, -0.18), h: new Vector3(0.11, 0.09, 0.22) },
-        { zone: 'cab', c: new Vector3(0.5, 0.45, 0.1), h: new Vector3(0.3, 0.25, 0.75) },
-      );
+      if (!solo) {
+        const ws = new Mesh(wheel(R * 0.95, 0.1), tyre);
+        ws.position.set(0.82, R * 0.95, 0.25);
+        this.model.add(ws);
+        this.wheels.push(ws);
+      }
+      if (s.kind === 'bicycle') {
+        this.boxes.push({ zone: 'cab', c: new Vector3(0, R + 0.25, 0), h: new Vector3(0.05, 0.3, 0.5) });
+      } else {
+        this.boxes.push(
+          { zone: 'engine', c: new Vector3(bx, R + 0.2, 0), h: new Vector3(0.14, 0.15, 0.25) },
+          { zone: 'fuel', c: new Vector3(bx, R + 0.5, -0.18), h: new Vector3(0.11, 0.09, 0.22) },
+        );
+        if (!solo) this.boxes.push({ zone: 'cab', c: new Vector3(0.5, 0.45, 0.1), h: new Vector3(0.3, 0.25, 0.75) });
+      }
     }
     // Tyres as hit zones
     const tz = (i: number): number => (i < 2 ? zf : zr);
-    if (s.kind === 'motorcycle') {
+    if (s.kind === 'motorcycle' || s.kind === 'bicycle') {
       this.boxes.push({ zone: 'tyre0', c: new Vector3(-0.25, R, -s.wheelbase / 2), h: new Vector3(0.06, R, R) });
       this.boxes.push({ zone: 'tyre2', c: new Vector3(-0.25, R, s.wheelbase / 2), h: new Vector3(0.06, R, R) });
     } else {
@@ -227,6 +238,43 @@ export class WheeledVehicle implements Combatant {
       f.visible = false;
       this.model.add(f);
       this.figures.push(f);
+    }
+    this.useAuthoredModel();
+  }
+
+  /**
+   * Replaces the simple box body with the Blender model when it is loaded. Hit zones, seats and
+   * figures stay as defined above (they follow the specification's dimensions).
+   */
+  private useAuthoredModel(): void {
+    const vm = vehicleModel(this.spec.id);
+    if (!vm) return;
+    for (const c of [...this.model.children]) if (!this.figures.includes(c)) this.model.remove(c);
+    this.wheels.length = 0;
+    this.steerWheels.length = 0;
+    for (const o of vm.body) this.model.add(o);
+    for (const w of vm.wheels) {
+      if (!w.front) {
+        this.model.add(w.obj);
+        this.wheels.push(w.obj);
+        continue;
+      }
+      // front wheels turn about a vertical axis through the hub; the wheel spins inside the pivot
+      const pivot = new Object3D();
+      pivot.position.copy(w.obj.position);
+      w.obj.position.set(0, 0, 0);
+      pivot.add(w.obj);
+      if (vm.steer && w.obj.name === 'wheel_f') {
+        vm.steer.position.set(0, 0, 0);
+        pivot.add(vm.steer);
+      }
+      this.model.add(pivot);
+      this.wheels.push(w.obj);
+      this.steerWheels.push(pivot);
+    }
+    if (vm.crank) {
+      this.model.add(vm.crank);
+      this.crank = vm.crank;
     }
   }
 
@@ -262,7 +310,7 @@ export class WheeledVehicle implements Combatant {
   }
 
   get fuelFraction(): number {
-    return this.drive.fuel / this.spec.fuelL;
+    return this.spec.fuelL > 0 ? this.drive.fuel / this.spec.fuelL : 1;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -352,6 +400,7 @@ export class WheeledVehicle implements Combatant {
     // Wheels
     const spin = (this.drive.speed * dt) / this.spec.wheelR;
     for (const w of this.wheels) w.rotation.x -= spin;
+    if (this.crank) this.crank.rotation.x -= spin / 2.6; // chain ring about 2.6 times the rear sprocket
     for (const p of this.steerWheels) p.rotation.y = this.drive.wheel;
     this.syncModel();
   }

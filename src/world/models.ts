@@ -112,3 +112,64 @@ export function weaponModel(id: string): WeaponModel | null {
   cache.set(id, wm);
   return wm;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Vehicles (tools/blender/vehicles.py): body groups, wheels that spin about their local X, the
+// handlebars/fork of two-wheelers ("steer") and bicycle cranks ("crank").
+// ---------------------------------------------------------------------------------------------
+const VEHICLE_IDS = ['pf621', 'opelblitz', 'henschel33', 'pf508', 'horch901', 'stoewer_r180', 'sokol1000', 'bmwr12', 'sokol600', 'dkwnz350', 'rower_pl', 'fahrrad_de'];
+const vehicleScenes = new Map<string, Group>();
+let vehiclesLoading: Promise<void> | null = null;
+
+/** Loads the vehicle models (in the background at start; battles wait for them). */
+export function loadVehicleModels(): Promise<void> {
+  if (vehiclesLoading) return vehiclesLoading;
+  const loader = new GLTFLoader();
+  vehiclesLoading = Promise.all(VEHICLE_IDS.map((id) => loader.loadAsync(`/models/vehicles/${id}.glb`).then((g) => {
+    g.scene.traverse((o) => {
+      const m = (o as Mesh).material as MeshStandardMaterial | undefined;
+      if (!m || !m.isMeshStandardMaterial) return;
+      for (const t of [m.map, m.normalMap, m.roughnessMap] as (Texture | null)[]) if (t) t.anisotropy = 4;
+      if (m.name.startsWith('glass')) {
+        m.transparent = true;
+        m.opacity = 0.3;
+        m.depthWrite = false;
+      }
+    });
+    vehicleScenes.set(id, g.scene);
+  }).catch((e) => console.warn('vehicle model failed', id, e)))).then(() => undefined);
+  return vehiclesLoading;
+}
+
+export interface VehicleModel {
+  /** Static parts (body, chassis, bed, trim). */
+  body: Object3D[];
+  /** Wheels: spinning parts with their hub position; `front` ones steer. */
+  wheels: { obj: Object3D; front: boolean }[];
+  /** Fork and handlebars of a two-wheeler (positioned at the front hub). */
+  steer: Object3D | null;
+  /** Bicycle cranks (positioned at the bottom bracket). */
+  crank: Object3D | null;
+}
+
+/** A fresh instance of a vehicle model (geometry and materials shared), or null if not loaded. */
+export function vehicleModel(id: string): VehicleModel | null {
+  const src = vehicleScenes.get(id);
+  if (!src) return null;
+  const out: VehicleModel = { body: [], wheels: [], steer: null, crank: null };
+  for (const c of src.children) {
+    const o = c.clone(true);
+    o.traverse((m) => {
+      if ((m as Mesh).isMesh) {
+        m.castShadow = true;
+        m.receiveShadow = true;
+      }
+    });
+    if (o.name.endsWith('_lod1')) continue;
+    if (o.name.startsWith('wheel_')) out.wheels.push({ obj: o, front: /^wheel_(f|fl|fr)$/.test(o.name) });
+    else if (o.name === 'steer') out.steer = o;
+    else if (o.name === 'crank') out.crank = o;
+    else out.body.push(o);
+  }
+  return out;
+}

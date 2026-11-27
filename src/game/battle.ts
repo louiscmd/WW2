@@ -32,7 +32,7 @@ import { SupplyCrate } from '../entities/crate';
 import { GroundItem } from '../entities/groundItem';
 import { takeOne, type Stack } from '../sim/items';
 import { WheeledVehicle } from '../entities/vehicle';
-import { findWheeled } from '../sim/vehicles';
+import { findWheeled, spawnVehicles, WHEELED } from '../sim/vehicles';
 import { ConvoyAI } from '../ai/convoyAI';
 import { BZURA, WESTERPLATTE, Vec2 } from '../sim/terrain';
 import { ScenarioDef, SpawnDef } from './scenarios';
@@ -871,12 +871,35 @@ export class Battle implements BattleContext {
       }
     }
     this.stopEngine();
+    // Transport from the spawn point's motor pool: the soldier starts at the wheel (or on the saddle).
+    if (sc.mode === 'infantry' && choice.vehicle && WHEELED.some((w) => w.id === choice.vehicle)) {
+      const sp = this.spawns.find((x) => x.def.id === choice.spawnId);
+      const kind = !sp || sp.def.kind === 'base' || sp.def.kind === 'staging' || sp.def.kind === 'airfield' ? 'base' : 'forward';
+      if (spawnVehicles(choice.faction, kind).includes(choice.vehicle)) {
+        this.clearAbandoned();
+        const target = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
+        const v = this.spawnVehicle(choice.faction, choice.vehicle, s.pos.x + 3, s.pos.z + 3, this.faceToward(s.pos, target));
+        v.tag = 'requested';
+        s.pos.copy(v.pos);
+        this.boardVehicle(v, v.driverSeat);
+      }
+    }
+  }
+
+  /** Keeps at most a few requested vehicles standing empty on the map (the oldest go first). */
+  private clearAbandoned(): void {
+    const empty = this.vehicles.filter((v) => v.tag === 'requested' && v.alive && v.seats.every((o) => o === null || o === false));
+    for (const v of empty.slice(0, Math.max(0, empty.length - 5))) {
+      this.world.scene.remove(v.model);
+      this.vehicles.splice(this.vehicles.indexOf(v), 1);
+    }
   }
 
   startEngine(kind: 'aircraft' | 'tank' | 'vehicle'): void {
     this.stopEngine();
     const owner = kind === 'aircraft' ? this.playerAircraft : kind === 'tank' ? this.playerTank : this.playerVehicle;
     if (!owner) return;
+    if (kind === 'vehicle' && this.playerVehicle!.spec.kind === 'bicycle') return; // pedal power: no engine
     const radial = kind === 'aircraft' && (this.playerAircraft!.spec.id.startsWith('pzl') || this.playerAircraft!.spec.id === 'do17z');
     this.engine = audio.engine(kind === 'tank' || (kind === 'vehicle' && this.playerVehicle!.spec.kind === 'truck') ? 'tank' : radial ? 'radial' : 'inline');
     this.engineOwner = owner;

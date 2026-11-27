@@ -445,3 +445,80 @@ export function markCompleted(id: string): void {
 }
 
 export const findMission = (id: string): CampaignMission | undefined => MISSIONS.find((m) => m.id === id);
+
+// ---------------------------------------------------------------------------------------------
+// Battle Mode versions of the story maps: the same terrain, positions and objectives, playable
+// from either side against AI (and online), without the story characters' radio lines.
+// ---------------------------------------------------------------------------------------------
+const AMBIENT = /-(shell|smoke|guns|art|distant|mortars)$/;
+
+function asBattle(missionId: string, over: Partial<ScenarioDef> & { id: string; title: string; subtitle: string; briefing: Record<number, string> }): ScenarioDef {
+  const sc = findMission(missionId)!.scenario;
+  return {
+    ...sc,
+    playable: [PL, DE],
+    campaign: undefined,
+    extraEvents: (sc.extraEvents ?? []).filter((e) => AMBIENT.test(e.id)),
+    ...over,
+  };
+}
+
+const raid = (id: string, at: number, x: number, z: number, text: string): ScriptedEvent => ({
+  id, at, run: (b) => {
+    b.say('Radio', text);
+    b.airRaid(DE, 'ju87b1', 3, new Vector3(x, 0, z), 420);
+  },
+});
+
+/** Story maps playable in Battle Mode (Infantry). */
+export function battleModeScenarios(): ScenarioDef[] {
+  return [
+    asBattle('first-day', {
+      id: 'battle-railway-town', title: 'The Railway Town', subtitle: 'Border battle for a railway junction',
+      historical: 'On 1 September 1939 German forces attacked along the whole border and the Luftwaffe bombed railways and towns behind it. The town is fictional.',
+      briefing: {
+        [PL]: 'Hold the west end of the town, the church square and the railway station. Fight from the houses: walls stop rifle bullets, windows do not.',
+        [DE]: 'Take the town from the west: the first houses, the church square, then the railway station. Dive bombers will hit the station before you arrive.',
+      },
+      extraEvents: [
+        raid('bt-raid-1', 25, T.x + 40, T.z + 420, 'Dive bombers over the station!'),
+        raid('bt-raid-2', 380, T.x, T.z + 30, 'Stukas over the church square!'),
+        ...(findMission('first-day')!.scenario.extraEvents ?? []).filter((e) => AMBIENT.test(e.id)),
+      ],
+    }),
+    asBattle('bzura', {
+      id: 'battle-bzura-crossing', title: 'Bzura: Across the River', subtitle: 'Infantry assault on the bridge and the village',
+      historical: 'The Polish counter-offensive on the Bzura (9-22 September 1939) was the largest battle of the campaign. Bridge and village are fictional.',
+      briefing: {
+        [PL]: 'Cross the Bzura bridge behind the artillery and take the village. Move by bounds along the hedges; the river meadows are covered by machine guns.',
+        [DE]: 'Polish infantry is attacking across the Bzura. Hold the bridge and the village. Sandbags and houses are your cover; the open meadows are theirs to cross.',
+      },
+      extraEvents: [
+        {
+          id: 'bt-art', at: 3, run: (b) => {
+            b.say('Radio', 'Polish artillery on the bridge and the village!');
+            barrage(b, { x: B.bridge.x, z: B.bridge.z + 60 }, 60, 6, 10, null, 18);
+            barrage(b, B.village, 70, 6, 10, null, 24);
+          },
+        },
+        ...(findMission('bzura')!.scenario.extraEvents ?? []).filter((e) => AMBIENT.test(e.id)),
+      ],
+    }),
+    asBattle('warsaw', {
+      id: 'battle-warsaw', title: 'Warsaw Barricades', subtitle: 'Street fighting in the western districts',
+      historical: 'In September 1939 German attacks into the western districts of Warsaw were beaten back at barricades; the city capitulated on 28 September. The street plan is fictional.',
+      briefing: {
+        [PL]: 'Hold the avenue barricade, the square and the tram depot. Use the cellars and upper floors; let the tanks come into the streets where they cannot see.',
+        [DE]: 'Break through the barricade on the avenue, then take the square and the tram depot. Keep the infantry close to the tanks.',
+      },
+    }),
+    asBattle('kock', {
+      id: 'battle-last-resistance', title: 'Last Resistance', subtitle: 'Holding the village to the end',
+      historical: 'The last battle of the campaign was fought near Kock from 2 to 5 October 1939. The village and the bridge here are fictional.',
+      briefing: {
+        [PL]: 'Hold the bridgehead and the village against the German attack from the north for as long as you can.',
+        [DE]: 'Clear the last Polish group from the bridge and the village. Expect a stubborn defence in the houses and the manor.',
+      },
+    }),
+  ];
+}

@@ -10,11 +10,11 @@ import { Battle, DeployChoice } from './game/battle';
 import { PlayerController } from './game/player';
 import { ScenarioDef, SCENARIOS } from './game/scenarios';
 import { Hud } from './ui/hud';
-import { Ui } from './ui/menus';
+import { Ui, allScenarios } from './ui/menus';
 import type { SupplyCrate } from './entities/crate';
 import { TacticalMap } from './ui/tacticalMap';
 import { account, configured, initAccount } from './online/account';
-import { loadModels } from './world/models';
+import { loadModels, loadVehicleModels } from './world/models';
 import { key } from './core/settings';
 
 type State = 'menu' | 'deploy' | 'playing' | 'paused' | 'ended' | 'crate' | 'map';
@@ -100,6 +100,7 @@ class Game {
     this.ui.clear();
     window.setTimeout(async () => {
       await loadModels();
+      await loadVehicleModels();
       this.battle?.dispose();
       this.battle = new Battle(sc, this.renderer);
       this.faction = faction;
@@ -343,4 +344,4 @@ class Game {
 
 const game = new Game();
 // Debug/test hook (used by automated browser checks; harmless for players).
-(window as unknown as { __game: unknown }).__game = { game, SCENARIOS, Faction, audio };
+(window as unknown as { __game: unknown }).__game = { game, SCENARIOS, allScenarios, Faction, audio };

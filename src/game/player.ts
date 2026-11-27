@@ -357,12 +357,13 @@ export class PlayerController {
       if (driver) {
         const thr = input.axis(key('back'), key('forward'));
         // Pressing the throttle with the engine off cranks it.
-        if (thr !== 0 && !v.drive.engineOn && v.damage.engine > 0 && v.drive.fuel > 0) v.drive.engineOn = true;
+        const pedal = v.spec.kind === 'bicycle';
+        if (thr !== 0 && !pedal && !v.drive.engineOn && v.damage.engine > 0 && v.drive.fuel > 0) v.drive.engineOn = true;
         v.input.throttle = thr;
         v.input.steer = input.axis(key('right'), key('left'));
         v.input.brake = input.isDown(key('jump'));
-        if (input.wasPressed(key('engine'))) v.drive.engineOn = !v.drive.engineOn;
-        if (!v.drive.engineOn) this.interactHint = v.damage.engine <= 0 ? 'ENGINE WRECKED' : v.drive.fuel <= 0 ? 'OUT OF FUEL' : `[${keyName('forward')}] or [${keyName('engine')}] start engine`;
+        if (input.wasPressed(key('engine')) && !pedal) v.drive.engineOn = !v.drive.engineOn;
+        if (!v.drive.engineOn && !pedal) this.interactHint = v.damage.engine <= 0 ? 'ENGINE WRECKED' : v.drive.fuel <= 0 ? 'OUT OF FUEL' : `[${keyName('forward')}] or [${keyName('engine')}] start engine`;
       }
       // Change seats with the number keys.
       for (let n = 0; n < v.seats.length && n < 6; n++) {
