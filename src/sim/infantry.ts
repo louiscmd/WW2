@@ -1,0 +1,233 @@
+// Small arms, infantry classes, loadouts and the injury model.
+// Adding a weapon = one WeaponSpec entry; the weapon system, HUD, AI and loadout screen read from here.
+import { clamp01 } from '../core/math';
+import { Faction } from './ballistics';
+
+export type FireMode = 'bolt' | 'single' | 'semi' | 'auto';
+export type WeaponCategory = 'rifle' | 'pistol' | 'smg' | 'lmg' | 'mg' | 'sniper' | 'atRifle' | 'aircraftGun' | 'tankGun';
+
+export interface WeaponSpec {
+  id: string;
+  name: string;
+  side: Faction;
+  category: WeaponCategory;
+  mode: FireMode;
+  munition: string;
+  muzzleVelocity: number;
+  /** Practical cycle rate (bolt cycling for bolt actions). */
+  rpm: number;
+  magazine: number;
+  reserve: number;
+  reloadS: number;
+  recoilPitchDeg: number;
+  recoilYawDeg: number;
+  hipSpreadDeg: number;
+  aimSpreadDeg: number;
+  aimFov: number;
+  weightKg: number;
+  lengthM: number;
+  tracerEvery: number;
+  /** Optional sight magnification (scoped rifles). */
+  scoped?: boolean;
+}
+
+const PL = Faction.Poland;
+const DE = Faction.Germany;
+
+const W = (
+  id: string, name: string, side: Faction, category: WeaponCategory, mode: FireMode, munition: string,
+  muzzleVelocity: number, rpm: number, magazine: number, reserve: number, reloadS: number,
+  recoilPitchDeg: number, recoilYawDeg: number, hipSpreadDeg: number, aimSpreadDeg: number, aimFov: number,
+  weightKg: number, lengthM: number, tracerEvery: number, scoped = false,
+): WeaponSpec => ({ id, name, side, category, mode, munition, muzzleVelocity, rpm, magazine, reserve, reloadS, recoilPitchDeg, recoilYawDeg, hipSpreadDeg, aimSpreadDeg, aimFov, weightKg, lengthM, tracerEvery, scoped });
+
+export const WEAPONS: readonly WeaponSpec[] = [
+  // Poland
+  W('kbk_wz29', 'Karabinek wz. 29', PL, 'rifle', 'bolt', '792_s_pl', 845, 50, 5, 45, 3.2, 3.4, 0.8, 2.2, 0.055, 55, 4.0, 1.1, 0),
+  W('kbk_wz29_scoped', 'Karabinek wz. 29 (scoped)', PL, 'sniper', 'bolt', '792_s_pl', 845, 40, 5, 40, 4.0, 3.6, 0.8, 2.6, 0.035, 15, 4.6, 1.1, 0, true),
+  W('vis_wz35', 'Vis wz. 35', PL, 'pistol', 'semi', '9x19', 345, 240, 8, 24, 2.2, 2.4, 0.9, 1.6, 0.3, 65, 1.0, 0.21, 0),
+  W('rkm_wz28', 'Browning wz. 28 (rkm)', PL, 'lmg', 'auto', '792_s_pl', 853, 600, 20, 140, 3.4, 1.5, 0.7, 3.2, 0.28, 55, 9.0, 1.11, 0),
+  W('kb_ppanc_wz35', 'Karabin ppanc. wz. 35', PL, 'atRifle', 'bolt', '792_ds', 1275, 25, 4, 16, 4.0, 6.5, 1.0, 3.5, 0.08, 50, 9.5, 1.76, 0),
+  W('ckm_wz30', 'ckm wz. 30', PL, 'mg', 'auto', '792_s_pl', 845, 600, 250, 750, 6.0, 0.6, 0.3, 1.0, 0.25, 50, 13.6, 1.22, 4),
+  W('km_wz33', 'KM wz. 33', PL, 'aircraftGun', 'auto', '792_s_pl', 845, 1100, 500, 0, 0, 0, 0, 0.25, 0.25, 50, 11, 1.2, 3),
+  W('km_wz37', 'KM wz. 37 (flexible)', PL, 'aircraftGun', 'auto', '792_s_pl', 845, 1000, 91, 364, 3.0, 0, 0, 0.6, 0.6, 50, 9, 1.15, 3),
+  // Germany
+  W('kar98k', 'Karabiner 98k', DE, 'rifle', 'bolt', '792_ss', 760, 50, 5, 45, 3.2, 3.3, 0.8, 2.2, 0.055, 55, 3.9, 1.11, 0),
+  W('kar98k_zf', 'Karabiner 98k (ZF)', DE, 'sniper', 'bolt', '792_ss', 760, 40, 5, 40, 4.0, 3.5, 0.8, 2.6, 0.035, 15, 4.5, 1.11, 0, true),
+  W('p08', 'Pistole 08', DE, 'pistol', 'semi', '9x19', 350, 240, 8, 24, 2.2, 2.3, 0.9, 1.6, 0.3, 65, 0.9, 0.22, 0),
+  W('mp38', 'MP 38', DE, 'smg', 'auto', '9x19', 400, 500, 32, 160, 2.8, 0.9, 0.5, 2.0, 0.55, 60, 4.2, 0.83, 0),
+  W('mg34', 'MG 34', DE, 'mg', 'auto', '792_ss', 755, 850, 50, 200, 5.0, 1.1, 0.6, 4.0, 0.3, 55, 12.1, 1.22, 4),
+  W('pzb38', 'Panzerbuechse 38', DE, 'atRifle', 'single', '792_p318', 1210, 20, 1, 30, 2.2, 6.0, 1.0, 3.5, 0.08, 50, 16.2, 1.62, 0),
+  W('mg13', 'MG 13 (tank)', DE, 'mg', 'auto', '792_ss', 760, 650, 25, 1500, 3.5, 0.6, 0.3, 1.0, 0.25, 50, 13.3, 1.45, 4),
+  W('mg17', 'MG 17', DE, 'aircraftGun', 'auto', '792_smk', 785, 1200, 500, 0, 0, 0, 0, 0.25, 0.25, 50, 10.2, 1.21, 3),
+  W('mg15', 'MG 15 (flexible)', DE, 'aircraftGun', 'auto', '792_smk', 785, 1000, 75, 375, 3.0, 0, 0, 0.6, 0.6, 50, 8.1, 1.08, 3),
+  W('mg_ff', 'MG FF 20 mm', DE, 'aircraftGun', 'auto', '20_mgff_he', 600, 520, 60, 0, 0, 0, 0, 0.35, 0.35, 50, 26.3, 1.37, 1),
+];
+
+export function findWeapon(id: string): WeaponSpec {
+  const w = WEAPONS.find((x) => x.id === id);
+  if (!w) throw new Error(`Unknown weapon ${id}`);
+  return w;
+}
+
+export const fireInterval = (w: WeaponSpec): number => 60 / w.rpm;
+
+// ---------------------------------------------------------------------------------------------
+// Classes and loadouts
+// ---------------------------------------------------------------------------------------------
+export enum InfantryClass {
+  Rifleman = 0,
+  Medic,
+  MachineGunner,
+  Sniper,
+  Engineer,
+  AntiTank,
+  SquadLeader,
+}
+
+export const INFANTRY_CLASSES: readonly InfantryClass[] = [
+  InfantryClass.Rifleman, InfantryClass.Medic, InfantryClass.MachineGunner, InfantryClass.Sniper,
+  InfantryClass.Engineer, InfantryClass.AntiTank, InfantryClass.SquadLeader,
+];
+
+export const CLASS_NAMES: Record<InfantryClass, string> = {
+  [InfantryClass.Rifleman]: 'Rifleman',
+  [InfantryClass.Medic]: 'Medic',
+  [InfantryClass.MachineGunner]: 'Machine Gunner',
+  [InfantryClass.Sniper]: 'Sniper',
+  [InfantryClass.Engineer]: 'Engineer',
+  [InfantryClass.AntiTank]: 'Anti-Tank Soldier',
+  [InfantryClass.SquadLeader]: 'Squad Leader',
+};
+
+export interface Loadout {
+  side: Faction;
+  cls: InfantryClass;
+  primary: string;
+  secondary?: string;
+  bandages: number;
+  medKits: number;
+  repairKits: number;
+  moveSpeedFactor: number;
+  notes: string;
+}
+
+const L = (side: Faction, cls: InfantryClass, primary: string, secondary: string | undefined, bandages: number, medKits: number, repairKits: number, moveSpeedFactor: number, notes: string): Loadout =>
+  ({ side, cls, primary, secondary, bandages, medKits, repairKits, moveSpeedFactor, notes });
+
+export const LOADOUTS: readonly Loadout[] = [
+  L(PL, InfantryClass.Rifleman, 'kbk_wz29', undefined, 2, 0, 0, 1.0, 'Standard Polish infantry carbine.'),
+  L(PL, InfantryClass.Medic, 'vis_wz35', undefined, 4, 12, 0, 1.0, 'Sanitariusz: treats wounded comrades (H).'),
+  L(PL, InfantryClass.MachineGunner, 'rkm_wz28', 'vis_wz35', 2, 0, 0, 0.88, 'Erkaem gunner, the squad\'s base of fire.'),
+  L(PL, InfantryClass.Sniper, 'kbk_wz29_scoped', 'vis_wz35', 2, 0, 0, 1.0, 'Scoped rifles were rare in 1939.'),
+  L(PL, InfantryClass.Engineer, 'kbk_wz29', undefined, 2, 0, 6, 1.0, 'Saper: repairs vehicles (H near a vehicle).'),
+  L(PL, InfantryClass.AntiTank, 'kb_ppanc_wz35', 'vis_wz35', 2, 0, 0, 0.85, 'The "Ur" rifle defeats 1939 light tanks.'),
+  L(PL, InfantryClass.SquadLeader, 'kbk_wz29', 'vis_wz35', 2, 0, 0, 1.0, 'Druzynowy: AI squad follows you.'),
+  L(DE, InfantryClass.Rifleman, 'kar98k', undefined, 2, 0, 0, 1.0, 'Standard German infantry rifle.'),
+  L(DE, InfantryClass.Medic, 'p08', undefined, 4, 12, 0, 1.0, 'Sanitaeter: treats wounded comrades (H).'),
+  L(DE, InfantryClass.MachineGunner, 'mg34', 'p08', 2, 0, 0, 0.85, 'MG 34 gunner, the squad\'s base of fire.'),
+  L(DE, InfantryClass.Sniper, 'kar98k_zf', 'p08', 2, 0, 0, 1.0, 'Scoped rifles were rare in 1939.'),
+  L(DE, InfantryClass.Engineer, 'kar98k', undefined, 2, 0, 6, 1.0, 'Pionier: repairs vehicles (H near a vehicle).'),
+  L(DE, InfantryClass.AntiTank, 'pzb38', 'p08', 2, 0, 0, 0.82, 'Panzerbuechse 38: very limited issue in 1939.'),
+  L(DE, InfantryClass.SquadLeader, 'mp38', 'p08', 2, 0, 0, 1.0, 'Gruppenfuehrer with MP 38; AI squad follows you.'),
+];
+
+export function findLoadout(side: Faction, cls: InfantryClass): Loadout {
+  const l = LOADOUTS.find((x) => x.side === side && x.cls === cls);
+  if (!l) throw new Error(`No loadout for ${side}/${cls}`);
+  return l;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Injury model
+// ---------------------------------------------------------------------------------------------
+export type BodyZone = 'head' | 'torso' | 'arm' | 'leg';
+
+export const ZONE_MULTIPLIER: Record<BodyZone, number> = { head: 3.0, torso: 1.0, arm: 0.55, leg: 0.6 };
+
+export interface InjuryState {
+  health: number;
+  maxHealth: number;
+  bleedPerSecond: number;
+  legWound: boolean;
+  armWound: boolean;
+  dead: boolean;
+  /** 0..1, raised by near misses and hits. */
+  suppression: number;
+}
+
+export interface InjuryTuning {
+  bleeding: boolean;
+  bleedFactor: number;
+  maxBleed: number;
+  suppressionDecay: number;
+}
+
+export const DEFAULT_INJURY: InjuryTuning = { bleeding: true, bleedFactor: 0.035, maxBleed: 4, suppressionDecay: 0.25 };
+
+export const newInjuryState = (maxHealth = 100): InjuryState => ({
+  health: maxHealth, maxHealth, bleedPerSecond: 0, legWound: false, armWound: false, dead: false, suppression: 0,
+});
+
+/** Applies a hit; returns the damage actually dealt. */
+export function applyHit(s: InjuryState, zone: BodyZone, rawDamage: number, t: InjuryTuning = DEFAULT_INJURY): number {
+  if (s.dead || rawDamage <= 0) return 0;
+  const dmg = rawDamage * ZONE_MULTIPLIER[zone];
+  s.health -= dmg;
+  if (zone === 'leg' && dmg >= 15) s.legWound = true;
+  if (zone === 'arm' && dmg >= 15) s.armWound = true;
+  if (t.bleeding && zone !== 'head') s.bleedPerSecond = Math.min(t.maxBleed, s.bleedPerSecond + dmg * t.bleedFactor);
+  s.suppression = 1;
+  if (s.health <= 0) {
+    s.health = 0;
+    s.dead = true;
+  }
+  return dmg;
+}
+
+export function applyGenericDamage(s: InjuryState, dmg: number): void {
+  if (s.dead || dmg <= 0) return;
+  s.health -= dmg;
+  s.suppression = 1;
+  if (s.health <= 0) {
+    s.health = 0;
+    s.dead = true;
+  }
+}
+
+/** Returns true if the soldier bled out during this tick. */
+export function tickInjury(s: InjuryState, dt: number, t: InjuryTuning = DEFAULT_INJURY): boolean {
+  s.suppression = Math.max(0, s.suppression - t.suppressionDecay * dt);
+  if (s.dead || s.bleedPerSecond <= 0) return false;
+  s.health -= s.bleedPerSecond * dt;
+  if (s.health <= 0) {
+    s.health = 0;
+    s.dead = true;
+    return true;
+  }
+  return false;
+}
+
+export const bandage = (s: InjuryState): void => {
+  s.bleedPerSecond = 0;
+};
+
+export function medicTreat(s: InjuryState, amount: number): void {
+  if (s.dead) return;
+  s.bleedPerSecond = 0;
+  s.health = Math.min(s.maxHealth, s.health + amount);
+  if (s.health >= s.maxHealth * 0.75) {
+    s.legWound = false;
+    s.armWound = false;
+  }
+}
+
+export const addSuppression = (s: InjuryState, amount: number): void => {
+  s.suppression = clamp01(s.suppression + amount);
+};
+
+export const moveSpeedFactor = (s: InjuryState): number => (s.legWound ? 0.6 : 1);
+
+/** Multiplies weapon spread and sway. */
+export const aimPenalty = (s: InjuryState): number =>
+  (s.armWound ? 1.8 : 1) * (1 + 1.5 * s.suppression) * (s.health < 35 ? 1.3 : 1);

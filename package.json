@@ -1,0 +1,23 @@
+{
+  "name": "ww2-poland-1939",
+  "private": true,
+  "version": "0.1.0",
+  "description": "WORLD WAR II: POLAND 1939 - browser-based combined-arms WWII game (infantry, aircraft, tanks).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "5.9",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

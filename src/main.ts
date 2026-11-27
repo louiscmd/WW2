@@ -1,0 +1,243 @@
+// Entry point: renderer, game loop and state machine (menu -> briefing -> deploy -> playing -> end).
+import './ui/style.css';
+import { ACESFilmicToneMapping, PCFSoftShadowMap, PerspectiveCamera, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
+import { audio } from './core/audio';
+import { Input } from './core/input';
+import { settings } from './core/settings';
+import { Faction } from './sim/ballistics';
+import { Battle, DeployChoice } from './game/battle';
+import { PlayerController } from './game/player';
+import { findScenario, ScenarioDef, SCENARIOS } from './game/scenarios';
+import { Hud } from './ui/hud';
+import { Ui } from './ui/menus';
+import { World } from './world/world';
+import { buildWesterplatte } from './world/maps';
+import { TERRAINS } from './sim/terrain';
+
+type State = 'menu' | 'deploy' | 'playing' | 'paused' | 'ended';
+
+class Game {
+  readonly canvas = document.getElementById('game') as HTMLCanvasElement;
+  readonly renderer: WebGLRenderer;
+  readonly camera = new PerspectiveCamera(75, 1, 0.08, 30000);
+  readonly input: Input;
+  readonly hud: Hud;
+  readonly ui: Ui;
+  readonly player: PlayerController;
+  battle: Battle | null = null;
+  state: State = 'menu';
+  private menuWorld: World | null = null;
+  private menuT = 0;
+  private last = performance.now();
+  private fpsAcc = 0;
+  private fpsN = 0;
+  private faction: Faction = Faction.Poland;
+  private respawnAt = 0;
+
+  constructor() {
+    this.renderer = new WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.input = new Input(this.canvas);
+    this.hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
+    this.player = new PlayerController(this.camera);
+    this.ui = new Ui(document.getElementById('ui') as HTMLElement, {
+      startMission: (sc, f) => this.startMission(sc, f),
+      deploy: (c) => this.deploy(c),
+      resume: () => this.resume(),
+      redeploy: () => this.redeploy(),
+      quitToMenu: () => this.quitToMenu(),
+      settingsChanged: () => this.applySettings(),
+    });
+    window.addEventListener('resize', () => this.resize());
+    document.addEventListener('pointerlockchange', () => {
+      if (!this.input.locked && this.state === 'playing') this.pause();
+    });
+    this.applySettings();
+    this.resize();
+    this.buildMenuWorld();
+    this.ui.mainMenu();
+    requestAnimationFrame(() => this.frame());
+  }
+
+  private applySettings(): void {
+    const q = settings.quality;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 1.5 : q === 'medium' ? 1 : 0.75));
+    this.renderer.shadowMap.enabled = q !== 'low';
+    audio.setVolume(settings.volume);
+    this.resize();
+  }
+
+  private resize(): void {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.hud.resize(w, h);
+  }
+
+  private buildMenuWorld(): void {
+    const sc = findScenario('westerplatte');
+    this.menuWorld = new World(TERRAINS.westerplatte, sc.atmosphere, this.renderer);
+    buildWesterplatte(this.menuWorld);
+    this.renderer.toneMappingExposure = sc.atmosphere.exposure;
+  }
+
+  // ------------------------------------------------------------------------------------------
+  startMission(sc: ScenarioDef, faction: Faction): void {
+    const loading = this.ui.loading(`LOADING ${sc.title.toUpperCase()}...`);
+    this.ui.clear();
+    window.setTimeout(() => {
+      this.battle?.dispose();
+      this.battle = new Battle(sc, this.renderer);
+      this.menuWorld = null;
+      this.faction = faction;
+      this.renderer.toneMappingExposure = sc.atmosphere.exposure;
+      this.player.reset();
+      audio.init();
+      audio.startAmbience(sc.mode === 'aircraft' ? 0.6 : 1);
+      loading.remove();
+      this.state = 'deploy';
+      this.respawnAt = 0;
+      this.ui.deploy(this.battle, 0, true, faction);
+    }, 30);
+  }
+
+  deploy(choice: DeployChoice): void {
+    if (!this.battle) return;
+    this.battle.deploy(choice);
+    this.player.reset();
+    this.player.airCam = 'chase';
+    this.ui.clear();
+    this.state = 'playing';
+    this.input.enabled = true;
+    this.input.lock();
+  }
+
+  pause(): void {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this.input.enabled = false;
+    this.ui.pause();
+  }
+
+  resume(): void {
+    if (!this.battle) return;
+    this.ui.clear();
+    this.state = 'playing';
+    this.input.enabled = true;
+    this.input.lock();
+  }
+
+  redeploy(): void {
+    const b = this.battle;
+    if (!b) return;
+    if (b.playerSoldier?.alive) b.playerSoldier.die(null, 'redeployed', b);
+    if (b.playerTank?.alive) b.tryExitVehicle();
+    if (b.playerAircraft) b.playerAircraft.playerSeat = -1;
+    b.stopEngine();
+    this.respawnAt = b.time + 3;
+    this.state = 'deploy';
+    this.input.enabled = false;
+    this.ui.deploy(b, this.respawnAt, false, this.faction);
+  }
+
+  quitToMenu(): void {
+    this.input.unlock();
+    this.input.enabled = false;
+    this.battle?.dispose();
+    this.battle = null;
+    this.state = 'menu';
+    this.buildMenuWorld();
+    this.ui.mainMenu();
+  }
+
+  // ------------------------------------------------------------------------------------------
+  private frame(): void {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - this.last) / 1000);
+    this.last = now;
+    this.fpsAcc += dt;
+    this.fpsN++;
+    if (this.fpsAcc > 0.5) {
+      this.hud.fps = this.fpsN / this.fpsAcc;
+      this.fpsAcc = 0;
+      this.fpsN = 0;
+    }
+    try {
+      this.tick(dt);
+    } catch (e) {
+      console.error(e);
+    }
+    this.input.endFrame();
+    requestAnimationFrame(() => this.frame());
+  }
+
+  private tick(dt: number): void {
+    const b = this.battle;
+    if (this.state === 'menu' || !b) {
+      this.hud.clear();
+      if (this.menuWorld) {
+        this.menuT += dt;
+        const t = this.menuT * 0.03;
+        this.camera.position.set(220 + Math.cos(t) * 260, 38, 260 + Math.sin(t) * 160);
+        this.camera.lookAt(new Vector3(0, 6, 120));
+        this.camera.fov = 60;
+        this.camera.updateProjectionMatrix();
+        this.menuWorld.focusShadows(new Vector3(60, 0, 180));
+        this.renderer.render(this.menuWorld.scene, this.camera);
+      }
+      return;
+    }
+    if (this.state === 'playing' && this.input.rawPressed('Escape')) this.pause();
+    if (this.state === 'playing' || this.state === 'deploy') {
+      if (this.state === 'playing') this.player.update(dt, b, this.input);
+      b.update(dt);
+      if (this.state === 'playing' && b.playerDeployed && !b.playerAlive && b.playerDeadAt >= 0 && b.time - b.playerDeadAt > 4 && !b.mission.result) {
+        this.respawnAt = b.time + 2;
+        this.state = 'deploy';
+        this.input.enabled = false;
+        this.input.unlock();
+        b.stopEngine();
+        this.ui.deploy(b, this.respawnAt, false, this.faction);
+      }
+      if (b.mission.result && (this.state as State) !== 'ended' && b.time > 1) {
+        this.state = 'ended';
+        this.input.enabled = false;
+        this.input.unlock();
+        b.stopEngine();
+        this.ui.end(b, () => this.startMission(b.scenario, this.faction));
+      }
+    }
+    // Camera when not controlling anything (deploy screen): overview of the objective.
+    if (!b.playerDeployed || this.state === 'deploy') {
+      const z = b.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
+      const t = b.time * 0.05;
+      const y = b.world.col.heightAt(z.x, z.z);
+      const r = b.scenario.mode === 'aircraft' ? 900 : 90;
+      this.camera.position.set(z.x + Math.cos(t) * r, y + (b.scenario.mode === 'aircraft' ? 2600 : 35), z.z + Math.sin(t) * r);
+      const ap = b.aircraft.find((a) => a.alive && a.tag === 'bombers');
+      this.camera.lookAt(b.scenario.mode === 'aircraft' && ap ? ap.pos : new Vector3(z.x, y, z.z));
+    }
+    const focus = b.playerPosition() ?? this.camera.position;
+    b.world.focusShadows(b.playerAircraft ? this.camera.position.clone().add(this.camera.getWorldDirection(new Vector3()).multiplyScalar(40)) : focus);
+    this.renderer.autoClear = true;
+    this.renderer.render(b.world.scene, this.camera);
+    const s = b.playerSoldier;
+    if (this.state === 'playing' && s && s.alive && !s.inVehicle && !this.player.thirdPerson) {
+      this.player.viewmodel.update(dt, s, this.camera.aspect, this.camera.fov * 0.85);
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.player.viewmodel.scene, this.player.viewmodel.camera);
+      this.renderer.autoClear = true;
+    }
+    if (this.state === 'playing') this.hud.draw(b, this.player, this.camera);
+    else this.hud.clear();
+  }
+}
+
+const game = new Game();
+// Debug/test hook (used by automated browser checks; harmless for players).
+(window as unknown as { __game: unknown }).__game = { game, SCENARIOS, Faction };

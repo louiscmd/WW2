@@ -1,0 +1,468 @@
+// Infantry soldier: movement, weapons, injuries, hit zones and a low-poly procedurally animated model.
+// The same class is driven by the player controller or by SoldierAI.
+import {
+  BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SphereGeometry, Vector3,
+} from 'three';
+import { audio, ShotKind } from '../core/audio';
+import { clamp, DEG, GRAVITY, lerp } from '../core/math';
+import { blastDamage, Faction, impactDamage, Munition, penetrateMaterial } from '../sim/ballistics';
+import {
+  applyGenericDamage, applyHit, bandage, BodyZone, CLASS_NAMES, DEFAULT_INJURY, findLoadout, findWeapon, InfantryClass, InjuryState, Loadout,
+  medicTreat, moveSpeedFactor, newInjuryState, tickInjury, aimPenalty, addSuppression,
+} from '../sim/infantry';
+import { mat, PALETTE } from '../world/assets';
+import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
+import { WeaponState } from './weapon';
+
+let nextId = 1;
+
+export type Stance = 'stand' | 'crouch';
+
+export interface SoldierInput {
+  forward: number;
+  right: number;
+  sprint: boolean;
+  jump: boolean;
+}
+
+const SHOT_KIND: Record<string, ShotKind> = {
+  rifle: 'rifle', sniper: 'rifle', pistol: 'pistol', smg: 'smg', lmg: 'mg', mg: 'mg', atRifle: 'atRifle',
+};
+
+const geo = {
+  leg: new BoxGeometry(0.17, 0.86, 0.19).translate(0, -0.43, 0),
+  boot: new BoxGeometry(0.17, 0.14, 0.28).translate(0, -0.86, 0.04),
+  torso: new BoxGeometry(0.44, 0.6, 0.26),
+  belt: new BoxGeometry(0.46, 0.08, 0.28),
+  pouch: new BoxGeometry(0.1, 0.1, 0.06),
+  arm: new BoxGeometry(0.11, 0.6, 0.12).translate(0, -0.28, 0),
+  hand: new BoxGeometry(0.09, 0.1, 0.1).translate(0, -0.6, 0),
+  head: new SphereGeometry(0.115, 10, 8),
+  domePL: new SphereGeometry(0.15, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+  brimPL: new CylinderGeometry(0.175, 0.175, 0.02, 14),
+  domeDE: new SphereGeometry(0.145, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2),
+  skirtDE: new CylinderGeometry(0.15, 0.175, 0.08, 14, 1, true),
+  stock: new BoxGeometry(0.06, 0.09, 0.75),
+  barrel: new CylinderGeometry(0.012, 0.012, 0.5, 6).rotateX(Math.PI / 2),
+  pack: new BoxGeometry(0.34, 0.36, 0.14),
+};
+
+class SoldierModel {
+  readonly root = new Group();
+  readonly hips = new Object3D();
+  readonly upper = new Object3D();
+  readonly legL: Object3D;
+  readonly legR: Object3D;
+  readonly armL: Object3D;
+  readonly armR: Object3D;
+  readonly gun = new Group();
+  private phase = 0;
+
+  constructor(faction: Faction, gunLength: number) {
+    const pl = faction === Faction.Poland;
+    const uniform = mat(pl ? PALETTE.plUniform : PALETTE.deUniform);
+    const helmet = mat(pl ? PALETTE.plHelmet : PALETTE.deHelmet, { roughness: 0.6, metalness: 0.2 });
+    const skin = mat(PALETTE.skin);
+    const boots = mat(PALETTE.boots);
+    const leather = mat(PALETTE.leather);
+    const wood = mat(PALETTE.wood);
+    const steel = mat(PALETTE.steel, { metalness: 0.6, roughness: 0.45 });
+    const add = (parent: Object3D, g: BoxGeometry | SphereGeometry | CylinderGeometry, m: MeshStandardMaterial, x = 0, y = 0, z = 0): Mesh => {
+      const mesh = new Mesh(g, m);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      parent.add(mesh);
+      return mesh;
+    };
+    this.root.rotation.order = 'YXZ';
+    this.hips.position.y = 0.92;
+    this.root.add(this.hips);
+    const mkLeg = (x: number): Object3D => {
+      const o = new Object3D();
+      o.position.set(x, 0, 0);
+      add(o, geo.leg, uniform);
+      add(o, geo.boot, boots);
+      this.hips.add(o);
+      return o;
+    };
+    this.legL = mkLeg(-0.11);
+    this.legR = mkLeg(0.11);
+    this.hips.add(this.upper);
+    add(this.upper, geo.torso, uniform, 0, 0.3, 0);
+    add(this.upper, geo.belt, leather, 0, 0.02, 0);
+    for (const px of [-0.15, -0.05, 0.05, 0.15]) add(this.upper, geo.pouch, leather, px, 0.06, -0.16);
+    add(this.upper, geo.pack, pl ? mat(0x5a5634) : mat(0x4c4a3a), 0, 0.36, 0.2);
+    add(this.upper, geo.head, skin, 0, 0.72, 0);
+    if (pl) {
+      add(this.upper, geo.domePL, helmet, 0, 0.75, 0);
+      add(this.upper, geo.brimPL, helmet, 0, 0.75, 0);
+    } else {
+      add(this.upper, geo.domeDE, helmet, 0, 0.76, 0);
+      add(this.upper, geo.skirtDE, helmet, 0, 0.73, 0.01);
+    }
+    const mkArm = (x: number): Object3D => {
+      const o = new Object3D();
+      o.position.set(x, 0.55, 0);
+      add(o, geo.arm, uniform);
+      add(o, geo.hand, skin);
+      this.upper.add(o);
+      return o;
+    };
+    this.armL = mkArm(-0.27);
+    this.armR = mkArm(0.27);
+    // Rifle held at the shoulder, pointing forward (-Z).
+    this.gun.position.set(0.12, 0.5, -0.3);
+    const stock = add(this.gun, geo.stock, wood);
+    stock.scale.z = gunLength / 1.1;
+    const barrel = add(this.gun, geo.barrel, steel, 0, 0.03, -0.35 * (gunLength / 1.1) - 0.2);
+    barrel.scale.z = gunLength / 1.1;
+    this.upper.add(this.gun);
+  }
+
+  animate(dt: number, speed: number, stance: Stance, aimPitch: number, alive: boolean, deathT: number, sprint: boolean): void {
+    if (!alive) {
+      const t = clamp(deathT / 0.7, 0, 1);
+      this.root.rotation.x = lerp(0, -Math.PI / 2 * 0.96, t * t);
+      this.hips.position.y = lerp(0.92, 0.25, t);
+      return;
+    }
+    this.phase += dt * speed * 2.4;
+    const swing = Math.sin(this.phase) * clamp(speed / 4, 0, 1) * (sprint ? 0.8 : 0.55);
+    if (stance === 'crouch') {
+      this.hips.position.y = lerp(this.hips.position.y, 0.55, Math.min(1, dt * 10));
+      this.legL.rotation.x = 1.25 + swing * 0.3;
+      this.legR.rotation.x = -0.35 - swing * 0.3;
+    } else {
+      this.hips.position.y = lerp(this.hips.position.y, 0.92, Math.min(1, dt * 10));
+      this.legL.rotation.x = swing;
+      this.legR.rotation.x = -swing;
+    }
+    const pitch = sprint ? -0.5 : aimPitch;
+    this.upper.rotation.x = pitch * 0.55;
+    this.gun.rotation.x = pitch * 0.45 + (sprint ? -0.6 : 0);
+    this.armR.rotation.set(1.2 + pitch * 0.45, 0, 0.25);
+    this.armL.rotation.set(1.45 + pitch * 0.45, 0, -0.45);
+  }
+}
+
+export class Soldier implements Combatant {
+  readonly id = nextId++;
+  readonly kind = 'soldier' as const;
+  faction: Faction;
+  cls: InfantryClass;
+  loadout: Loadout;
+  name: string;
+  tag?: string;
+  alive = true;
+  isPlayer = false;
+  squad = 0;
+
+  readonly pos = new Vector3();
+  readonly vel = new Vector3();
+  /** Heading: forward = (-sin yaw, 0, -cos yaw). */
+  yaw = 0;
+  /** Look pitch, radians, up positive. */
+  pitch = 0;
+  stance: Stance = 'stand';
+  sprinting = false;
+  aiming = false;
+  onGround = true;
+  injury: InjuryState;
+  weapons: WeaponState[] = [];
+  weaponIndex = 0;
+  bandages: number;
+  medKits: number;
+  repairKits: number;
+  /** Time-limited actions (bandaging, healing) block shooting. */
+  busy = 0;
+  busyLabel = '';
+  deathTime = 0;
+  lastHitTime = -99;
+  lastDamageDir = new Vector3();
+  inVehicle = false;
+  readonly model: SoldierModel;
+  readonly center = new Vector3();
+  readonly boundRadius = 1.1;
+  /** Recoil applied to the view (player) or aim (AI), decays each frame. */
+  recoil = 0;
+  private triggerHeldLast = false;
+
+  constructor(faction: Faction, cls: InfantryClass, name?: string) {
+    this.faction = faction;
+    this.cls = cls;
+    this.loadout = findLoadout(faction, cls);
+    this.name = name ?? CLASS_NAMES[cls];
+    this.injury = newInjuryState();
+    this.weapons.push(new WeaponState(findWeapon(this.loadout.primary)));
+    if (this.loadout.secondary) this.weapons.push(new WeaponState(findWeapon(this.loadout.secondary)));
+    this.bandages = this.loadout.bandages;
+    this.medKits = this.loadout.medKits;
+    this.repairKits = this.loadout.repairKits;
+    this.model = new SoldierModel(faction, this.weapons[0].spec.lengthM);
+  }
+
+  get weapon(): WeaponState {
+    return this.weapons[this.weaponIndex];
+  }
+
+  get eyeHeight(): number {
+    return this.stance === 'crouch' ? 1.08 : 1.64;
+  }
+
+  eye(out = new Vector3()): Vector3 {
+    return out.set(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z);
+  }
+
+  lookDir(out = new Vector3()): Vector3 {
+    const cp = Math.cos(this.pitch);
+    return out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+  }
+
+  forwardFlat(out = new Vector3()): Vector3 {
+    return out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+  }
+
+  spawnAt(x: number, y: number, z: number, yaw: number): void {
+    this.pos.set(x, y, z);
+    this.yaw = yaw;
+    this.updateCenter();
+    this.model.root.position.copy(this.pos);
+    this.model.root.rotation.set(0, yaw, 0);
+  }
+
+  private updateCenter(): void {
+    this.center.set(this.pos.x, this.pos.y + (this.stance === 'crouch' ? 0.6 : 0.9), this.pos.z);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Movement
+  // -------------------------------------------------------------------------------------------
+  maxSpeed(): number {
+    let s = this.stance === 'crouch' ? 1.9 : this.sprinting ? 5.6 : 3.5;
+    if (this.aiming) s = Math.min(s, 1.7);
+    return s * this.loadout.moveSpeedFactor * moveSpeedFactor(this.injury);
+  }
+
+  move(input: SoldierInput, dt: number, ctx: BattleContext): void {
+    if (!this.alive || this.inVehicle) return;
+    const col = ctx.world.col;
+    this.sprinting = input.sprint && input.forward > 0.1 && this.stance === 'stand' && !this.injury.legWound && this.busy <= 0;
+    if (this.sprinting) this.aiming = false;
+    const fwd = this.forwardFlat();
+    const right = new Vector3(-fwd.z, 0, fwd.x);
+    const wish = fwd.multiplyScalar(input.forward).addScaledVector(right, input.right);
+    if (wish.lengthSq() > 1) wish.normalize();
+    wish.multiplyScalar(this.maxSpeed());
+    const k = this.onGround ? Math.min(1, 10 * dt) : Math.min(1, 1.5 * dt);
+    this.vel.x += (wish.x - this.vel.x) * k;
+    this.vel.z += (wish.z - this.vel.z) * k;
+    if (input.jump && this.onGround && this.stance === 'stand') {
+      this.vel.y = 4.2;
+      this.onGround = false;
+    }
+    this.vel.y -= GRAVITY * dt;
+    const prev = this.pos.clone();
+    this.pos.addScaledVector(this.vel, dt);
+    col.resolveCylinder(this.pos, 0.34, this.stance === 'crouch' ? 1.2 : 1.75, 0.5);
+    // Deep water and map edges block.
+    const t = ctx.world.terrain;
+    if (col.heightAt(this.pos.x, this.pos.z) < t.waterLevel - 1.1 || this.pos.x < t.minX + 5 || this.pos.x > t.maxX - 5 || this.pos.z < t.minZ + 5 || this.pos.z > t.maxZ - 5) {
+      this.pos.x = prev.x;
+      this.pos.z = prev.z;
+    }
+    const ground = col.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.55);
+    if (this.pos.y <= ground || (this.onGround && this.pos.y - ground < 0.35 && this.vel.y <= 0)) {
+      this.pos.y = ground;
+      this.vel.y = 0;
+      this.onGround = true;
+    } else {
+      this.onGround = false;
+    }
+    this.updateCenter();
+  }
+
+  setStance(s: Stance): void {
+    this.stance = s;
+    this.updateCenter();
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Weapons
+  // -------------------------------------------------------------------------------------------
+  /** Current cone half-angle (degrees) for the shot. */
+  spreadDeg(): number {
+    const w = this.weapon.spec;
+    const speed = Math.hypot(this.vel.x, this.vel.z);
+    let s = this.aiming ? w.aimSpreadDeg * (1 + speed * 0.9) : w.hipSpreadDeg * (1 + speed * 0.25);
+    if (this.stance === 'crouch') s *= 0.8;
+    if (!this.onGround) s *= 3;
+    return s * aimPenalty(this.injury);
+  }
+
+  /** Pulls the trigger. Returns true if a round was fired. Bolt/semi need a fresh press. */
+  trigger(held: boolean, ctx: BattleContext, aimError = 0): boolean {
+    const fresh = held && !this.triggerHeldLast;
+    this.triggerHeldLast = held;
+    if (!held || !this.alive || this.busy > 0 || this.sprinting || this.inVehicle) return false;
+    const w = this.weapon;
+    if (!w.spec || (w.spec.mode !== 'auto' && !fresh)) return false;
+    if (w.ammo <= 0) {
+      if (fresh) {
+        audio.click();
+        if (w.reserve > 0) w.startReload();
+      }
+      return false;
+    }
+    if (!w.fire()) return false;
+    const dir = this.lookDir();
+    // Bore is elevated relative to the sight line (zeroing), then random spread.
+    const right = new Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const up = new Vector3().crossVectors(right, dir).normalize();
+    const spread = (this.spreadDeg() + aimError) * DEG;
+    const r = spread * Math.sqrt(ctx.rng.next());
+    const a = ctx.rng.next() * Math.PI * 2;
+    dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r + w.zero).normalize();
+    const origin = this.eye().addScaledVector(this.lookDir(), 0.4);
+    const tracer = w.spec.tracerEvery > 0 && w.ammo % w.spec.tracerEvery === 0;
+    ctx.fire({ origin, velocity: dir.multiplyScalar(w.spec.muzzleVelocity), munition: w.munition, source: this, tracer });
+    const muzzle = this.eye().addScaledVector(this.lookDir(), 1.0).add(right.multiplyScalar(0.12));
+    ctx.effects.muzzleFlash(muzzle, this.lookDir(), w.spec.category === 'pistol' ? 0.6 : 1, this.isPlayer);
+    audio.shot(SHOT_KIND[w.spec.category] ?? 'rifle', this.eye());
+    if (this.isPlayer && w.spec.mode === 'bolt' && w.ammo > 0) audio.boltCycle();
+    this.recoil += w.spec.recoilPitchDeg * DEG * (this.stance === 'crouch' ? 0.8 : 1) * (this.aiming ? 0.85 : 1);
+    if (w.ammo === 0 && w.reserve > 0) window.setTimeout(() => w.startReload(), 250);
+    return true;
+  }
+
+  reload(): void {
+    if (this.busy <= 0) this.weapon.startReload();
+  }
+
+  switchWeapon(index: number): void {
+    if (index < 0 || index >= this.weapons.length || index === this.weaponIndex || this.weapon.reloading) return;
+    this.weaponIndex = index;
+    this.weapon.cooldown = Math.max(this.weapon.cooldown, 0.6);
+    this.aiming = false;
+  }
+
+  startBandage(): boolean {
+    if (this.bandages <= 0 || this.injury.bleedPerSecond <= 0 || this.busy > 0) return false;
+    this.bandages--;
+    this.busy = 3;
+    this.busyLabel = 'Bandaging';
+    return true;
+  }
+
+  /** Medic treatment of another soldier. */
+  treat(other: Soldier): boolean {
+    if (this.medKits <= 0 || this.busy > 0 || !other.alive || other.injury.health >= other.injury.maxHealth) return false;
+    this.medKits--;
+    this.busy = 2.5;
+    this.busyLabel = `Treating ${other.name}`;
+    medicTreat(other.injury, 70);
+    return true;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Update
+  // -------------------------------------------------------------------------------------------
+  update(dt: number, ctx: BattleContext): void {
+    for (const w of this.weapons) w.update(dt);
+    this.recoil = Math.max(0, this.recoil - this.recoil * Math.min(1, dt * 7) - 0.01 * dt);
+    if (this.busy > 0) {
+      this.busy -= dt;
+      if (this.busy <= 0 && this.busyLabel === 'Bandaging') bandage(this.injury);
+    }
+    if (this.alive) {
+      if (tickInjury(this.injury, dt, ctx.realism === 'arcade' ? { ...DEFAULT_INJURY, bleedFactor: 0.015 } : DEFAULT_INJURY)) {
+        this.die(null, 'bled out', ctx);
+      }
+    } else {
+      this.deathTime += dt;
+    }
+    if (!this.inVehicle) {
+      this.model.root.position.copy(this.pos);
+      this.model.root.rotation.y = this.yaw;
+      this.model.animate(dt, Math.hypot(this.vel.x, this.vel.z), this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Damage
+  // -------------------------------------------------------------------------------------------
+  raycast(origin: Vector3, dir: Vector3, maxDist: number): EntityHit | null {
+    if (!this.alive || this.inVehicle) return null;
+    const crouch = this.stance === 'crouch';
+    const e = this.eyeHeight;
+    const fwd = this.forwardFlat();
+    const right = new Vector3(-fwd.z, 0, fwd.x);
+    const spheres: [number, number, number, number, BodyZone][] = [
+      [0, e + 0.05, 0, 0.13, 'head'],
+      [0, e - 0.36, 0, 0.23, 'torso'],
+      [0, e - 0.66, 0, 0.21, 'torso'],
+      [-0.11, crouch ? 0.32 : 0.55, 0, 0.15, 'leg'],
+      [0.11, crouch ? 0.32 : 0.55, 0, 0.15, 'leg'],
+      [-0.11, crouch ? 0.14 : 0.2, 0, 0.13, 'leg'],
+      [0.11, crouch ? 0.14 : 0.2, 0, 0.13, 'leg'],
+    ];
+    let best: EntityHit | null = null;
+    const c = new Vector3();
+    for (const [lx, ly, , r, zone] of spheres) {
+      c.set(this.pos.x, this.pos.y + ly, this.pos.z).addScaledVector(right, lx);
+      const oc = origin.clone().sub(c);
+      const b = oc.dot(dir);
+      const cc = oc.lengthSq() - r * r;
+      const disc = b * b - cc;
+      if (disc < 0) continue;
+      const t = -b - Math.sqrt(disc);
+      if (t < 0 || t > maxDist || (best && t >= best.t)) continue;
+      const point = origin.clone().addScaledVector(dir, t);
+      let z: string = zone;
+      if (zone === 'torso' && Math.abs(point.clone().sub(c).dot(right)) > r * 0.72) z = 'arm';
+      best = { t, point, normal: point.clone().sub(c).normalize(), zone: z };
+    }
+    return best;
+  }
+
+  onProjectile(hit: EntityHit, m: Munition, velocity: Vector3, source: Combatant | null, ctx: BattleContext): HitResponse {
+    const speed = velocity.length();
+    const dmg = impactDamage(m, speed);
+    const friendly = source && source.faction === this.faction && source !== this;
+    const scale = friendly ? (ctx.realism === 'arcade' ? 0 : 0.5) : 1;
+    applyHit(this.injury, hit.zone as BodyZone, dmg * scale);
+    this.lastHitTime = ctx.time;
+    this.lastDamageDir.copy(velocity).normalize().negate();
+    ctx.effects.blood(hit.point);
+    if (this.injury.dead && this.alive) this.die(source, hit.zone === 'head' ? 'headshot' : 'shot', ctx);
+    // Over-penetration: a full-power rifle round can pass through a limb.
+    const through = penetrateMaterial(m, speed, 'flesh', hit.zone === 'torso' ? 40 : 18);
+    const feedback = this.alive ? 'hit' : 'kill';
+    if (through.penetrated && m.diameterMm < 20) return { stop: false, velocity: velocity.clone().multiplyScalar(through.residualVelocity / speed), feedback };
+    return { stop: true, feedback };
+  }
+
+  onBlast(center: Vector3, explosiveKg: number, source: Combatant | null, ctx: BattleContext): void {
+    if (!this.alive || this.inVehicle) return;
+    const d = center.distanceTo(this.center);
+    let dmg = blastDamage(explosiveKg, d);
+    if (dmg <= 0) return;
+    // Cover between the blast and the soldier absorbs most fragments.
+    if (!ctx.world.col.lineOfSight(center.clone().setY(center.y + 0.3), this.center)) dmg *= 0.25;
+    if (this.stance === 'crouch') dmg *= 0.75;
+    addSuppression(this.injury, 0.8);
+    applyGenericDamage(this.injury, dmg);
+    this.lastHitTime = ctx.time;
+    this.lastDamageDir.copy(center).sub(this.center).normalize();
+    if (this.injury.dead && this.alive) this.die(source, 'explosion', ctx);
+  }
+
+  die(killer: Combatant | null, how: string, ctx: BattleContext): void {
+    if (!this.alive) return;
+    this.alive = false;
+    this.injury.dead = true;
+    this.injury.health = 0;
+    this.deathTime = 0;
+    this.aiming = false;
+    ctx.reportKill(this, killer, how);
+  }
+}

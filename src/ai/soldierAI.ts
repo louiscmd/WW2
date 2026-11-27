@@ -1,0 +1,367 @@
+// Infantry AI: perception with line of sight, target selection, path following, cover use under
+// suppression, bounding advances for attackers, defensive positions for defenders, medics and bandaging.
+import { Vector3 } from 'three';
+import { clamp, DEG, pointSegmentDistance, wrapRad } from '../core/math';
+import { InfantryClass } from '../sim/infantry';
+import type { CoverPoint } from '../world/builder';
+import type { NavPoint } from '../world/nav';
+import type { Soldier, SoldierInput } from '../entities/soldier';
+import type { BattleContext, Combatant } from '../entities/types';
+
+export interface AIOrder {
+  /** Where to go (objective or rally point). */
+  x: number;
+  z: number;
+  radius: number;
+  mode: 'attack' | 'defend';
+}
+
+export class SoldierAI {
+  readonly s: Soldier;
+  order: AIOrder | null = null;
+  leader: Soldier | null = null;
+  skill: number;
+  private path: NavPoint[] = [];
+  private pathGoal: NavPoint | null = null;
+  private repath = 0;
+  private think = Math.random() * 0.3;
+  target: Combatant | null = null;
+  private targetVisible = false;
+  private lastSeen = new Vector3();
+  private reaction = 0;
+  private cover: CoverPoint | null = null;
+  private holdTimer = 0;
+  private moveTimer = 0;
+  private burst = 0;
+  private shotWait = 0;
+  private stuck = 0;
+  private sidestep = 0;
+  private sidestepDir = 1;
+  private readonly lastPos = new Vector3();
+  private aimOffset = new Vector3();
+  private healTarget: Soldier | null = null;
+  private coverTime = 0;
+  readonly state = { label: 'idle' };
+
+  constructor(s: Soldier, skill = 0.5) {
+    this.s = s;
+    this.skill = skill;
+  }
+
+  private releaseCover(): void {
+    if (this.cover && this.cover.claimedBy === this.s.id) this.cover.claimedBy = -1;
+    this.cover = null;
+  }
+
+  private perceive(ctx: BattleContext): void {
+    const s = this.s;
+    const eye = s.eye();
+    const fwd = s.forwardFlat();
+    let best: Combatant | null = null;
+    let bestScore = Infinity;
+    const recentlyHit = ctx.time - s.lastHitTime < 3;
+    for (const c of ctx.combatants()) {
+      if (!c.alive || c.faction === s.faction) continue;
+      const d = c.center.distanceTo(eye);
+      const range = c.kind === 'aircraft' ? 500 : c.kind === 'tank' ? 450 : 260;
+      if (d > range) continue;
+      const to = c.center.clone().sub(eye).setY(0).normalize();
+      const inFov = to.dot(fwd) > Math.cos(75 * DEG) || recentlyHit || d < 25;
+      if (!inFov) continue;
+      const aimAt = c.kind === 'soldier' ? c.center.clone().setY(c.center.y + 0.4) : c.center;
+      if (!ctx.world.col.lineOfSight(eye, aimAt)) continue;
+      let score = d;
+      if (c.kind === 'tank') score *= s.cls === InfantryClass.AntiTank ? 0.3 : 3;
+      if (c.kind === 'aircraft') score *= 4;
+      if (c === this.target) score *= 0.7;
+      if (score < bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    if (best && best !== this.target) {
+      this.reaction = 0.35 + (1 - this.skill) * 0.6 + Math.random() * 0.3;
+      this.aimOffset.set((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.6);
+    }
+    if (best) {
+      this.target = best;
+      this.targetVisible = true;
+      this.lastSeen.copy(best.center);
+    } else {
+      this.targetVisible = false;
+      if (this.target && (!this.target.alive || this.lastSeen.distanceTo(s.pos) > 300)) this.target = null;
+    }
+  }
+
+  private findCover(ctx: BattleContext, threat: Vector3 | null, near: Vector3, maxDist: number): CoverPoint | null {
+    let best: CoverPoint | null = null;
+    let bestScore = Infinity;
+    for (const c of ctx.world.cover) {
+      if (c.claimedBy !== -1 && c.claimedBy !== this.s.id) continue;
+      const d = Math.hypot(c.x - near.x, c.z - near.z);
+      if (d > maxDist) continue;
+      let score = d + Math.hypot(c.x - this.s.pos.x, c.z - this.s.pos.z) * 0.5;
+      if (threat) {
+        const tx = threat.x - c.x, tz = threat.z - c.z;
+        const tl = Math.hypot(tx, tz) || 1;
+        const facing = (tx * c.nx + tz * c.nz) / tl;
+        if (facing < 0.3) continue;
+        score -= facing * 10;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  private goTo(ctx: BattleContext, x: number, z: number): void {
+    const nav = ctx.world.nav;
+    if (this.pathGoal && Math.hypot(this.pathGoal.x - x, this.pathGoal.z - z) < 3 && this.repath > 0 && this.path.length) return;
+    this.pathGoal = { x, z };
+    this.repath = 6 + Math.random() * 3;
+    if (!nav) {
+      this.path = [{ x, z }];
+      return;
+    }
+    this.path = nav.findPath({ x: this.s.pos.x, z: this.s.pos.z }, { x, z }, 25000) ?? [{ x, z }];
+  }
+
+  /** False if a friendly soldier stands near the line between the shooter and the target. */
+  private lineOfFireClear(ctx: BattleContext, eye: Vector3, target: Vector3, dist: number): boolean {
+    for (const c of ctx.combatants()) {
+      if (c === this.s || !c.alive || c.faction !== this.s.faction || c.kind !== 'soldier') continue;
+      const d = c.center.distanceTo(eye);
+      if (d > dist || d < 0.5) continue;
+      if (pointSegmentDistance(c.center, eye, target) < 1.1) return false;
+    }
+    return true;
+  }
+
+  update(dt: number, ctx: BattleContext): void {
+    const s = this.s;
+    if (!s.alive) {
+      this.releaseCover();
+      return;
+    }
+    this.think -= dt;
+    this.repath -= dt;
+    this.reaction -= dt;
+    this.shotWait -= dt;
+    if (this.think <= 0) {
+      this.think = 0.3 + Math.random() * 0.15;
+      this.perceive(ctx);
+      this.decide(ctx);
+    }
+    this.act(dt, ctx);
+  }
+
+  private decide(ctx: BattleContext): void {
+    const s = this.s;
+    const supp = s.injury.suppression;
+    // Treat bleeding when safe.
+    const heavyBleed = s.injury.bleedPerSecond > 1 || s.injury.health < 50;
+    if (s.injury.bleedPerSecond > 0 && (!this.targetVisible || heavyBleed) && s.bandages > 0 && s.busy <= 0) s.startBandage();
+    // Medics look after wounded comrades nearby.
+    if (s.cls === InfantryClass.Medic && s.medKits > 0 && !this.targetVisible) {
+      if (!this.healTarget || !this.healTarget.alive || this.healTarget.injury.health > 80) {
+        this.healTarget = null;
+        for (const c of ctx.combatants()) {
+          if (c.kind !== 'soldier' || c === s || c.faction !== s.faction || !c.alive) continue;
+          const o = c as Soldier;
+          if (o.injury.health < 60 && o.pos.distanceTo(s.pos) < 30 && !o.inVehicle) {
+            this.healTarget = o;
+            break;
+          }
+        }
+      }
+    }
+    const attacker = this.order?.mode === 'attack';
+    if (attacker && !this.targetVisible) this.releaseCover();
+    if (this.target && this.targetVisible) {
+      const threat = this.target.center;
+      const dist = threat.distanceTo(s.pos);
+      const wantCover = supp > 0.45 || s.injury.health < 45 || s.weapon.reloading;
+      if (attacker && this.order) {
+        // Leap-frog: from cover to the next cover that is closer to the objective.
+        const o = this.order;
+        const myD = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
+        if (!this.cover || (this.coverTime > 6 + Math.random() * 4 && supp < 0.35)) {
+          const dx = (o.x - s.pos.x) / (myD || 1), dz = (o.z - s.pos.z) / (myD || 1);
+          const ahead = new Vector3(s.pos.x + dx * 22, 0, s.pos.z + dz * 22);
+          let c = this.findCover(ctx, threat, ahead, 20);
+          if (c && Math.hypot(o.x - c.x, o.z - c.z) > myD - 5) c = null;
+          if (c) {
+            this.releaseCover();
+            this.cover = c;
+            c.claimedBy = s.id;
+            this.coverTime = 0;
+          } else if (!wantCover) {
+            this.releaseCover();
+          }
+        }
+      } else if ((wantCover || !this.cover) && dist > 15) {
+        const c = this.findCover(ctx, threat, s.pos, wantCover ? 25 : 12);
+        if (c && c !== this.cover) {
+          this.releaseCover();
+          this.cover = c;
+          c.claimedBy = s.id;
+        }
+      }
+      this.state.label = this.cover ? 'engage (cover)' : 'engage';
+    } else {
+      this.state.label = this.order?.mode ?? 'idle';
+    }
+  }
+
+  private act(dt: number, ctx: BattleContext): void {
+    const s = this.s;
+    const input: SoldierInput = { forward: 0, right: 0, sprint: false, jump: false };
+    let moveTo: NavPoint | null = null;
+    const engaging = this.target !== null && this.targetVisible;
+    const order = this.order;
+
+    // ---- choose where to stand ----
+    if (this.healTarget && !engaging) {
+      moveTo = { x: this.healTarget.pos.x, z: this.healTarget.pos.z };
+      if (this.healTarget.pos.distanceTo(s.pos) < 2) {
+        s.treat(this.healTarget);
+        this.healTarget = null;
+      }
+    } else if (this.cover && (engaging || order?.mode === 'defend')) {
+      moveTo = { x: this.cover.x, z: this.cover.z };
+    } else if (engaging && order?.mode === 'attack') {
+      // Bounding advance: move a few seconds, then stop and fire.
+      this.moveTimer -= dt;
+      if (this.moveTimer <= 0) {
+        // holding -> move for 4-6 s; moving -> hold and fire for 2.5-4 s
+        this.moveTimer = this.holdTimer > 0 ? 4 + Math.random() * 2 : 2.5 + Math.random() * 1.5;
+        this.holdTimer = this.holdTimer > 0 ? 0 : 1;
+      }
+      const far = this.target ? this.target.center.distanceTo(s.pos) > 130 : true;
+      if ((this.holdTimer === 0 || far) && order) moveTo = { x: order.x, z: order.z };
+    } else if (this.leader && this.leader !== s && this.leader.alive && !engaging) {
+      const lf = this.leader.forwardFlat();
+      const slot = (s.id % 6) - 2.5;
+      moveTo = { x: this.leader.pos.x - lf.x * 4 + lf.z * slot * 2.5, z: this.leader.pos.z - lf.z * 4 - lf.x * slot * 2.5 };
+    } else if (order) {
+      if (order.mode === 'defend' && !this.cover) {
+        const c = this.findCover(ctx, null, new Vector3(order.x, 0, order.z), order.radius + 25);
+        if (c) {
+          this.cover = c;
+          c.claimedBy = s.id;
+        }
+      }
+      if (this.cover) moveTo = { x: this.cover.x, z: this.cover.z };
+      else {
+        const k = s.id * 2.399;
+        moveTo = { x: order.x + Math.cos(k) * order.radius * 0.5, z: order.z + Math.sin(k) * order.radius * 0.5 };
+      }
+    }
+
+    // ---- movement ----
+    let moving = false;
+    if (moveTo) {
+      const d = Math.hypot(moveTo.x - s.pos.x, moveTo.z - s.pos.z);
+      if (d > 1.2) {
+        this.goTo(ctx, moveTo.x, moveTo.z);
+        while (this.path.length > 1 && Math.hypot(this.path[0].x - s.pos.x, this.path[0].z - s.pos.z) < 1.5) this.path.shift();
+        const wp = this.path[0] ?? moveTo;
+        const dx = wp.x - s.pos.x, dz = wp.z - s.pos.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        const moveYaw = Math.atan2(-dx, -dz);
+        let rel = wrapRad(moveYaw - s.yaw);
+        if (!engaging) {
+          s.yaw += clamp(wrapRad(moveYaw - s.yaw), -4 * dt, 4 * dt);
+          rel = wrapRad(moveYaw - s.yaw);
+        }
+        input.forward = Math.cos(rel);
+        input.right = -Math.sin(rel);
+        if (this.sidestep > 0) {
+          this.sidestep -= dt;
+          input.right += this.sidestepDir;
+        }
+        input.sprint = !engaging && d > 25 && s.injury.suppression < 0.4;
+        moving = dl > 0.1;
+      } else if (this.cover && moveTo.x === this.cover.x) {
+        s.setStance('crouch');
+        this.coverTime += dt;
+      }
+    }
+    // Stance: crouch when engaging or suppressed; stand to run.
+    if (engaging || s.injury.suppression > 0.5) {
+      if (!input.sprint) s.setStance('crouch');
+    } else if (moving) s.setStance('stand');
+    if (input.sprint) s.setStance('stand');
+
+    // Stuck detection
+    if (moving) {
+      const moved = s.pos.distanceTo(this.lastPos);
+      if (moved < 0.3 * dt) this.stuck += dt;
+      else this.stuck = Math.max(0, this.stuck - dt);
+      if (this.stuck > 1.2) {
+        this.stuck = 0;
+        this.sidestep = 1.2;
+        this.sidestepDir = Math.random() < 0.5 ? -1 : 1;
+        this.repath = 0;
+        this.path = [];
+      }
+    }
+    this.lastPos.copy(s.pos);
+    s.move(input, dt, ctx);
+
+    // ---- aiming and firing ----
+    let fire = false;
+    if (engaging && this.target) {
+      const eye = s.eye();
+      const aim = this.target.center.clone().add(this.aimOffset);
+      if (this.target.kind === 'soldier') aim.y += 0.35;
+      const dist = aim.distanceTo(eye);
+      // lead moving targets slightly and compensate for drop at long range
+      const to = aim.sub(eye);
+      const wantYaw = Math.atan2(-to.x, -to.z);
+      const wantPitch = Math.atan2(to.y, Math.hypot(to.x, to.z));
+      const turn = (2.5 + this.skill * 3) * dt;
+      s.yaw += clamp(wrapRad(wantYaw - s.yaw), -turn, turn);
+      s.pitch += clamp(wantPitch - s.pitch, -turn, turn);
+      const err = Math.abs(wrapRad(wantYaw - s.yaw)) + Math.abs(wantPitch - s.pitch);
+      const w = s.weapon;
+      const canHurt = this.target.kind === 'soldier' || w.munition.penetrationMm > 12;
+      const clear = this.lineOfFireClear(ctx, eye, this.target.center, dist);
+      if (this.reaction <= 0 && err < 3 * DEG && canHurt && clear && this.shotWait <= 0 && s.busy <= 0) {
+        if (w.spec.mode === 'auto') {
+          if (this.burst <= 0) {
+            this.burst = 4 + Math.floor(Math.random() * 8);
+          }
+          fire = true;
+        } else {
+          fire = true;
+        }
+      }
+      s.aiming = dist > 40 && !moving;
+      // Aim error in degrees: ~0.25 deg at 50 m, ~0.45 deg at 200 m for an average soldier.
+      const extraErr = (1.0 - this.skill * 0.6) * (1 + s.injury.suppression * 2) * (moving ? 2 : 1) * (0.5 + dist / 250) * 0.5;
+      if (s.trigger(fire, ctx, extraErr)) {
+        if (w.spec.mode !== 'auto') this.shotWait = 0.6 + Math.random() * 1.4 * (1.2 - this.skill);
+        else {
+          this.burst--;
+          if (this.burst <= 0) this.shotWait = 0.4 + Math.random() * 0.8;
+        }
+        if (Math.random() < 0.3) this.aimOffset.multiplyScalar(0.6);
+      }
+    } else {
+      s.trigger(false, ctx);
+      s.aiming = false;
+      s.pitch *= 1 - Math.min(1, dt * 2);
+      if (!this.targetVisible && this.target) {
+        // Look toward the last known enemy position.
+        const to = this.lastSeen.clone().sub(s.pos);
+        s.yaw += clamp(wrapRad(Math.atan2(-to.x, -to.z) - s.yaw), -2 * dt, 2 * dt);
+      } else if (this.cover && moveTo && Math.hypot(this.cover.x - s.pos.x, this.cover.z - s.pos.z) < 1.5) {
+        s.yaw += clamp(wrapRad(Math.atan2(-this.cover.nx, -this.cover.nz) - s.yaw), -2 * dt, 2 * dt);
+      }
+      if (s.weapon.ammo < s.weapon.spec.magazine * 0.5 && !s.weapon.reloading) s.reload();
+    }
+  }
+}

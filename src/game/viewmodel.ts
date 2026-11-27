@@ -1,0 +1,182 @@
+// First-person weapon and hands, rendered in a separate scene on top of the world so the weapon never
+// clips into walls. Procedural animation: sway, bob, recoil, bolt cycling, reloading, sprinting, ADS.
+import {
+  AmbientLight, BoxGeometry, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Mesh, Object3D, PerspectiveCamera, Scene, TorusGeometry,
+} from 'three';
+import { clamp, lerp } from '../core/math';
+import type { WeaponSpec } from '../sim/infantry';
+import { Faction } from '../sim/ballistics';
+import { mat, PALETTE } from '../world/assets';
+import type { Soldier } from '../entities/soldier';
+
+export class ViewModel {
+  readonly scene = new Scene();
+  readonly camera = new PerspectiveCamera(60, 1, 0.01, 10);
+  private readonly root = new Group();
+  private readonly gun = new Group();
+  private readonly bolt = new Object3D();
+  private specId = '';
+  private aim = 0;
+  private bob = 0;
+  private swayX = 0;
+  private swayY = 0;
+  private recoil = 0;
+  private lastShot = 99;
+  scoped = false;
+
+  constructor() {
+    this.scene.add(new HemisphereLight(0xdfe6ee, 0x5a5040, 3.2));
+    this.scene.add(new AmbientLight(0xffffff, 0.9));
+    const d = new DirectionalLight(0xfff0dd, 3.5);
+    d.position.set(1, 2, 1);
+    this.scene.add(d);
+    this.scene.add(this.camera);
+    this.camera.add(this.root);
+    this.root.add(this.gun);
+  }
+
+  private build(spec: WeaponSpec, faction: Faction): void {
+    this.gun.clear();
+    this.bolt.clear();
+    const wood = mat(PALETTE.wood, { roughness: 0.6 });
+    const steel = mat(0x2a2b2d, { metalness: 0.75, roughness: 0.35 });
+    const skin = mat(PALETTE.skin);
+    const sleeve = mat(faction === Faction.Poland ? PALETTE.plUniform : PALETTE.deUniform);
+    const box = (w: number, h: number, d: number, m: typeof wood, x: number, y: number, z: number, parent: Object3D = this.gun): Mesh => {
+      const mesh = new Mesh(new BoxGeometry(w, h, d), m);
+      mesh.position.set(x, y, z);
+      parent.add(mesh);
+      return mesh;
+    };
+    const cyl = (r: number, len: number, m: typeof wood, x: number, y: number, z: number): Mesh => {
+      const mesh = new Mesh(new CylinderGeometry(r, r, len, 10), m);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.position.set(x, y, z);
+      this.gun.add(mesh);
+      return mesh;
+    };
+    const L = spec.lengthM;
+    const pistol = spec.category === 'pistol';
+    if (pistol) {
+      box(0.035, 0.11, 0.05, wood, 0, -0.06, 0.03).rotation.x = 0.25;
+      box(0.032, 0.035, 0.19, steel, 0, 0.0, -0.05);
+      box(0.006, 0.012, 0.006, steel, 0, 0.022, -0.13);
+    } else {
+      // Stock and fore-end
+      const stockLen = spec.category === 'smg' ? 0.25 : L * 0.42;
+      box(0.045, 0.1, stockLen, spec.category === 'smg' ? steel : wood, 0, -0.035, 0.1 + stockLen / 2 - 0.05);
+      box(0.05, 0.05, L * 0.45, spec.category === 'smg' ? steel : wood, 0, -0.02, -L * 0.2);
+      // Receiver and barrel
+      box(0.04, 0.045, 0.22, steel, 0, 0.01, -0.02);
+      cyl(0.009, L * 0.5, steel, 0, 0.012, -L * 0.42);
+      // Sights: rear notch and front post aligned on y=0.04 (the sight line used for ADS).
+      box(0.03, 0.012, 0.01, steel, 0, 0.034, 0.03);
+      box(0.004, 0.02, 0.004, steel, 0, 0.032, -L * 0.62);
+      if (spec.mode === 'bolt' || spec.mode === 'single') {
+        this.bolt.position.set(0.035, 0.015, 0.02);
+        const h = new Mesh(new CylinderGeometry(0.006, 0.006, 0.05, 6), steel);
+        h.rotation.z = Math.PI / 2;
+        h.position.x = 0.02;
+        this.bolt.add(h);
+        const knob = new Mesh(new CylinderGeometry(0.011, 0.011, 0.012, 8), steel);
+        knob.position.set(0.045, -0.005, 0);
+        this.bolt.add(knob);
+        this.gun.add(this.bolt);
+      }
+      if (spec.category === 'smg' || spec.category === 'lmg') box(0.025, 0.16, 0.04, steel, 0, -0.1, -0.06);
+      if (spec.id === 'mg34') {
+        const drum = new Mesh(new TorusGeometry(0.05, 0.025, 6, 12), steel);
+        drum.rotation.y = Math.PI / 2;
+        drum.position.set(-0.07, -0.02, -0.04);
+        this.gun.add(drum);
+        cyl(0.02, L * 0.45, steel, 0, 0.012, -L * 0.42);
+      }
+      if (spec.scoped) {
+        cyl(0.016, 0.26, steel, 0, 0.075, -0.06);
+      }
+    }
+    // Hands
+    const handR = box(0.07, 0.07, 0.12, skin, 0.02, -0.08, pistol ? 0.06 : 0.08);
+    handR.rotation.x = 0.4;
+    box(0.08, 0.08, 0.3, sleeve, 0.06, -0.12, pistol ? 0.28 : 0.3).rotation.x = 0.3;
+    const handL = box(0.07, 0.07, 0.12, skin, pistol ? -0.02 : -0.01, pistol ? -0.09 : -0.05, pistol ? 0.04 : -L * 0.25);
+    handL.rotation.z = 0.3;
+    box(0.08, 0.08, 0.32, sleeve, -0.08, -0.13, pistol ? 0.24 : -L * 0.1).rotation.y = -0.35;
+    this.gun.traverse((o) => {
+      o.frustumCulled = false;
+    });
+  }
+
+  update(dt: number, s: Soldier, aspect: number, fov: number): void {
+    const w = s.weapon;
+    const key = w.spec.id + s.faction;
+    if (key !== this.specId) {
+      this.specId = key;
+      this.build(w.spec, s.faction);
+    }
+    this.camera.aspect = aspect;
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+    const aiming = s.aiming && !w.reloading && s.busy <= 0;
+    this.aim = clamp(this.aim + (aiming ? dt * 6 : -dt * 6), 0, 1);
+    this.scoped = !!w.spec.scoped && this.aim > 0.9;
+    const speed = Math.hypot(s.vel.x, s.vel.z);
+    this.bob += dt * speed * (s.sprinting ? 2.4 : 2.0);
+    const bobAmt = (s.onGround ? Math.min(1, speed / 4) : 0) * (1 - this.aim * 0.85);
+    if (w.sinceShot < this.lastShot) this.recoil = 1;
+    this.lastShot = w.sinceShot;
+    this.recoil = Math.max(0, this.recoil - dt * 7);
+    this.swayX = lerp(this.swayX, 0, Math.min(1, dt * 5));
+    this.swayY = lerp(this.swayY, 0, Math.min(1, dt * 5));
+    // Base poses
+    const hip = { x: 0.15, y: -0.165, z: -0.3 };
+    const ads = { x: 0, y: -0.034, z: -0.22 };
+    let x = lerp(hip.x, ads.x, this.aim), y = lerp(hip.y, ads.y, this.aim), z = lerp(hip.z, ads.z, this.aim);
+    let rx = 0, ry = 0, rz = 0;
+    x += Math.cos(this.bob) * 0.012 * bobAmt + this.swayX;
+    y += Math.abs(Math.sin(this.bob)) * 0.014 * bobAmt + this.swayY;
+    // Recoil kick
+    z += this.recoil * (w.spec.category === 'pistol' ? 0.03 : 0.06);
+    rx += this.recoil * 0.12;
+    // Bolt cycling after a shot (bolt actions only, while rounds remain)
+    if ((w.spec.mode === 'bolt') && w.sinceShot < 1.0 && w.ammo > 0) {
+      const t = w.sinceShot;
+      const cycle = t > 0.15 && t < 0.95 ? Math.sin(((t - 0.15) / 0.8) * Math.PI) : 0;
+      rz -= cycle * 0.35 * (1 - this.aim * 0.5);
+      this.bolt.position.z = 0.02 + cycle * 0.09;
+      this.bolt.rotation.z = cycle * 0.9;
+      y -= cycle * 0.02;
+    } else {
+      this.bolt.position.z = 0.02;
+      this.bolt.rotation.z = 0;
+    }
+    // Reload: dip and roll the weapon
+    if (w.reloading) {
+      const t = w.reloadProgress;
+      const k = Math.sin(t * Math.PI);
+      y -= k * 0.12;
+      rx -= k * 0.5;
+      rz += k * 0.6;
+    }
+    // Bandaging / treating: weapon lowered
+    if (s.busy > 0) {
+      y -= 0.25;
+      rx -= 0.6;
+    }
+    if (s.sprinting) {
+      x -= 0.06;
+      y -= 0.06;
+      ry += 0.7;
+      rx -= 0.25;
+    }
+    this.root.position.set(x, y, z);
+    this.root.rotation.set(rx, ry, rz);
+    this.root.visible = !this.scoped;
+  }
+
+  /** Mouse movement makes the weapon lag behind the view slightly. */
+  addSway(dx: number, dy: number): void {
+    this.swayX = clamp(this.swayX - dx * 0.0002, -0.03, 0.03);
+    this.swayY = clamp(this.swayY + dy * 0.0002, -0.03, 0.03);
+  }
+}

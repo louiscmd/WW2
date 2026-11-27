@@ -1,0 +1,225 @@
+// Grid navigation for ground AI (soldiers and tanks): obstacles are rasterised from the collision
+// world, water and steep slopes are blocked, and A* finds paths that are then string-pulled.
+import { CollisionWorld } from './collision';
+
+export interface NavPoint {
+  x: number;
+  z: number;
+}
+
+class MinHeap {
+  private keys: number[] = [];
+  private vals: number[] = [];
+  get size(): number {
+    return this.keys.length;
+  }
+  clear(): void {
+    this.keys.length = 0;
+    this.vals.length = 0;
+  }
+  push(key: number, val: number): void {
+    const k = this.keys, v = this.vals;
+    let i = k.length;
+    k.push(key);
+    v.push(val);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= key) break;
+      k[i] = k[p];
+      v[i] = v[p];
+      i = p;
+    }
+    k[i] = key;
+    v[i] = val;
+  }
+  pop(): number {
+    const k = this.keys, v = this.vals;
+    const top = v[0];
+    const lastK = k.pop()!;
+    const lastV = v.pop()!;
+    if (k.length > 0) {
+      let i = 0;
+      const n = k.length;
+      for (;;) {
+        let c = 2 * i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && k[c + 1] < k[c]) c++;
+        if (k[c] >= lastK) break;
+        k[i] = k[c];
+        v[i] = v[c];
+        i = c;
+      }
+      k[i] = lastK;
+      v[i] = lastV;
+    }
+    return top;
+  }
+}
+
+export class NavGrid {
+  readonly cell: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly minX: number;
+  readonly minZ: number;
+  /** 0 = free, 1 = blocked. */
+  readonly blocked: Uint8Array;
+  private readonly g: Float32Array;
+  private readonly parent: Int32Array;
+  private readonly stamp: Uint32Array;
+  private readonly closed: Uint32Array;
+  private gen = 1;
+  private readonly heap = new MinHeap();
+
+  constructor(col: CollisionWorld, cell: number, agentRadius: number, maxSlope = 0.6) {
+    const t = col.terrain;
+    this.cell = cell;
+    this.minX = t.minX;
+    this.minZ = t.minZ;
+    this.cols = Math.floor((t.maxX - t.minX) / cell);
+    this.rows = Math.floor((t.maxZ - t.minZ) / cell);
+    const n = this.cols * this.rows;
+    this.blocked = new Uint8Array(n);
+    this.g = new Float32Array(n);
+    this.parent = new Int32Array(n);
+    this.stamp = new Uint32Array(n);
+    this.closed = new Uint32Array(n);
+    for (let j = 0; j < this.rows; j++) {
+      for (let i = 0; i < this.cols; i++) {
+        const x = this.minX + (i + 0.5) * cell, z = this.minZ + (j + 0.5) * cell;
+        const h = col.heightAt(x, z);
+        if (h < t.waterLevel + 0.15) {
+          this.blocked[j * this.cols + i] = 1;
+          continue;
+        }
+        const nrm = col.normalAt(x, z);
+        if (nrm.y < 1 - maxSlope * 0.5) this.blocked[j * this.cols + i] = 1;
+      }
+    }
+    for (const c of col.colliders) {
+      if (!c.solid) continue;
+      const ground = col.heightAt(c.cx, c.cz);
+      if (c.cy + c.hy < ground + 0.45) continue; // low enough to step over
+      if (c.cy - c.hy > ground + 2.2) continue; // overhead (roofs)
+      const r = Math.hypot(c.hx, c.hz) + agentRadius;
+      const i0 = Math.max(0, Math.floor((c.cx - r - this.minX) / cell)), i1 = Math.min(this.cols - 1, Math.floor((c.cx + r - this.minX) / cell));
+      const j0 = Math.max(0, Math.floor((c.cz - r - this.minZ) / cell)), j1 = Math.min(this.rows - 1, Math.floor((c.cz + r - this.minZ) / cell));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const x = this.minX + (i + 0.5) * cell, z = this.minZ + (j + 0.5) * cell;
+          if (col.pointInBoxXZ(c, x, z, agentRadius)) this.blocked[j * this.cols + i] = 1;
+        }
+      }
+    }
+  }
+
+  idx(x: number, z: number): number {
+    const i = Math.floor((x - this.minX) / this.cell), j = Math.floor((z - this.minZ) / this.cell);
+    if (i < 0 || j < 0 || i >= this.cols || j >= this.rows) return -1;
+    return j * this.cols + i;
+  }
+
+  isFree(x: number, z: number): boolean {
+    const k = this.idx(x, z);
+    return k >= 0 && this.blocked[k] === 0;
+  }
+
+  /** Nearest free cell centre within a search radius (in cells). */
+  nearestFree(x: number, z: number, radius = 8): NavPoint | null {
+    if (this.isFree(x, z)) return { x, z };
+    for (let r = 1; r <= radius; r++) {
+      for (let dj = -r; dj <= r; dj++) {
+        for (let di = -r; di <= r; di++) {
+          if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
+          const px = x + di * this.cell, pz = z + dj * this.cell;
+          if (this.isFree(px, pz)) return { x: px, z: pz };
+        }
+      }
+    }
+    return null;
+  }
+
+  private center(k: number): NavPoint {
+    const i = k % this.cols, j = Math.floor(k / this.cols);
+    return { x: this.minX + (i + 0.5) * this.cell, z: this.minZ + (j + 0.5) * this.cell };
+  }
+
+  /** True if a straight walk between two points crosses only free cells. */
+  walkable(a: NavPoint, b: NavPoint): boolean {
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    const steps = Math.ceil(d / (this.cell * 0.4));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / Math.max(1, steps);
+      if (!this.isFree(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)) return false;
+    }
+    return true;
+  }
+
+  /** A* search; returns a string-pulled list of waypoints (excluding the start) or null. */
+  findPath(from: NavPoint, to: NavPoint, maxExpand = 60000): NavPoint[] | null {
+    const s0 = this.nearestFree(from.x, from.z);
+    const t0 = this.nearestFree(to.x, to.z);
+    if (!s0 || !t0) return null;
+    const start = this.idx(s0.x, s0.z), goal = this.idx(t0.x, t0.z);
+    if (start < 0 || goal < 0) return null;
+    const gen = ++this.gen;
+    const cols = this.cols;
+    const gi = goal % cols, gj = Math.floor(goal / cols);
+    const h = (k: number): number => {
+      const dx = Math.abs((k % cols) - gi), dz = Math.abs(Math.floor(k / cols) - gj);
+      return (Math.max(dx, dz) + 0.414 * Math.min(dx, dz)) * 1.2;
+    };
+    this.heap.clear();
+    this.g[start] = 0;
+    this.stamp[start] = gen;
+    this.parent[start] = -1;
+    this.heap.push(h(start), start);
+    let expanded = 0;
+    let best = start, bestH = h(start);
+    while (this.heap.size > 0 && expanded < maxExpand) {
+      const cur = this.heap.pop();
+      if (this.closed[cur] === gen) continue;
+      this.closed[cur] = gen;
+      expanded++;
+      const hc = h(cur);
+      if (hc < bestH) {
+        bestH = hc;
+        best = cur;
+      }
+      if (cur === goal) break;
+      const ci = cur % cols, cj = Math.floor(cur / cols);
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          if (di === 0 && dj === 0) continue;
+          const ni = ci + di, nj = cj + dj;
+          if (ni < 0 || nj < 0 || ni >= cols || nj >= this.rows) continue;
+          const nk = nj * cols + ni;
+          if (this.blocked[nk]) continue;
+          if (di !== 0 && dj !== 0 && (this.blocked[cj * cols + ni] || this.blocked[nj * cols + ci])) continue;
+          const ng = this.g[cur] + (di !== 0 && dj !== 0 ? 1.414 : 1);
+          if (this.stamp[nk] === gen && ng >= this.g[nk]) continue;
+          this.stamp[nk] = gen;
+          this.g[nk] = ng;
+          this.parent[nk] = cur;
+          this.heap.push(ng + h(nk), nk);
+        }
+      }
+    }
+    const end = this.closed[goal] === gen ? goal : best;
+    const raw: NavPoint[] = [];
+    for (let k = end; k !== -1 && raw.length < 20000; k = this.parent[k]) raw.push(this.center(k));
+    raw.reverse();
+    if (end === goal) raw[raw.length - 1] = { x: to.x, z: to.z };
+    // String pulling (greedy, linear in path length).
+    const out: NavPoint[] = [];
+    let anchor: NavPoint = { x: from.x, z: from.z };
+    for (let j = 1; j < raw.length; j++) {
+      if (!this.walkable(anchor, raw[j])) {
+        anchor = raw[j - 1];
+        out.push(anchor);
+      }
+    }
+    if (raw.length) out.push(raw[raw.length - 1]);
+    return out;
+  }
+}

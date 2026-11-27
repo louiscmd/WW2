@@ -1,0 +1,641 @@
+// A battle session: loads the map, spawns forces, runs AI, projectiles, objectives, respawns and
+// reports events to the HUD. Implements BattleContext for the entities.
+import { Vector3, WebGLRenderer } from 'three';
+import { audio, EngineHandle } from '../core/audio';
+import { Rng } from '../core/math';
+import { profile, saveProfile, settings } from '../core/settings';
+import { Faction, factionName, opponent } from '../sim/ballistics';
+import { AIRCRAFT, findAircraft, isBomber } from '../sim/flight';
+import { findTank } from '../sim/armor';
+import { InfantryClass } from '../sim/infantry';
+import { Mission } from '../sim/objectives';
+import { COUNTRYSIDE, TERRAINS } from '../sim/terrain';
+import { AircraftAI, TankAI } from '../ai/vehicleAI';
+import { SoldierAI } from '../ai/soldierAI';
+import { Aircraft } from '../entities/aircraft';
+import { Effects } from '../entities/effects';
+import { ProjectileSystem } from '../entities/projectiles';
+import { Soldier } from '../entities/soldier';
+import { Tank } from '../entities/tank';
+import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
+import { buildBzura, buildCountryside, buildWesterplatte, MapLayout } from '../world/maps';
+import { World } from '../world/world';
+import { ScenarioDef } from './scenarios';
+
+export interface KillEvent {
+  time: number;
+  text: string;
+  player: boolean;
+}
+
+export interface DeployChoice {
+  faction: Faction;
+  cls: InfantryClass;
+  /** Vehicle id for tank/aircraft modes. */
+  vehicle?: string;
+  airStart?: boolean;
+}
+
+const SQUAD_CLASSES = [
+  InfantryClass.SquadLeader, InfantryClass.Rifleman, InfantryClass.MachineGunner, InfantryClass.Rifleman,
+  InfantryClass.Medic, InfantryClass.Rifleman, InfantryClass.AntiTank, InfantryClass.Rifleman, InfantryClass.Sniper,
+];
+
+const POLISH_NAMES = ['Kowalski', 'Nowak', 'Wisniewski', 'Wojcik', 'Kaminski', 'Lewandowski', 'Zielinski', 'Szymanski', 'Wozniak', 'Dabrowski', 'Kozlowski', 'Mazur', 'Krawczyk', 'Grabowski'];
+const GERMAN_NAMES = ['Mueller', 'Schmidt', 'Schneider', 'Fischer', 'Weber', 'Meyer', 'Wagner', 'Becker', 'Schulz', 'Hoffmann', 'Koch', 'Richter', 'Klein', 'Wolf'];
+
+export class Battle implements BattleContext {
+  readonly scenario: ScenarioDef;
+  readonly world: World;
+  readonly effects: Effects;
+  readonly projectiles = new ProjectileSystem();
+  readonly rng = new Rng(Date.now() & 0xffff);
+  readonly mission: Mission;
+  readonly layout: MapLayout;
+  time = 0;
+  soldiers: Soldier[] = [];
+  tanks: Tank[] = [];
+  aircraft: Aircraft[] = [];
+  readonly soldierAI = new Map<Soldier, SoldierAI>();
+  readonly tankAI = new Map<Tank, TankAI>();
+  readonly planeAI = new Map<Aircraft, AircraftAI>();
+  readonly kills: KillEvent[] = [];
+  /** Player state */
+  playerFaction: Faction = Faction.Poland;
+  playerSoldier: Soldier | null = null;
+  playerTank: Tank | null = null;
+  playerAircraft: Aircraft | null = null;
+  playerDeadAt = -1;
+  lastDeploy: DeployChoice | null = null;
+  hitMarker = 0;
+  hitText = '';
+  hitTextTime = -99;
+  stats = { kills: 0, deaths: 0, shots: 0 };
+  private spawnTimer: Record<number, number> = { [Faction.Poland]: 0, [Faction.Germany]: 0 };
+  private bombardTimer = 15;
+  private engine: EngineHandle | null = null;
+  private engineOwner: Combatant | null = null;
+  private resultRecorded = false;
+  private bomberRuns = 0;
+
+  get realism() {
+    return settings.realism;
+  }
+
+  constructor(scenario: ScenarioDef, renderer: WebGLRenderer) {
+    this.scenario = scenario;
+    this.world = new World(TERRAINS[scenario.map], scenario.atmosphere, renderer);
+    this.effects = new Effects(this.world.scene);
+    this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world) : buildCountryside(this.world);
+    this.mission = new Mission({ attacker: scenario.attacker, timeLimitS: scenario.timeLimitS, tickets: { ...scenario.tickets }, sequential: true });
+    for (const z of scenario.zones) this.mission.addCapture(z, opponent(scenario.attacker));
+    if (scenario.mode === 'aircraft') {
+      this.mission.addDestroy('bombers', 'Shoot down 4 bombers', Faction.Poland, 4);
+      this.mission.addDestroy('town', 'Bomb the railway junction (3 bomb runs)', Faction.Germany, 3);
+    }
+    if (scenario.mode === 'tank') this.mission.addDestroy('armour', 'Knock out 4 enemy tanks', scenario.attacker, 4);
+    this.populate();
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // BattleContext
+  // ------------------------------------------------------------------------------------------
+  *combatants(): Iterable<Combatant> {
+    for (const s of this.soldiers) if (!s.inVehicle) yield s;
+    for (const t of this.tanks) yield t;
+    for (const a of this.aircraft) yield a;
+  }
+
+  fire(p: ProjectileSpawn): void {
+    this.projectiles.fire(p);
+    if (this.isPlayer(p.source)) this.stats.shots++;
+  }
+
+  explode(point: Vector3, explosiveKg: number, source: Combatant | null): void {
+    this.effects.explosion(point, explosiveKg);
+    audio.explosion(point, explosiveKg);
+    for (const c of [...this.combatants()]) {
+      if (!c.alive && c.kind !== 'tank') continue;
+      if (c.center.distanceTo(point) < 60) c.onBlast(point, explosiveKg, source, this);
+    }
+  }
+
+  isPlayer(c: Combatant | null | undefined): boolean {
+    return !!c && (c === this.playerSoldier || c === this.playerTank || c === this.playerAircraft);
+  }
+
+  reportHit(source: Combatant | null, victim: Combatant, feedback: string): void {
+    if (!this.isPlayer(source) || victim.faction === this.playerFaction) return;
+    this.hitMarker = 0.25;
+    if (feedback !== 'hit' && feedback !== 'kill') {
+      this.hitText = feedback;
+      this.hitTextTime = this.time;
+    }
+    audio.hitMarker();
+  }
+
+  reportKill(victim: Combatant, killer: Combatant | null, how: string): void {
+    const kName = killer ? `${killer.name} (${factionName(killer.faction)})` : '';
+    const text = killer && killer !== victim ? `${kName}  →  ${victim.name}  [${how}]` : `${victim.name} (${factionName(victim.faction)}) ${how}`;
+    const playerInvolved = this.isPlayer(killer) || this.isPlayer(victim);
+    this.kills.push({ time: this.time, text, player: playerInvolved });
+    if (this.kills.length > 8) this.kills.shift();
+    this.mission.onLoss(victim.faction, victim.tag);
+    if (this.isPlayer(killer) && victim.faction !== this.playerFaction) {
+      this.stats.kills++;
+      profile.kills++;
+      if (victim.kind === 'aircraft') profile.aircraftKills++;
+      if (victim.kind === 'tank') profile.tankKills++;
+    }
+    if (this.isPlayer(victim)) {
+      this.stats.deaths++;
+      profile.deaths++;
+      this.playerDeadAt = this.time;
+    }
+    saveProfile();
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Spawning
+  // ------------------------------------------------------------------------------------------
+  private spawnPoint(f: Faction): Vector3 {
+    const pts = this.layout.spawns[f];
+    const p = pts[this.rng.int(0, pts.length - 1)];
+    const x = p.x + this.rng.range(-6, 6), z = p.z + this.rng.range(-6, 6);
+    const free = this.world.nav?.nearestFree(x, z, 10) ?? { x, z };
+    return new Vector3(free.x, this.world.col.heightAt(free.x, free.z), free.z);
+  }
+
+  private faceToward(from: Vector3, to: { x: number; z: number }): number {
+    return Math.atan2(-(to.x - from.x), -(to.z - from.z));
+  }
+
+  spawnSoldier(f: Faction, cls: InfantryClass, at?: Vector3): Soldier {
+    const names = f === Faction.Poland ? POLISH_NAMES : GERMAN_NAMES;
+    const s = new Soldier(f, cls, `${this.rng.pick(names)}`);
+    const p = at ?? this.spawnPoint(f);
+    const target = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
+    s.spawnAt(p.x, p.y, p.z, this.faceToward(p, target));
+    this.world.scene.add(s.model.root);
+    this.soldiers.push(s);
+    return s;
+  }
+
+  private spawnAISoldier(f: Faction, near?: Vector3): void {
+    const count = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length;
+    const cls = SQUAD_CLASSES[count % SQUAD_CLASSES.length];
+    const s = this.spawnSoldier(f, cls, near);
+    const ai = new SoldierAI(s, this.rng.range(0.35, 0.75));
+    s.squad = Math.floor(count / 6);
+    this.soldierAI.set(s, ai);
+    this.assignOrder(ai);
+  }
+
+  private assignOrder(ai: SoldierAI): void {
+    const zone = this.mission.activeCapture?.zone?.def;
+    if (!zone) {
+      ai.order = null;
+      return;
+    }
+    const attacking = ai.s.faction === this.scenario.attacker;
+    ai.order = { x: zone.x + this.rng.range(-8, 8), z: zone.z + this.rng.range(-8, 8), radius: zone.radius, mode: attacking ? 'attack' : 'defend' };
+  }
+
+  private spawnTank(f: Faction, id: string, at: Vector3, yaw: number, ai: boolean): Tank {
+    const t = new Tank(findTank(id), f);
+    t.place(at.x, at.z, yaw, this);
+    t.autoRange = true;
+    this.world.scene.add(t.model);
+    this.tanks.push(t);
+    t.tag = 'armour';
+    if (ai) {
+      const c = new TankAI(t);
+      this.tankAI.set(t, c);
+      const zone = this.mission.activeCapture?.zone?.def;
+      if (zone) c.objective = { x: zone.x + this.rng.range(-20, 20), z: zone.z + this.rng.range(-20, 20) };
+    }
+    return t;
+  }
+
+  spawnAircraft(f: Faction, id: string, ai: boolean, role: 'fighter' | 'escort' | 'bomber', pos: Vector3, heading: number, speed: number): Aircraft {
+    const a = new Aircraft(findAircraft(id), f);
+    a.placeInAir(pos, heading, speed);
+    this.world.scene.add(a.model);
+    this.aircraft.push(a);
+    if (ai) {
+      const c = new AircraftAI(a, role);
+      c.cruiseAlt = pos.y;
+      this.planeAI.set(a, c);
+    }
+    return a;
+  }
+
+  private populate(): void {
+    const sc = this.scenario;
+    if (sc.mode === 'infantry') {
+      // Defenders start in their positions, attackers at the assembly area.
+      const def = opponent(sc.attacker);
+      for (let i = 0; i < sc.infantry[def]; i++) {
+        const z = sc.zones[i % sc.zones.length];
+        const p = this.world.nav?.nearestFree(z.x + this.rng.range(-12, 12), z.z + this.rng.range(-12, 12), 12);
+        this.spawnAISoldier(def, p ? new Vector3(p.x, this.world.col.heightAt(p.x, p.z), p.z) : undefined);
+      }
+      for (let i = 0; i < sc.infantry[sc.attacker]; i++) this.spawnAISoldier(sc.attacker);
+    } else if (sc.mode === 'tank') {
+      const plBase = this.layout.spawns[Faction.Poland][0];
+      const deBase = this.scenario.zones[1];
+      const plTanks = ['7tp', '7tp', 'vickers_e', 'tks'];
+      plTanks.forEach((id, i) => this.spawnTank(Faction.Poland, id, new Vector3(plBase.x - 30 + i * 20, 0, plBase.z + 40), Math.PI, true));
+      const deTanks = ['pz2c', 'pz2c', 'pz1b', 'pz3e'];
+      deTanks.forEach((id, i) => {
+        const t = this.spawnTank(Faction.Germany, id, new Vector3(deBase.x - 60 + i * 40, 0, deBase.z - 80 + (i % 2) * 30), 0, true);
+        const c = this.tankAI.get(t)!;
+        c.objective = { x: t.pos.x, z: t.pos.z };
+      });
+      for (const f of [Faction.Poland, Faction.Germany]) for (let i = 0; i < sc.infantry[f]; i++) this.spawnAISoldier(f);
+    } else {
+      this.populateAir();
+    }
+  }
+
+  private populateAir(): void {
+    const E = COUNTRYSIDE.bomberEntry;
+    const town = COUNTRYSIDE.town;
+    const target = new Vector3(town.x, this.world.col.heightAt(town.x, town.z), town.z);
+    const heading = (Math.atan2(town.x - E.x, -(town.z - E.z)) * 180) / Math.PI;
+    const leaderPos = new Vector3(E.x, 2600, E.z);
+    const bombers = ['he111p2', 'he111p2', 'do17z', 'he111p2', 'do17z'];
+    let leader: Aircraft | null = null;
+    bombers.forEach((id, i) => {
+      const offset = new Vector3((i % 2 ? 1 : -1) * Math.ceil(i / 2) * 60, 0, Math.ceil(i / 2) * 70);
+      const a = this.spawnAircraft(Faction.Germany, id, true, 'bomber', leaderPos.clone().add(offset), heading, 95);
+      a.tag = 'bombers';
+      const ai = this.planeAI.get(a)!;
+      ai.bombTarget = target;
+      ai.cruiseAlt = 2600;
+      if (leader) {
+        ai.leader = leader;
+        ai.formation.copy(offset);
+      } else leader = a;
+      ai.onBombRun = () => {
+        this.bomberRuns++;
+        this.mission.onLoss(Faction.Poland, 'town');
+        this.kills.push({ time: this.time, text: `${a.name} released bombs over the target`, player: false });
+      };
+    });
+    for (let i = 0; i < 3; i++) {
+      const off = new Vector3(-150 + i * 150, 500, 250);
+      const a = this.spawnAircraft(Faction.Germany, 'bf109e1', true, 'escort', leaderPos.clone().add(off), heading, 110);
+      const ai = this.planeAI.get(a)!;
+      ai.leader = leader;
+      ai.formation.copy(off);
+      ai.cruiseAlt = 3100;
+    }
+    // Polish flight (the player joins at deploy time).
+    const af = COUNTRYSIDE.airfield;
+    for (let i = 0; i < 3; i++) {
+      const a = this.spawnAircraft(Faction.Poland, i === 2 ? 'pzl_p7a' : 'pzl_p11c', true, 'fighter', new Vector3(af.x - 400 - i * 120, 1500 + i * 80, af.z - 200 - i * 60), 270, 85);
+      this.planeAI.get(a)!.cruiseAlt = 2400;
+      this.planeAI.get(a)!.route = [new Vector3(0, 2400, -1500), new Vector3(-3000, 2400, -1800)];
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Player deployment
+  // ------------------------------------------------------------------------------------------
+  deploy(choice: DeployChoice): void {
+    this.lastDeploy = choice;
+    this.playerFaction = choice.faction;
+    this.playerDeadAt = -1;
+    this.playerSoldier = null;
+    this.playerTank = null;
+    this.playerAircraft = null;
+    const sc = this.scenario;
+    if (sc.mode === 'aircraft') {
+      const id = choice.vehicle ?? (choice.faction === Faction.Poland ? 'pzl_p11c' : 'bf109e1');
+      if (choice.faction === Faction.Poland) {
+        const af = COUNTRYSIDE.airfield;
+        const a = this.spawnAircraft(Faction.Poland, id, false, 'fighter', new Vector3(af.x + 300, 0, af.z), 270, 0);
+        if (choice.airStart) a.placeInAir(new Vector3(af.x - 200, 1800, af.z - 300), 270, 85);
+        else a.placeOnGround(new Vector3(af.x + 300, this.world.col.heightAt(af.x + 300, af.z), af.z), 270);
+        a.playerSeat = 0;
+        a.name = `${profile.callsign} (${a.spec.name})`;
+        this.playerAircraft = a;
+      } else {
+        const lead = this.aircraft.find((x) => x.alive && x.tag === 'bombers');
+        const pos = lead ? lead.pos.clone().add(new Vector3(0, 450, 300)) : new Vector3(COUNTRYSIDE.bomberEntry.x, 3000, COUNTRYSIDE.bomberEntry.z);
+        const heading = lead ? lead.state.quat ? (Math.atan2(lead.forward().x, -lead.forward().z) * 180) / Math.PI : 90 : 90;
+        const a = this.spawnAircraft(Faction.Germany, id, false, 'escort', pos, heading, 115);
+        a.playerSeat = 0;
+        a.name = `${profile.callsign} (${a.spec.name})`;
+        this.playerAircraft = a;
+      }
+      this.startEngine('aircraft');
+      return;
+    }
+    if (sc.mode === 'tank' && choice.vehicle) {
+      const p = this.spawnPoint(choice.faction);
+      const target = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
+      const t = this.spawnTank(choice.faction, choice.vehicle, p, this.faceToward(p, target), false);
+      t.playerControlled = true;
+      t.name = `${profile.callsign} (${t.spec.name})`;
+      t.autoRange = settings.realism === 'arcade';
+      this.playerTank = t;
+      this.startEngine('tank');
+      return;
+    }
+    const s = this.spawnSoldier(choice.faction, choice.cls);
+    s.isPlayer = true;
+    s.name = profile.callsign;
+    this.playerSoldier = s;
+    // AI of the same faction near the player form a squad led by a player squad leader.
+    if (choice.cls === InfantryClass.SquadLeader) {
+      let n = 0;
+      for (const [o, ai] of this.soldierAI) if (o.faction === s.faction && o.alive && n < 5 && o.pos.distanceTo(s.pos) < 60) {
+        ai.leader = s;
+        n++;
+      }
+    }
+    this.stopEngine();
+  }
+
+  startEngine(kind: 'aircraft' | 'tank'): void {
+    this.stopEngine();
+    const owner = kind === 'aircraft' ? this.playerAircraft : this.playerTank;
+    if (!owner) return;
+    const radial = kind === 'aircraft' && (this.playerAircraft!.spec.id.startsWith('pzl') || this.playerAircraft!.spec.id === 'do17z');
+    this.engine = audio.engine(kind === 'tank' ? 'tank' : radial ? 'radial' : 'inline');
+    this.engineOwner = owner;
+  }
+
+  stopEngine(): void {
+    this.engine?.stop();
+    this.engine = null;
+    this.engineOwner = null;
+  }
+
+  /** Player in a soldier body enters a nearby friendly vehicle. */
+  tryEnterVehicle(): boolean {
+    const s = this.playerSoldier;
+    if (!s || !s.alive) return false;
+    for (const t of this.tanks) {
+      if (!t.alive || t.faction !== s.faction || t.playerControlled) continue;
+      if (t.pos.distanceTo(s.pos) > Math.max(4, t.spec.length * 0.8)) continue;
+      // Take over the tank (the AI crew becomes yours).
+      this.tankAI.delete(t);
+      t.playerControlled = true;
+      t.occupant = s;
+      t.autoRange = settings.realism === 'arcade';
+      s.inVehicle = true;
+      s.model.root.visible = false;
+      this.playerTank = t;
+      this.startEngine('tank');
+      return true;
+    }
+    for (const a of this.aircraft) {
+      if (!a.alive || a.faction !== s.faction || a.playerSeat >= 0 || !a.state.onGround || a.state.vel.length() > 3) continue;
+      if (a.pos.distanceTo(s.pos) > a.spec.wingSpan * 0.6) continue;
+      this.planeAI.delete(a);
+      a.playerSeat = 0;
+      s.inVehicle = true;
+      s.model.root.visible = false;
+      this.playerAircraft = a;
+      this.startEngine('aircraft');
+      return true;
+    }
+    return false;
+  }
+
+  tryExitVehicle(): boolean {
+    const t = this.playerTank;
+    if (t && t.alive && Math.abs(t.drive.speed) < 2) {
+      const s = t.occupant ?? this.spawnSoldier(t.faction, InfantryClass.Engineer);
+      const r = new Vector3(Math.cos(t.yaw), 0, -Math.sin(t.yaw)).multiplyScalar(t.spec.width / 2 + 1.2);
+      const p = t.pos.clone().add(r);
+      s.spawnAt(p.x, this.world.col.heightAt(p.x, p.z), p.z, t.yaw);
+      s.inVehicle = false;
+      s.isPlayer = true;
+      s.name = profile.callsign;
+      s.model.root.visible = true;
+      t.occupant = null;
+      t.playerControlled = false;
+      t.throttle = 0;
+      t.steer = 0;
+      t.mgTrigger = false;
+      this.playerTank = null;
+      this.playerSoldier = s;
+      this.stopEngine();
+      return true;
+    }
+    const a = this.playerAircraft;
+    if (a && a.alive && a.state.onGround && a.state.vel.length() < 2) {
+      const p = a.pos.clone().add(new Vector3(Math.cos(0) * a.spec.wingSpan * 0.6, 0, 0));
+      const s = this.spawnSoldier(a.faction, InfantryClass.Rifleman, new Vector3(p.x, this.world.col.heightAt(p.x, p.z), p.z));
+      s.isPlayer = true;
+      s.name = profile.callsign;
+      a.playerSeat = -1;
+      this.playerAircraft = null;
+      this.playerSoldier = s;
+      this.stopEngine();
+      return true;
+    }
+    return false;
+  }
+
+  get playerAlive(): boolean {
+    if (this.playerSoldier) return this.playerSoldier.alive;
+    if (this.playerTank) return this.playerTank.alive;
+    if (this.playerAircraft) return this.playerAircraft.alive;
+    return false;
+  }
+
+  get playerDeployed(): boolean {
+    return !!(this.playerSoldier || this.playerTank || this.playerAircraft);
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Update
+  // ------------------------------------------------------------------------------------------
+  update(dt: number): void {
+    this.time += dt;
+    this.hitMarker = Math.max(0, this.hitMarker - dt);
+    const sc = this.scenario;
+
+    // AI
+    for (const [s, ai] of this.soldierAI) if (s.alive) ai.update(dt, this);
+    for (const [t, ai] of this.tankAI) if (t.alive) ai.update(dt, this);
+    for (const ai of this.planeAI.values()) ai.update(dt, this);
+
+    // Entities
+    for (const s of this.soldiers) s.update(dt, this);
+    this.separateSoldiers();
+    for (const t of this.tanks) t.update(dt, this);
+    for (const a of this.aircraft) a.update(dt, this);
+
+    // Suppression targets for projectiles
+    this.projectiles.suppressible = this.soldiers.filter((s) => s.alive && !s.inVehicle).map((s) => ({
+      center: s.center, faction: s.faction, isPlayer: s.isPlayer,
+      suppress: (amt: number) => { s.injury.suppression = Math.min(1, s.injury.suppression + amt); },
+    }));
+    this.projectiles.update(dt, this);
+    this.effects.update(dt);
+
+    // Objectives
+    const prevActive = this.mission.activeCapture;
+    this.mission.update(dt, (z) => {
+      let pl = 0, de = 0;
+      for (const s of this.soldiers) {
+        if (!s.alive || s.inVehicle) continue;
+        if (Math.hypot(s.pos.x - z.x, s.pos.z - z.z) < z.radius) s.faction === Faction.Poland ? pl++ : de++;
+      }
+      for (const t of this.tanks) {
+        if (!t.alive) continue;
+        if (Math.hypot(t.pos.x - z.x, t.pos.z - z.z) < z.radius) t.faction === Faction.Poland ? (pl += 2) : (de += 2);
+      }
+      return { pl, de };
+    });
+    if (this.mission.activeCapture !== prevActive) {
+      for (const ai of this.soldierAI.values()) this.assignOrder(ai);
+      const zone = this.mission.activeCapture?.zone?.def;
+      if (zone) for (const [t, ai] of this.tankAI) {
+        if (t.faction === sc.attacker || this.rng.next() < 0.5) ai.objective = { x: zone.x + this.rng.range(-25, 25), z: zone.z + this.rng.range(-25, 25) };
+      }
+    }
+
+    // Reinforcements
+    if (sc.mode !== 'aircraft') {
+      for (const f of [Faction.Poland, Faction.Germany]) {
+        this.spawnTimer[f] -= dt;
+        const alive = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length;
+        if (alive < sc.infantry[f] && this.spawnTimer[f] <= 0 && this.mission.tickets[f] > 0 && !this.mission.result) {
+          this.spawnTimer[f] = f === sc.attacker ? 2.5 : 4;
+          this.spawnAISoldier(f);
+        }
+      }
+      if (sc.mode === 'tank') this.respawnTanks(dt);
+    }
+    // Ambient naval bombardment at Westerplatte (keeps clear of the player).
+    if (this.layout.bombardFrom && this.layout.bombardArea && !this.mission.result) {
+      this.bombardTimer -= dt;
+      if (this.bombardTimer <= 0) {
+        this.bombardTimer = 18 + this.rng.range(0, 22);
+        const A = this.layout.bombardArea;
+        const pp = this.playerPosition();
+        for (let tries = 0; tries < 8; tries++) {
+          const x = this.rng.range(A.minX, A.maxX), z = this.rng.range(A.minZ, A.maxZ);
+          if (pp && Math.hypot(pp.x - x, pp.z - z) < 70) continue;
+          const from = this.layout.bombardFrom;
+          this.effects.muzzleFlash(from, new Vector3(1, 0.1, 0), 12);
+          audio.shot('tankGun', from);
+          const p = new Vector3(x, this.world.col.heightAt(x, z) + 0.5, z);
+          window.setTimeout(() => this.explode(p, 18, null), 1800);
+          break;
+        }
+      }
+    }
+    // Remove old corpses and wrecks
+    this.cleanup();
+    // Engine sound
+    if (this.engine && this.engineOwner) {
+      if (this.engineOwner === this.playerAircraft && this.playerAircraft) {
+        const s = this.playerAircraft.state;
+        this.engine.set(s.pos, s.engineRunning ? 0.3 + 0.7 * s.throttleActual : 0, s.engineRunning ? 0.4 + 0.6 * s.throttleActual : 0);
+      } else if (this.engineOwner === this.playerTank && this.playerTank) {
+        const t = this.playerTank;
+        const rpm = Math.min(1, 0.25 + Math.abs(t.throttle) * 0.5 + Math.abs(t.drive.speed) / 12);
+        this.engine.set(t.pos, t.alive ? rpm : 0, t.alive ? 0.4 + Math.abs(t.throttle) * 0.6 : 0);
+      }
+    }
+    if (this.mission.result && !this.resultRecorded) {
+      this.resultRecorded = true;
+      profile.missionsPlayed++;
+      if (this.mission.result.winner === this.playerFaction) profile.missionsWon++;
+      saveProfile();
+    }
+  }
+
+  private tankRespawn: Record<number, number> = { [Faction.Poland]: 0, [Faction.Germany]: 0 };
+
+  private respawnTanks(dt: number): void {
+    for (const f of [Faction.Poland, Faction.Germany]) {
+      const alive = this.tanks.filter((t) => t.faction === f && t.alive && !t.playerControlled).length;
+      this.tankRespawn[f] -= dt;
+      if (alive < 3 && this.tankRespawn[f] <= 0 && this.mission.tickets[f] > 4 && !this.mission.result) {
+        this.tankRespawn[f] = 45;
+        const p = this.spawnPoint(f);
+        const ids = f === Faction.Poland ? ['7tp', 'vickers_e', 'tks'] : ['pz2c', 'pz1b', 'pz3e', 'pz2c'];
+        const zone = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
+        this.spawnTank(f, this.rng.pick(ids), p, this.faceToward(p, zone), true);
+      }
+    }
+  }
+
+  private separateSoldiers(): void {
+    const list = this.soldiers.filter((s) => s.alive && !s.inVehicle);
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      for (let j = i + 1; j < list.length; j++) {
+        const b = list[j];
+        const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > 0.5 || d2 < 1e-6) continue;
+        const d = Math.sqrt(d2), push = (0.7 - d) * 0.5;
+        if (push <= 0) continue;
+        a.pos.x -= (dx / d) * push;
+        a.pos.z -= (dz / d) * push;
+        b.pos.x += (dx / d) * push;
+        b.pos.z += (dz / d) * push;
+      }
+      // Keep soldiers out of tanks
+      for (const t of this.tanks) {
+        const dx = a.pos.x - t.pos.x, dz = a.pos.z - t.pos.z;
+        const r = t.spec.length * 0.5 + 0.4;
+        const d = Math.hypot(dx, dz);
+        if (d < r && d > 1e-3) {
+          a.pos.x = t.pos.x + (dx / d) * r;
+          a.pos.z = t.pos.z + (dz / d) * r;
+        }
+      }
+    }
+  }
+
+  private cleanup(): void {
+    for (let i = this.soldiers.length - 1; i >= 0; i--) {
+      const s = this.soldiers[i];
+      if (!s.alive && s.deathTime > 45 && !s.isPlayer) {
+        this.world.scene.remove(s.model.root);
+        this.soldierAI.get(s)?.update(0, this);
+        this.soldierAI.delete(s);
+        this.soldiers.splice(i, 1);
+      }
+    }
+    for (let i = this.aircraft.length - 1; i >= 0; i--) {
+      const a = this.aircraft[i];
+      if (!a.alive && a.state.crashed && this.time - a.destroyedAt > 120 && a !== this.playerAircraft) {
+        this.world.scene.remove(a.model);
+        this.planeAI.delete(a);
+        this.aircraft.splice(i, 1);
+      }
+    }
+  }
+
+  playerPosition(): Vector3 | null {
+    if (this.playerSoldier) return this.playerSoldier.pos;
+    if (this.playerTank) return this.playerTank.pos;
+    if (this.playerAircraft) return this.playerAircraft.pos;
+    return null;
+  }
+
+  /** Aircraft types the player may pick for a faction in this scenario. */
+  static aircraftChoices(f: Faction): string[] {
+    return AIRCRAFT.filter((a) => a.side === f && (f === Faction.Poland ? !isBomber(a) || a.id === 'pzl_23b' : a.role === 'fighter' || a.role === 'heavyFighter' || a.id === 'ju87b1')).map((a) => a.id);
+  }
+
+  dispose(): void {
+    this.stopEngine();
+    this.world.scene.traverse((o) => {
+      const m = o as unknown as { geometry?: { dispose(): void } };
+      m.geometry?.dispose();
+    });
+  }
+}

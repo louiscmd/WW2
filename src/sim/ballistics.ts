@@ -1,0 +1,205 @@
+// Munitions database and exterior ballistics.
+// Every projectile (rifle bullet, aircraft cannon shell, tank shell, bomb) is one Munition record
+// flown by the same integrator. Figures are approximate public-source values (see DEVELOPMENT_STATUS.md).
+import { Vector3 } from 'three';
+import { airDensity, clamp, clamp01, GRAVITY, lerp, speedOfSound, sq } from '../core/math';
+
+export enum Faction {
+  None = 0,
+  Poland = 1,
+  Germany = 2,
+}
+
+export const opponent = (f: Faction): Faction =>
+  f === Faction.Poland ? Faction.Germany : f === Faction.Germany ? Faction.Poland : Faction.None;
+
+export const factionName = (f: Faction): string =>
+  f === Faction.Poland ? 'Poland' : f === Faction.Germany ? 'Germany' : 'Neutral';
+
+export type MunitionKind = 'bullet' | 'apBullet' | 'cannonHE' | 'shellAP' | 'shellAPHE' | 'shellHE' | 'bomb';
+
+export interface Munition {
+  id: string;
+  name: string;
+  kind: MunitionKind;
+  massKg: number;
+  diameterMm: number;
+  /** Drag relative to the G7-like reference curve. */
+  formFactor: number;
+  /** Reference velocity the penetration figure is quoted at. */
+  muzzleVelocity: number;
+  /** mm of rolled homogeneous armour at muzzleVelocity, 0 degrees. */
+  penetrationMm: number;
+  /** Damage to an unarmoured torso at muzzleVelocity. */
+  baseDamage: number;
+  /** TNT-equivalent filler. */
+  explosiveKg: number;
+  ricochetAngleDeg: number;
+  normalizationDeg: number;
+}
+
+const M = (
+  id: string, name: string, kind: MunitionKind, massKg: number, diameterMm: number, formFactor: number,
+  muzzleVelocity: number, penetrationMm: number, baseDamage: number, explosiveKg: number,
+  ricochetAngleDeg: number, normalizationDeg: number,
+): Munition => ({ id, name, kind, massKg, diameterMm, formFactor, muzzleVelocity, penetrationMm, baseDamage, explosiveKg, ricochetAngleDeg, normalizationDeg });
+
+export const MUNITIONS: readonly Munition[] = [
+  // Small arms
+  M('792_s_pl', '7.92x57 S (Polish)', 'bullet', 0.0100, 8.2, 1.24, 845, 8, 110, 0, 75, 0),
+  M('792_ss', '7.92x57 s.S.', 'bullet', 0.0128, 8.2, 0.97, 760, 8.5, 110, 0, 75, 0),
+  M('792_smk', '7.92x57 S.m.K. (AP)', 'apBullet', 0.0115, 8.2, 1.0, 785, 13, 100, 0, 72, 0),
+  M('9x19', '9x19 Parabellum', 'bullet', 0.0080, 9.0, 1.9, 360, 2, 45, 0, 78, 0),
+  M('792_ds', '7.92x107 DS (AT rifle)', 'apBullet', 0.0128, 8.2, 0.95, 1275, 36, 140, 0, 65, 2),
+  M('792_p318', '7.92x94 Patrone 318', 'apBullet', 0.0146, 8.2, 0.95, 1210, 32, 140, 0, 65, 2),
+  // Aircraft cannon
+  M('20_mgff_he', '20 mm MG FF HE', 'cannonHE', 0.092, 20, 1.6, 600, 6, 160, 0.0186, 70, 0),
+  // Tank guns
+  M('20_kwk30_ap', '20 mm Pzgr. (KwK 30)', 'shellAP', 0.148, 20, 1.3, 780, 27, 160, 0, 68, 3),
+  M('20_kwk30_he', '20 mm Sprgr. (KwK 30)', 'shellHE', 0.115, 20, 1.4, 900, 4, 120, 0.006, 70, 0),
+  M('37_bofors_ap', '37 mm Bofors wz. 37 AP', 'shellAP', 0.70, 37, 1.25, 800, 48, 250, 0, 68, 4),
+  M('37_bofors_he', '37 mm Bofors wz. 37 HE', 'shellHE', 0.65, 37, 1.3, 790, 6, 200, 0.025, 72, 0),
+  M('37_kwk36_aphe', '37 mm Pzgr. (KwK 36)', 'shellAPHE', 0.685, 37, 1.25, 745, 43, 260, 0.013, 68, 4),
+  M('37_kwk36_he', '37 mm Sprgr. (KwK 36)', 'shellHE', 0.615, 37, 1.3, 745, 6, 200, 0.025, 72, 0),
+  M('47_vickers_ap', '47 mm Vickers 3-pdr AP', 'shellAP', 1.5, 47, 1.5, 450, 32, 300, 0, 66, 5),
+  M('47_vickers_he', '47 mm Vickers 3-pdr HE', 'shellHE', 1.4, 47, 1.5, 450, 8, 260, 0.06, 72, 0),
+  // Bombs (muzzle velocity = nominal release speed)
+  M('bomb_sc50', 'SC 50 (50 kg)', 'bomb', 50, 200, 2.5, 100, 30, 400, 25, 85, 0),
+  M('bomb_sc250', 'SC 250 (250 kg)', 'bomb', 250, 368, 2.5, 100, 60, 600, 130, 85, 0),
+  M('bomb_pl100', '100 kg Polish GB', 'bomb', 100, 250, 2.5, 100, 40, 500, 50, 85, 0),
+];
+
+export function findMunition(id: string): Munition {
+  const m = MUNITIONS.find((x) => x.id === id);
+  if (!m) throw new Error(`Unknown munition ${id}`);
+  return m;
+}
+
+export const isExplosive = (m: Munition): boolean => m.explosiveKg > 0;
+export const isArmorPiercing = (m: Munition): boolean => m.kind === 'shellAP' || m.kind === 'shellAPHE' || m.kind === 'apBullet';
+
+const CD_MACH = [0.0, 0.7, 0.85, 0.95, 1.0, 1.05, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0];
+const CD_VAL = [0.12, 0.12, 0.128, 0.2, 0.38, 0.401, 0.385, 0.351, 0.298, 0.265, 0.24, 0.215];
+
+/** Drag coefficient of the reference (G7-like) projectile versus Mach number. */
+export function referenceDragCd(mach: number): number {
+  if (mach <= CD_MACH[0]) return CD_VAL[0];
+  for (let i = 1; i < CD_MACH.length; i++) {
+    if (mach <= CD_MACH[i]) {
+      const t = (mach - CD_MACH[i - 1]) / (CD_MACH[i] - CD_MACH[i - 1]);
+      return lerp(CD_VAL[i - 1], CD_VAL[i], t);
+    }
+  }
+  return CD_VAL[CD_VAL.length - 1];
+}
+
+/** Drag deceleration magnitude (m/s^2) for a speed v at an altitude. */
+export function dragDecel(m: Munition, v: number, altitude: number): number {
+  const d = m.diameterMm * 0.001;
+  const area = Math.PI * 0.25 * d * d;
+  const cd = referenceDragCd(v / speedOfSound(altitude)) * m.formFactor;
+  return (0.5 * airDensity(altitude) * v * v * cd * area) / m.massKg;
+}
+
+export interface ProjectileState {
+  pos: Vector3;
+  vel: Vector3;
+  time: number;
+  distance: number;
+}
+
+const tmpV = new Vector3();
+
+/** One midpoint (RK2) integration step: gravity and drag. Mutates p. */
+export function stepProjectile(p: ProjectileState, m: Munition, dt: number): void {
+  const v1 = p.vel.length();
+  const a1 = v1 > 1e-6 ? dragDecel(m, v1, p.pos.y) / v1 : 0;
+  // velocity at midpoint
+  const vmx = p.vel.x - p.vel.x * a1 * dt * 0.5;
+  const vmy = p.vel.y + (-p.vel.y * a1 - GRAVITY) * dt * 0.5;
+  const vmz = p.vel.z - p.vel.z * a1 * dt * 0.5;
+  const vm = Math.sqrt(vmx * vmx + vmy * vmy + vmz * vmz);
+  const a2 = vm > 1e-6 ? dragDecel(m, vm, p.pos.y + vmy * dt * 0.5) / vm : 0;
+  tmpV.set(vmx * dt, vmy * dt, vmz * dt);
+  p.pos.add(tmpV);
+  p.vel.x -= vmx * a2 * dt;
+  p.vel.y += (-vmy * a2 - GRAVITY) * dt;
+  p.vel.z -= vmz * a2 * dt;
+  p.time += dt;
+  p.distance += tmpV.length();
+}
+
+/** Flies a projectile north (-Z) until it is rangeM downrange. */
+export function simulateToRange(m: Munition, muzzleVelocity: number, elevationRad: number, rangeM: number, dt = 0.0005): ProjectileState {
+  const p: ProjectileState = {
+    pos: new Vector3(),
+    vel: new Vector3(0, Math.sin(elevationRad), -Math.cos(elevationRad)).multiplyScalar(muzzleVelocity),
+    time: 0,
+    distance: 0,
+  };
+  let guard = 0;
+  while (-p.pos.z < rangeM && guard < 2_000_000) {
+    stepProjectile(p, m, dt);
+    guard++;
+  }
+  return p;
+}
+
+/** Elevation (radians) at which the trajectory crosses the line of sight at rangeM. */
+export function zeroElevation(m: Munition, muzzleVelocity: number, rangeM: number): number {
+  let lo = -0.05, hi = 0.2;
+  for (let i = 0; i < 30; i++) {
+    const mid = 0.5 * (lo + hi);
+    const p = simulateToRange(m, muzzleVelocity, mid, rangeM, 0.001);
+    if (p.pos.y > 0) hi = mid;
+    else lo = mid;
+  }
+  return 0.5 * (lo + hi);
+}
+
+/** De Marre scaling of penetration with impact velocity. */
+export function penetrationAt(m: Munition, impactVelocity: number): number {
+  if (impactVelocity <= 0) return 0;
+  return m.penetrationMm * Math.pow(impactVelocity / m.muzzleVelocity, 1.43);
+}
+
+/** Damage to flesh; never below 45 % of base so a rifle hit stays serious at range. */
+export function impactDamage(m: Munition, impactVelocity: number): number {
+  const ratio = sq(clamp(impactVelocity / m.muzzleVelocity, 0, 1.2));
+  return m.baseDamage * (0.45 + 0.55 * clamp01(ratio));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Penetration of battlefield materials
+// ---------------------------------------------------------------------------------------------
+export type SurfaceMaterial = 'earth' | 'sand' | 'sandbag' | 'wood' | 'brick' | 'concrete' | 'steel' | 'glass' | 'water' | 'flesh' | 'foliage';
+
+/** mm of RHA equivalent per centimetre of material. */
+export const MATERIAL_RESISTANCE: Record<SurfaceMaterial, number> = {
+  earth: 0.3, sand: 0.35, sandbag: 0.3, wood: 0.12, brick: 0.7, concrete: 1.1, steel: 10, glass: 0.2, water: 0.25, flesh: 0.06, foliage: 0.004,
+};
+
+export interface MaterialPenetration {
+  penetrated: boolean;
+  residualVelocity: number;
+}
+
+export function penetrateMaterial(m: Munition, impactVelocity: number, mat: SurfaceMaterial, thicknessCm: number): MaterialPenetration {
+  if (m.kind === 'bomb') return { penetrated: false, residualVelocity: 0 };
+  const capability = penetrationAt(m, impactVelocity);
+  const required = thicknessCm * MATERIAL_RESISTANCE[mat];
+  if (capability <= required || capability <= 0) return { penetrated: false, residualVelocity: 0 };
+  const fraction = 1 - required / capability;
+  return { penetrated: true, residualVelocity: impactVelocity * Math.pow(clamp01(fraction), 1 / 1.43) };
+}
+
+/** Lethal radius in metres for an explosive charge. */
+export const blastRadius = (explosiveKg: number): number => (explosiveKg <= 0 ? 0 : 4.5 * Math.cbrt(explosiveKg) + 1);
+
+/** Splash damage at a distance from the blast centre (quadratic fall-off). */
+export function blastDamage(explosiveKg: number, distance: number): number {
+  const r = blastRadius(explosiveKg) * 1.6;
+  if (distance >= r) return 0;
+  const peak = 150 + 60 * Math.cbrt(explosiveKg);
+  return peak * sq(1 - distance / r);
+}

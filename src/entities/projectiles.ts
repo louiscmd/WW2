@@ -1,0 +1,169 @@
+// Projectile flight and impact resolution. Every bullet and shell is simulated with drag and gravity;
+// hits are resolved against the static world (with material penetration) and against entities.
+import { Color, Vector3 } from 'three';
+import { audio } from '../core/audio';
+import { pointSegmentDistance } from '../core/math';
+import { isExplosive, Munition, penetrateMaterial, ProjectileState, stepProjectile } from '../sim/ballistics';
+import type { Faction } from '../sim/ballistics';
+import type { TracerSegment } from './effects';
+import type { BattleContext, Combatant, ProjectileSpawn } from './types';
+
+interface Projectile extends ProjectileState {
+  m: Munition;
+  source: Combatant | null;
+  faction: Faction;
+  tracer: boolean;
+  color: Color;
+  ignore: Set<Combatant>;
+  alive: boolean;
+}
+
+const TRACER_PL = new Color(1.0, 0.45, 0.25);
+const TRACER_DE = new Color(1.0, 0.75, 0.35);
+const TRACER_SHELL = new Color(1.0, 0.85, 0.55);
+const HARD = new Set(['concrete', 'steel', 'brick']);
+
+export class ProjectileSystem {
+  private readonly list: Projectile[] = [];
+  private readonly segs: TracerSegment[] = [];
+  /** Soldiers that may be suppressed by near misses (filled by the battle each frame). */
+  suppressible: { center: Vector3; faction: Faction; suppress: (amount: number) => void; isPlayer: boolean }[] = [];
+
+  get count(): number {
+    return this.list.length;
+  }
+
+  fire(p: ProjectileSpawn): void {
+    const shell = p.munition.diameterMm >= 20;
+    this.list.push({
+      pos: p.origin.clone(),
+      vel: p.velocity.clone(),
+      time: 0,
+      distance: 0,
+      m: p.munition,
+      source: p.source,
+      faction: p.source?.faction ?? 0,
+      tracer: !!p.tracer,
+      color: shell ? TRACER_SHELL : (p.source?.faction ?? 0) === 1 ? TRACER_PL : TRACER_DE,
+      ignore: new Set(p.ignore ?? (p.source ? [p.source] : [])),
+      alive: true,
+    });
+  }
+
+  update(dt: number, ctx: BattleContext): void {
+    this.segs.length = 0;
+    const a = new Vector3();
+    const dir = new Vector3();
+    const combatants = [...ctx.combatants()];
+    for (const p of this.list) {
+      if (!p.alive) continue;
+      const maxAge = p.m.kind === 'bomb' ? 60 : 8;
+      const speed = p.vel.length();
+      const sub = Math.max(1, Math.min(8, Math.ceil((speed * dt) / 40)));
+      const h = dt / sub;
+      for (let s = 0; s < sub && p.alive; s++) {
+        a.copy(p.pos);
+        stepProjectile(p, p.m, h);
+        dir.copy(p.pos).sub(a);
+        const len = dir.length();
+        if (len < 1e-6) continue;
+        dir.multiplyScalar(1 / len);
+        this.resolveSegment(p, a, dir, len, combatants, ctx);
+        if (p.alive) this.nearMisses(p, a, ctx);
+      }
+      if (p.time > maxAge || p.pos.y < ctx.world.terrain.waterLevel - 50) p.alive = false;
+      if (p.alive && p.tracer) {
+        const v = p.vel.length();
+        const tail = Math.min(18, v * 0.025);
+        this.segs.push({ a: p.pos.clone().addScaledVector(p.vel, -tail / Math.max(v, 1)), b: p.pos.clone(), color: p.color });
+      }
+    }
+    for (let i = this.list.length - 1; i >= 0; i--) if (!this.list[i].alive) this.list.splice(i, 1);
+    ctx.effects.setTracers(this.segs);
+  }
+
+  private resolveSegment(p: Projectile, a: Vector3, dir: Vector3, len: number, combatants: Combatant[], ctx: BattleContext): void {
+    let guard = 0;
+    let origin = a.clone();
+    let remaining = len;
+    while (p.alive && remaining > 1e-4 && guard++ < 4) {
+      const stat = ctx.world.col.raycast(origin, dir, remaining, { water: true });
+      let best: { c: Combatant; t: number } | null = null;
+      let bestT = stat ? stat.distance : remaining;
+      for (const c of combatants) {
+        if (!c.alive || p.ignore.has(c)) continue;
+        if (pointSegmentDistance(c.center, origin, origin.clone().addScaledVector(dir, bestT)) > c.boundRadius) continue;
+        const hit = c.raycast(origin, dir, bestT);
+        if (hit && hit.t < bestT) {
+          bestT = hit.t;
+          best = { c, t: hit.t };
+        }
+      }
+      if (best) {
+        const hit = best.c.raycast(origin, dir, bestT + 0.01)!;
+        const velocity = p.vel.clone();
+        const resp = best.c.onProjectile(hit, p.m, velocity, p.source, ctx);
+        if (resp.feedback) ctx.reportHit(p.source, best.c, resp.feedback);
+        if (resp.stop) {
+          p.alive = false;
+          if (isExplosive(p.m)) ctx.explode(hit.point.clone().addScaledVector(dir, -0.2), p.m.explosiveKg, p.source);
+          return;
+        }
+        p.ignore.add(best.c);
+        if (resp.velocity) p.vel.copy(resp.velocity);
+        p.pos.copy(hit.point).addScaledVector(p.vel.clone().normalize(), 0.05);
+        dir.copy(p.vel).normalize();
+        origin = p.pos.clone();
+        remaining = Math.max(0, remaining - hit.t);
+        continue;
+      }
+      if (!stat) return;
+      const speed = p.vel.length();
+      if (stat.water) {
+        ctx.effects.splash(stat.point, p.m.kind === 'bomb' ? 4 : p.m.diameterMm >= 20 ? 1.5 : 0.5);
+        p.alive = false;
+        if (p.m.kind === 'bomb') ctx.explode(stat.point, p.m.explosiveKg * 0.6, p.source);
+        return;
+      }
+      const thicknessCm = stat.thickness * 100;
+      const pen = stat.terrain ? { penetrated: false, residualVelocity: 0 } : penetrateMaterial(p.m, speed, stat.material, thicknessCm);
+      const dustColor = stat.terrain ? 0x7a6a50 : stat.material === 'wood' ? 0x6d5236 : stat.material === 'brick' ? 0x8a4a35 : 0x9b9789;
+      if (!isExplosive(p.m)) {
+        ctx.effects.dust(stat.point, dustColor, p.m.diameterMm >= 20 ? 2 : 0.6);
+        if (HARD.has(stat.material)) ctx.effects.sparks(stat.point);
+        audio.impact(stat.point, HARD.has(stat.material));
+      }
+      if (pen.penetrated && !isExplosive(p.m)) {
+        p.vel.multiplyScalar(pen.residualVelocity / Math.max(speed, 1));
+        p.pos.copy(stat.point).addScaledVector(dir, stat.thickness + 0.02);
+        ctx.effects.dust(p.pos, dustColor, 0.4);
+        origin = p.pos.clone();
+        remaining = Math.max(0, remaining - stat.distance - stat.thickness);
+        continue;
+      }
+      // Bullets skip off the ground at very shallow angles.
+      const cosI = -dir.dot(stat.normal);
+      if (stat.terrain && !isExplosive(p.m) && p.m.kind !== 'bomb' && cosI < 0.12 && speed > 200 && ctx.rng.next() < 0.6) {
+        p.vel.reflect(stat.normal).multiplyScalar(0.5);
+        p.pos.copy(stat.point).addScaledVector(stat.normal, 0.05);
+        return;
+      }
+      p.alive = false;
+      if (isExplosive(p.m)) ctx.explode(stat.point.clone().addScaledVector(stat.normal, 0.3), p.m.explosiveKg, p.source);
+      return;
+    }
+  }
+
+  private nearMisses(p: Projectile, a: Vector3, ctx: BattleContext): void {
+    if (p.m.kind === 'bomb') return;
+    for (const s of this.suppressible) {
+      if (s.faction === p.faction) continue;
+      const d = pointSegmentDistance(s.center, a, p.pos);
+      if (d < 3) {
+        s.suppress(p.m.diameterMm >= 20 ? 0.35 : 0.12);
+        if (s.isPlayer && d < 2) audio.nearMiss(p.pos);
+      }
+    }
+    void ctx;
+  }
+}
