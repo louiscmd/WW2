@@ -61,6 +61,32 @@ is the same standard spread across the game:
    cracks, AI that does not get stuck, the crate inventory with individual items and 3D previews.
 3. Then: buildings, environments, weather, the new battles one at a time.
 
-## Status by part
+## Status by part (27 November 2026, evening)
 
-Filled in as each piece is built and tested; see the sections below.
+"Tested" below means checked in the running game in the browser on this Mac (screenshots, scripted runs of the real
+battle code, unit tests). Nothing here has been tried on your Windows PC yet, and nothing has been judged by ear.
+
+| Part | Status | What exists now | What is missing |
+|---|---|---|---|
+| 1. Technical audit | **Done** | The audit above. | Re-measure on the Windows PC. |
+| 2. Campaign 1939-1945 | **Partial** | Data for 11 countries (`sim/countries.ts`) and the 27 battles with the matchups that really fought there (`game/battles.ts`). Story Mode has a **battle library** tab: battles by year, flags, matchups, honest status ("Playable" / "In development"), filter by country. **Story Mode is infantry only**: "First Day" (was an air mission) is now the defence of a railway town under dive-bomber raids; "Bzura" (was tank-led) is an infantry assault across the river. Both load, fight and run their scripted events in tests. | 24 of 27 battles are not playable yet. Only Polish and German soldiers, uniforms and weapons exist. The railway town reuses the large countryside map, whose houses were built to be seen from the air. |
+| 3. Real 3D models | **Partial** | 11 weapons modelled in Blender with baked PBR textures and a low-detail version: Kar 98k, Kar 98k (ZF, scope on high mounts), Gewehr 98 (long barrel, Lange sight, straight bolt), kbk wz. 29, wz. 29 scoped, kb wz. 98a, MP 38, **MG 34** (perforated jacket, belt drum, bipod), **Browning wz. 28**, Vis wz. 35, **Pistole 08**. One rigged soldier (20 bones) with Polish and German kit; **hands are now modelled as fists** and close round the grip and fore-end. | PzB 38, wz. 35 anti-tank rifle and ckm wz. 30 have no model (soldiers carrying them show no weapon; dropped ones show a wrapped bundle). The P08 is simpler than the rifles. No face detail, no buildings or terrain in the new standard yet: buildings are still boxes. |
+| 4. Ballistics and gunfire | **Partial, needs testing by ear** | Unchanged from the previous pass: trajectory-based cracks and whizzes, impacts per material, ricochets. | Ejected cases, chamber state, recorded sounds (needs your permission to download). |
+| 5. Animation | **Partial** | Locomotion clips blended by speed and advanced by distance travelled (feet do not slide by construction); two-bone arm IK; hands oriented on the weapon with the wrist kept near straight. Soldiers **climb over low walls and sandbags** (0.4-1.25 m) with a short arc. | Foot IK on slopes, prone, reload and climbing animations (the climb uses the crouch pose), death variety. |
+| 6. AI | **Done for navigation and getting stuck** (tested) | Thin walls no longer fall between grid cells (3x3 sampling); doorways are carved through walls and waypoints snapped to the door axis; lintels walkable; a barracks door that opened into a wall was turned. Stuck recovery escalates: re-plan, detour, another position, ask the squad, hold and fight where he stands. Defence spots snap to walkable ground. AI climbs over low obstacles when blocked. Vehicles use their own coarse grid; infantry a 2 m grid everywhere. Results: soldiers leave and enter Guardhouse No. 1 with no stuck events; Westerplatte 120 s, 30 soldiers: 0 stuck events; Bzura 90 s: 35 stuck events before climbing, **0 after** (14 climbs); unreachable goal: escalates through all 5 levels to "hold (blocked)". 4 navigation unit tests. | Navigation mesh (recast) and crowd avoidance; flanking and room-clearing tactics. |
+| 7. Sound | **Partial, needs testing by ear** | Synthesised layered gunfire, distance layers, reverb by surroundings, occlusion (previous pass). | Recorded sounds would be much better. |
+| 8. Explosions, smoke, destruction | **Not started** in this phase | | |
+| 9. Vehicles and aircraft | **Not started** in this phase | | |
+| 10. Weather, vegetation, lighting | **Partial** | The first-person arms and weapon are now lit by the world's own sun, sky and reflections, and darken when a wall or roof is between you and the sun (they were lit 2.5x too brightly, which made sleeves look white). | Weather, wet ground, vegetation reacting to movement. |
+| 11. Character and weapon presentation | **Partial** | Large **3D weapon view** in the crate (the real model, studio light, drag to turn, wheel to zoom) with country, type, cartridge, magazine, action, muzzle velocity, rate of fire, weight, length and a short history. | Character selection by country with 3D presentation. |
+| 12. Inventory | **Done** (tested; 12 unit tests) | Crates hold counted stock. **Taking one item changes only that item**: a new rifle replaces the rifle and the old one goes back in the crate; a pistol goes to the sidearm slot; cartridge packets fill the pouches of the weapon that fires them (spare rounds move to a new weapon of the same calibre); grenades stack by type; dressings, kits (more for medics and engineers) and binoculars; **32 kg load limit**. Click takes one, Shift-click takes all that fit, click your own item to put it back, "Fill ammunition". Main-base crates are resupplied (one item every 12 s). **X drops the item in hand; F picks items up from the ground** (a weapon swaps with yours, which is left there). | The dead do not yet leave their weapons; no drag and drop. |
+| 13. Spawns and transport | **Not started** in this phase | | |
+| 14. UI | **Partial** | New crate screen and battle library. | The rest of the menus are unchanged. |
+| 15. Performance | **Partial** | Measured on this Mac at Westerplatte with 31 soldiers: draw calls **1,560 -> 1,050**, triangles **2.5 M -> 1.5 M** (distant soldiers skip the shadow pass), simulation 0.3 ms per frame. **Memory leak fixed**: each battle restart left ~355 textures on the GPU (every skinned part of every soldier had its own skeleton and bone texture); now one skeleton per soldier, freed with the battle (texture count stays at ~92 after three restarts). | Frame rate could not be measured here (the app's preview pane runs at about 30 fps). Draw calls are still high: merging each soldier's material groups and lower-detail models for distant soldiers are next. Needs a run on the Windows PC. |
+| 16. Plan and honest status | **Done** | This file. | |
+
+### Next, in order
+1. Test on the Windows PC: frame rate, the crate, climbing, the two converted missions.
+2. Models for the PzB 38, wz. 35 anti-tank rifle and ckm wz. 30; one building and one environment to the new standard.
+3. Soldier draw-call reduction (merged materials, distant LOD).
+4. With your permission: CC0 textures (ambientCG, Poly Haven) and recorded gunfire (Sonniss GDC bundles).

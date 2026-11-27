@@ -1,11 +1,12 @@
-// Story mode: "The September Campaign – Poland 1939". Seven missions in historical order, played
-// from the Polish side. The people are fictional; dates, places and events in the historical notes
-// are real. Missions that invent an action are labelled as dramatised in the game.
+// Story mode: "The September Campaign – Poland 1939". Seven infantry missions in historical order,
+// played from the Polish side. The people are fictional; dates, places and events in the historical
+// notes are real. Missions that invent an action are labelled as dramatised in the game.
 import { campaignSave, saveCampaign } from '../core/settings';
 import { Faction } from '../sim/ballistics';
-import { BZURA, WARSAW, WESTERPLATTE } from '../sim/terrain';
+import { Vector3 } from 'three';
+import { BZURA, COUNTRYSIDE, WARSAW, WESTERPLATTE } from '../sim/terrain';
 import { barrage, distantGuns, ScriptedEvent, smoke } from './events';
-import { AFTERNOON, findScenario, OVERCAST, ScenarioDef, SMOKE } from './scenarios';
+import { AFTERNOON, DAWN, findScenario, OVERCAST, ScenarioDef, SMOKE } from './scenarios';
 
 const PL = Faction.Poland;
 const DE = Faction.Germany;
@@ -19,10 +20,10 @@ export interface Character {
 
 /** All characters are fictional. */
 export const CHARACTERS: Record<string, Character> = {
-  zielinski: { id: 'zielinski', name: 'Ppor. pil. Marek Zieliński', role: 'Fighter pilot, flight leader', bio: 'Twenty-four, from Poznań. Flies the P.11c and knows exactly how outclassed it is.' },
+  sobczak: { id: 'sobczak', name: 'Plut. Henryk Sobczak', role: 'Platoon sergeant, border infantry', bio: 'Thirty-one, a regular from Kalisz. Knows every street of the town his platoon was sent to hold.' },
   mazur: { id: 'mazur', name: 'Sierż. Tadeusz Mazur', role: 'Section leader at the depot', bio: 'Regular NCO, fifteen years in the army. Calm voice, short sentences.' },
   kalinowski: { id: 'kalinowski', name: 'Por. Adam Kalinowski', role: 'Platoon commander', bio: 'Young officer from Kraków. Writes to his mother every evening.' },
-  rudnicki: { id: 'rudnicki', name: 'Kpt. Witold Rudnicki', role: 'Light tank company commander', bio: 'Cavalryman turned tanker. Believes in speed and surprise.' },
+  rudnicki: { id: 'rudnicki', name: 'Kpt. Witold Rudnicki', role: 'Rifle company commander', bio: 'Reserve officer, a schoolteacher from Łódź in peacetime. Believes in speed and surprise.' },
   nowicki: { id: 'nowicki', name: 'Kpr. Józef Nowicki', role: 'Machine gunner', bio: 'Railway worker from Kutno, called up in August. Carries the section through the Bzura, the forest and Warsaw.' },
   lis: { id: 'lis', name: 'Zofia Lis', role: 'Volunteer first-aid worker, Warsaw', bio: 'Medical student. Runs a dressing station in a cellar on the avenue.' },
   wrona: { id: 'wrona', name: 'Mjr. Stefan Wrona', role: 'Battalion commander', bio: 'Veteran of 1920. Knows how this ends and fights anyway.' },
@@ -57,7 +58,6 @@ const say = (id: string, who: string, text: string, at?: number, when?: Scripted
   id, at, when, run: (b) => b.say(CHARACTERS[who]?.name ?? who, text),
 });
 
-const destroyed = (id: string, n: number): ScriptedEvent['when'] => (b) => (b.mission.objectives.find((o) => o.id === id)?.progress ?? 0) >= n;
 
 function make(base: string, over: Partial<ScenarioDef> & { id: string }): ScenarioDef {
   return { ...findScenario(base), ...over, campaign: { id: CAMPAIGN_ID, mission: over.id } };
@@ -67,35 +67,83 @@ function make(base: string, over: Partial<ScenarioDef> & { id: string }): Scenar
 const W = WESTERPLATTE;
 const B = BZURA;
 const A = WARSAW;
+const T = COUNTRYSIDE.town;
 
 export const MISSIONS: CampaignMission[] = [
   {
     id: 'first-day',
     title: 'First Day',
     date: '1 September 1939',
-    place: 'Skies over central Poland',
+    place: 'A railway town behind the western border',
     faction: PL,
-    characters: ['zielinski'],
+    characters: ['sobczak', 'nowicki'],
     history:
-      'Germany invaded Poland on 1 September 1939 without a declaration of war. From the first hours the Luftwaffe bombed airfields, railways and towns. ' +
-      'Polish fighter units flew PZL P.11 and P.7 fighters, slower than the Messerschmitt Bf 109 and only a little faster than some of the bombers they hunted. ' +
-      'Many units had moved to field airstrips before the war, so the opening raids on the main airbases destroyed fewer combat aircraft than intended.',
-    dramatised: 'Fictional pilots, airfield and town. The air fighting of the first day is historical.',
+      'At dawn on 1 September 1939 German forces crossed the Polish border along its whole length, without a declaration of war. ' +
+      'From the first hours the Luftwaffe bombed railway lines, junctions, bridges and towns behind the front; the town of Wieluń was bombed at about 04:40. ' +
+      'Polish infantry divisions fought delaying actions in the border zone and were then ordered back to the main defensive positions.',
+    dramatised: 'Fictional town and characters. The mission compresses a delaying action at a railway town on the first day; the German attack across the border and the air raids on towns and railways are historical.',
     intro: [
-      { who: 'zielinski', text: 'Observers report a big formation heading for the railway junction. We climb east of the river and meet them head-on.' },
-      { who: 'zielinski', text: 'Go for the bombers, not the Messerschmitts. If a 109 gets on your tail, turn. He cannot follow you round.' },
+      { who: 'sobczak', text: 'Every supply train for the division comes through that station. We hold the town until the last one is out. Then, and only then, we go.' },
+      { who: 'nowicki', text: 'Aircraft over the junction, Sergeant. If they come down on us, into the cellars, then straight back to the windows.' },
     ],
     outro: {
-      win: 'The formation turns back short of the junction. The flight lands on its strip with empty guns. Tomorrow they will do it again, and again, until there are no aircraft left to fly.',
-      lose: 'The bombs fall on the junction. Refuel, rearm and try again.',
+      win: 'The last train leaves under fire and the platoon slips out east at dusk, as ordered. Within days the whole army is falling back from the border.',
+      lose: 'The station falls before the trains are out. Try again.',
     },
     scenario: make('intercept', {
-      id: 'first-day', title: 'First Day', date: '1 September 1939', playable: [PL],
+      id: 'first-day', title: 'First Day', subtitle: 'Hold the railway town', date: '1 September 1939', mode: 'infantry',
+      attacker: DE, playable: [PL], timeLimitS: 720, baseEvents: false, motorPool: [], convoys: [],
+      tickets: { [PL]: 80, [DE]: 110 },
+      infantry: { [PL]: 14, [DE]: 18 },
+      atmosphere: DAWN,
+      briefing: {
+        [PL]: 'Hold the west end of the town, the church square and the railway station until the last train has left. Use the houses: walls stop rifle bullets, windows do not.',
+      },
+      historical: 'The border battles of 1 September 1939 and the bombing of towns and railways behind the front are historical; this town is not a real place.',
+      navArea: { minX: T.x - 900, maxX: T.x + 500, minZ: T.z - 450, maxZ: T.z + 700 },
+      zones: [
+        { id: 'west', name: 'West end of the town', x: T.x - 216, z: T.z + 21, radius: 32, captureTime: 30 },
+        { id: 'church', name: 'Church square', x: T.x, z: T.z + 34, radius: 36, captureTime: 35 },
+        { id: 'station', name: 'Railway station', x: T.x + 40, z: T.z + 398, radius: 40, captureTime: 45 },
+      ],
+      spawns: [
+        { id: 'pl_yard', name: 'Goods yard (main base)', kind: 'base', faction: PL, x: T.x + 190, z: T.z + 470, crate: true },
+        { id: 'pl_church', name: 'Church square', kind: 'position', faction: PL, zone: 'church', x: T.x + 24, z: T.z + 63, crate: true },
+        { id: 'pl_west', name: 'West end houses', kind: 'position', faction: PL, zone: 'west', x: T.x - 168, z: T.z + 63, crate: false, classes: [0, 1, 2, 4] },
+        { id: 'de_fields', name: 'Fields west of the town (assembly area)', kind: 'base', faction: DE, x: T.x - 720, z: T.z + 40, crate: true },
+        { id: 'de_west', name: 'West end (captured)', kind: 'fob', faction: DE, zone: 'west', x: T.x - 260, z: T.z + 105, crate: false, classes: [0, 1, 2] },
+      ],
       extraEvents: [
-        say('fd-1', 'zielinski', 'Flight, start engines and follow me off the strip. Keep radio chatter short.', 3),
-        say('fd-2', 'zielinski', 'Bombers at twelve o\'clock low! Through them, then pull up. Do not chase the escort.', undefined, (b) => b.aircraft.some((a) => a.tag === 'bombers' && a.alive && b.playerAircraft && a.pos.distanceTo(b.playerAircraft.pos) < 3000)),
-        say('fd-3', 'zielinski', 'One down! Stay with the formation!', undefined, destroyed('bombers', 1)),
-        say('fd-4', 'zielinski', 'Three! They are breaking up. One more!', undefined, destroyed('bombers', 3)),
+        say('fd-1', 'sobczak', 'Section to the west end. Cellars and upper windows. Nobody fires until I do.', 4),
+        {
+          id: 'fd-raid-1', at: 22,
+          run: (b) => {
+            b.say(CHARACTERS.nowicki.name, 'Aircraft from the west! Dive bombers on the station!');
+            b.airRaid(DE, 'ju87b1', 3, new Vector3(T.x + 40, 0, T.z + 420), 420);
+          },
+        },
+        { id: 'fd-smoke', at: 70, run: (b) => smoke(b, T.x + 30, T.z + 430, 2) },
+        say('fd-2', 'nowicki', 'Infantry in the fields to the west! Two groups and a machine gun.', 85),
+        say('fd-3', 'sobczak', 'West end is lost! Back to the church square. Keep them in the street.', undefined, (b) => b.zoneOwner('west') === DE),
+        {
+          id: 'fd-guns', at: 160, repeat: 140,
+          run: (b) => {
+            const z = b.mission.activeCapture?.zone?.def;
+            if (!z) return;
+            b.say('Radio', `German guns ranging on ${z.name}!`);
+            barrage(b, z, z.radius + 25, 4, 6, null, 16);
+          },
+        },
+        {
+          id: 'fd-raid-2', at: 360,
+          run: (b) => {
+            b.say(CHARACTERS.sobczak.name, 'Stukas again! Down!');
+            b.airRaid(DE, 'ju87b1', 3, new Vector3(T.x, 0, T.z + 30), 420);
+          },
+        },
+        say('fd-4', 'sobczak', 'The second train is out. One more. Hold them!', 420),
+        say('fd-5', 'nowicki', 'Last train is moving! A few more minutes and we can go.', 620),
+        { id: 'fd-distant', at: 10, repeat: 40, run: (b) => distantGuns(b, 250 + Math.random() * 40, 5000) },
       ],
     }),
   },
@@ -178,21 +226,47 @@ export const MISSIONS: CampaignMission[] = [
       'On 9 September 1939 the Polish Armies Poznań and Pomorze attacked southwards across the Bzura into the flank of the German 8th Army marching on Warsaw. ' +
       'The Battle of the Bzura, which lasted until 22 September, was the largest battle of the campaign. The first days brought real gains before German forces, ' +
       'including armour and aircraft turned back from the drive on Warsaw, encircled the Polish armies.',
-    dramatised: 'Fictional characters and a gameplay composition of tanks. The counter-offensive across the Bzura is historical.',
+    dramatised: 'Fictional characters, bridge and village. The counter-offensive across the Bzura is historical.',
     intro: [
-      { who: 'rudnicki', text: 'For the first time in nine days we are attacking. Bridge first, then the village. Infantry follows us across.' },
-      { who: 'nowicki', text: 'We are pinned at the river bank, Captain. Their guns are in the village. We need you forward.' },
+      { who: 'rudnicki', text: 'For the first time in nine days we are attacking. Our guns open first; we go in behind them. The bridge, then the village.' },
+      { who: 'nowicki', text: 'I will set the gun up on the bank by the bridge. When they put their heads up, I keep them down. You run.' },
     ],
     outro: {
       win: 'The village is ours and the bridge holds. For a few days the whole German front on the Bzura is in trouble.',
       lose: 'The attack bogs down at the river. Regroup and try again.',
     },
     scenario: make('bzura', {
-      id: 'bzura', playable: [PL],
+      id: 'bzura', title: 'Bzura', subtitle: 'Counter-attack across the river', mode: 'infantry', playable: [PL], timeLimitS: 900,
+      motorPool: [], convoys: [], baseEvents: false,
+      tickets: { [PL]: 110, [DE]: 80 },
+      infantry: { [PL]: 18, [DE]: 14 },
+      briefing: {
+        [PL]: 'Cross the Bzura bridge behind the artillery and take the village beyond it. Move by bounds along the hedges; the open fields by the river are covered by machine guns.',
+      },
+      spawns: findScenario('bzura').spawns.map((sp) => ({ ...sp, vehicles: undefined })),
       extraEvents: [
-        say('bz-1', 'rudnicki', 'Company, advance! Platoon by platoon, use the hedges.', 6),
-        say('bz-2', 'nowicki', 'Anti-tank gun by the bridge, on the far bank! Watch it!', 70),
-        say('bz-3', 'rudnicki', 'Bridge taken! Infantry across, tanks to the village!', undefined, (b) => b.zoneOwner('bridge') === PL),
+        { id: 'bz-0', at: 1, run: (b) => b.say('Radio', 'The counter-offensive across the Bzura has begun. Take the bridge, then the village.') },
+        {
+          id: 'bz-art', at: 3,
+          run: (b) => {
+            b.say(CHARACTERS.rudnicki.name, 'Our guns! Heads down, then forward on the whistle.');
+            barrage(b, { x: B.bridge.x, z: B.bridge.z + 60 }, 60, 6, 10, null, 18);
+            barrage(b, B.village, 70, 6, 10, null, 24);
+          },
+        },
+        say('bz-1', 'rudnicki', 'Company, advance! Platoon by platoon, use the hedges.', 26),
+        say('bz-2', 'nowicki', 'Machine gun in the house by the bridge, far bank! I have him, go now!', 75),
+        say('bz-3', 'rudnicki', 'Bridge taken! Second platoon across, on to the village!', undefined, (b) => b.zoneOwner('bridge') === PL),
+        {
+          id: 'bz-mortars', at: 140, repeat: 110,
+          run: (b) => {
+            const z = b.mission.activeCapture?.zone?.def;
+            if (!z) return;
+            b.say('Radio', 'Mortars! Keep moving, do not bunch up!');
+            barrage(b, z, z.radius + 30, 4, 3, null, 12);
+          },
+        },
+        { id: 'bz-distant', at: 10, repeat: 35, run: (b) => distantGuns(b, Math.random() * 360, 4000) },
       ],
     }),
   },

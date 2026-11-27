@@ -1,7 +1,7 @@
 // A loaded map: streamed LOD terrain, water, roads, vegetation, sky, sun/shadows, collision,
 // navigation and cover points.
 import {
-  AmbientLight, BackSide, Color, DirectionalLight, FogExp2, HemisphereLight, Mesh, PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, Vector3, WebGLRenderer,
+  AmbientLight, BackSide, Color, DirectionalLight, FogExp2, HemisphereLight, Material, Mesh, PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, Texture, Vector3, WebGLRenderer,
 } from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { DEG } from '../core/math';
@@ -32,7 +32,10 @@ export class World {
   readonly scene = new Scene();
   readonly terrain: TerrainDef;
   readonly col: CollisionWorld;
+  /** Infantry navigation. */
   nav: NavGrid | null = null;
+  /** Coarser grid with a vehicle-sized clearance for tanks and lorries (falls back to `nav`). */
+  navVehicle: NavGrid | null = null;
   cover: CoverPoint[] = [];
   readonly sun: DirectionalLight;
   /** Sky/ground hemisphere light. */
@@ -143,8 +146,12 @@ export class World {
   /** Doorways registered by the map builder (kept open in the navigation grid). */
   doorways: { x: number; z: number; nx: number; nz: number }[] = [];
 
-  buildNav(cell: number, agentRadius: number): void {
-    this.nav = new NavGrid(this.col, cell, agentRadius, 0.6, this.doorways);
+  buildNav(cell: number, agentRadius: number, area?: { minX: number; maxX: number; minZ: number; maxZ: number }): void {
+    this.nav = new NavGrid(this.col, cell, agentRadius, 0.6, this.doorways, area);
+  }
+
+  buildVehicleNav(cell: number, agentRadius: number): void {
+    this.navVehicle = new NavGrid(this.col, cell, agentRadius, 0.6);
   }
 
   /** Per-frame streaming and animation around the camera. */
@@ -168,11 +175,30 @@ export class World {
     this.sun.target.updateMatrixWorld();
   }
 
+  /**
+   * Frees the GPU side of everything in this world: geometry, materials, their textures, the
+   * reflection environment and the shadow map. Shared assets (weapon and soldier textures) keep their
+   * image data and are uploaded again when the next battle uses them.
+   */
   dispose(): void {
     this.terrainRenderer?.dispose();
+    const seen = new Set<object>();
     this.scene.traverse((o) => {
-      const m = o as unknown as { geometry?: { dispose(): void } };
+      const m = o as unknown as { geometry?: { dispose(): void }; material?: Material | Material[]; skeleton?: { dispose(): void } };
       m.geometry?.dispose();
+      if (m.skeleton && !seen.has(m.skeleton)) {
+        seen.add(m.skeleton);
+        m.skeleton.dispose(); // the bone texture
+      }
+      const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
+      for (const mat of mats) {
+        if (seen.has(mat)) continue;
+        seen.add(mat);
+        for (const v of Object.values(mat)) if (v && (v as Texture).isTexture) (v as Texture).dispose();
+        mat.dispose();
+      }
     });
+    this.scene.environment?.dispose();
+    this.sun.shadow.map?.dispose();
   }
 }

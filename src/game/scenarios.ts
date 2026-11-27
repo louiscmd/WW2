@@ -60,6 +60,8 @@ export interface ScenarioDef {
   motorPool?: { faction: Faction; id: string; x: number; z: number; yaw: number }[];
   /** "Do not lose more than n" objectives (tagged combatants). */
   protect?: { id: string; label: string; side: Faction; maxLosses: number }[];
+  /** Infantry battle on part of a very large map: the navigation grid covers only this area. */
+  navArea?: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** Set for story-mode missions. */
   campaign?: { id: string; mission: string };
 }

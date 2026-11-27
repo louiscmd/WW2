@@ -120,11 +120,14 @@ export class PlayerController {
       }
       s.aiming = input.isDown('Mouse2') && !s.sprinting && s.busy <= 0 && (s.weaponInHand || s.slot === 6);
       this.binocularView = s.aiming && s.slot === 6;
+      // Jump in front of a low wall or sandbags climbs over it.
+      const wantJump = input.wasPressed(key('jump')) && s.stance === 'stand';
+      const vaulted = wantJump && s.tryVault(s.lookDir(), b);
       s.move({
         forward: input.axis(key('back'), key('forward')),
         right: input.axis(key('left'), key('right')),
         sprint: input.isDown(key('sprint')) || input.isDown('ShiftRight'),
-        jump: input.wasPressed(key('jump')) && s.stance === 'stand',
+        jump: wantJump && !vaulted,
       }, dt, b);
       if (s.weaponInHand) s.trigger(input.isDown('Mouse0'), b);
       else {

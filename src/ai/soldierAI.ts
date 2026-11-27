@@ -79,6 +79,7 @@ export class SoldierAI {
   private holdUntil = 0;
   /** Number of times he has been stuck (for tests and the debug overlay). */
   stuckEvents = 0;
+  private vaultWait = 0;
 
   constructor(s: Soldier, skill = 0.5) {
     this.s = s;
@@ -439,6 +440,8 @@ export class SoldierAI {
       else {
         const k = s.id * 2.399 + this.spotShift * 1.7;
         moveTo = { x: order.x + Math.cos(k) * order.radius * 0.5, z: order.z + Math.sin(k) * order.radius * 0.5 };
+        // a spot inside a house or a wall is moved to the nearest place a man can stand
+        moveTo = ctx.world.nav?.nearestFree(moveTo.x, moveTo.z, 4) ?? moveTo;
       }
     }
     if (moveTo && ctx.time < this.holdUntil && !(this.scatter && ctx.time < this.scatter.until)) {
@@ -499,6 +502,13 @@ export class SoldierAI {
       const moved = s.pos.distanceTo(this.lastPos);
       if (moved < 0.3 * dt) this.stuck += dt;
       else this.stuck = Math.max(0, this.stuck - dt);
+      // Pressed against something low (sandbags, a garden wall): climb over it.
+      this.vaultWait -= dt;
+      if (this.stuck > 0.35 && this.vaultWait <= 0) {
+        this.vaultWait = 1;
+        const wpv = this.path[0] ?? moveTo;
+        if (s.tryVault(new Vector3(wpv.x - s.pos.x, 0, wpv.z - s.pos.z), ctx)) this.stuck = 0;
+      }
       const gd = Math.hypot(goal.x - s.pos.x, goal.z - s.pos.z);
       if (!this.progressGoal || Math.hypot(goal.x - this.progressGoal.x, goal.z - this.progressGoal.z) > 4) {
         // a new goal: start afresh

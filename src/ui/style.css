@@ -276,3 +276,25 @@ table.binds td, table.binds th { padding: 3px 8px; }
 .inv-msg.bad { color: #e6a19c; }
 .small { font-size: 12px; }
 @media (max-width: 1100px) { .inv-body { grid-template-columns: 1fr 1fr; } .inv-detail { grid-column: 1 / -1; order: 3; min-height: 0; } }
+
+/* ---------- Story mode: battle library ---------- */
+.countries { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+.cchip { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border: 1px solid var(--line); font-size: 12px; color: var(--ink-dim); }
+.cchip:hover, .cchip.active { color: var(--ink); border-color: var(--paper); background: rgba(236,228,204,0.07); }
+.cchip:focus-visible { outline: 1px dashed var(--ink); }
+.flag { display: inline-block; vertical-align: middle; flex: none; }
+.year { display: grid; grid-template-columns: 64px 1fr; gap: 14px; margin-top: 18px; }
+.year .yr { font-family: var(--stencil); font-size: 26px; color: var(--paper); border-right: 2px solid var(--line); padding-right: 10px; align-self: start; position: sticky; top: 0; }
+.bcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.bcard { border: 1px solid var(--line); background: rgba(0,0,0,0.3); padding: 12px 14px; }
+.bcard.playable { border-color: rgba(159,191,122,0.6); box-shadow: inset 3px 0 0 #9fbf7a; }
+.bcard p { margin: 8px 0 0; line-height: 1.45; }
+.bhead { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.bhead b { font-family: var(--stencil); font-weight: 400; letter-spacing: 0.05em; font-size: 17px; }
+.tag.ok { border-color: #9fbf7a; color: #cfe3b0; }
+.matchups { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; font-size: 12px; }
+.mu { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mu i { font-style: normal; color: var(--ink-dim); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; margin: 0 2px; }
+@media (max-width: 700px) { .year { grid-template-columns: 1fr; } .year .yr { border: 0; position: static; } }
+.bcard .row { gap: 6px; }
+.bcard .btn { padding: 5px 12px; font-size: 13px; min-width: 0; }

@@ -21,6 +21,9 @@ import { hasWeaponModel } from '../world/models';
 import { itemIcon } from './itemIcons';
 import { WeaponViewer } from './weaponViewer';
 import { TacticalMap } from './tacticalMap';
+import { BATTLES, type BattleDef, battlesByYear } from '../game/battles';
+import { COUNTRIES, type CountryId } from '../sim/countries';
+import { flagSvg } from './flags';
 import { CAMPAIGN_TITLE, CHARACTERS, CampaignMission, completed, findMission, isUnlocked, markCompleted, MISSIONS } from '../game/campaign';
 import { keyName } from '../core/settings';
 import { TERRAINS } from '../sim/terrain';
@@ -534,11 +537,24 @@ export class Ui {
   // ------------------------------------------------------------------------------------------
   // Story mode
   // ------------------------------------------------------------------------------------------
+  private storyTab: 'campaign' | 'library' = 'campaign';
+  private storyCountry: CountryId | null = null;
+
   private storyPanel(panel: HTMLElement): void {
+    const tabs = `<div class="tabs story-tabs"><button class="tab ${this.storyTab === 'campaign' ? 'active' : ''}" data-stab="campaign">The September Campaign</button><button class="tab ${this.storyTab === 'library' ? 'active' : ''}" data-stab="library">Battles of the war, 1939–1945</button></div>`;
+    const wireTabs = (): void => panel.querySelectorAll<HTMLButtonElement>('[data-stab]').forEach((b) => b.addEventListener('click', () => {
+      this.storyTab = b.dataset.stab as 'campaign' | 'library';
+      this.storyPanel(panel);
+    }));
+    if (this.storyTab === 'library') {
+      this.battleLibrary(panel, tabs);
+      wireTabs();
+      return;
+    }
     const done = completed();
-    panel.innerHTML = `<h2>Story Mode</h2>
+    panel.innerHTML = `<h2>Story Mode</h2>${tabs}
       <div class="story-head"><div><div class="story-title">${esc(CAMPAIGN_TITLE)}</div>
-        <p class="muted">Seven missions from the first morning to the last battle, played from the Polish side. The people are fictional; dates, places and events in the historical notes are real. Missions that invent an action say so.</p></div>
+        <p class="muted">Seven infantry missions from the first morning to the last battle, played from the Polish side. The people are fictional; dates, places and events in the historical notes are real. Missions that invent an action say so.</p></div>
         <div class="story-progress"><b>${done.length}</b> / ${MISSIONS.length}<span>completed</span></div></div>
       <ol class="timeline">${MISSIONS.map((m, i) => {
         const open = isUnlocked(i), fin = done.includes(m.id);
@@ -550,6 +566,44 @@ export class Ui {
       <div class="roster">${Object.values(CHARACTERS).map((c) => `<div class="person"><div class="badge">${esc(c.name.split(' ').slice(-1)[0][0])}</div><div><b>${esc(c.name)}</b><div class="muted">${esc(c.role)}</div><div class="small">${esc(c.bio)}</div></div></div>`).join('')}</div>
       <p class="muted small">All characters are fictional.</p>`;
     panel.querySelectorAll<HTMLButtonElement>('[data-story]').forEach((b) => b.addEventListener('click', () => this.storyBriefing(findMission(b.dataset.story!)!)));
+    wireTabs();
+  }
+
+  /**
+   * The battle library: every battle of the planned campaign, by year, with the national matchups
+   * that really fought there. Only battles marked playable can be started; the rest say so.
+   */
+  private battleLibrary(panel: HTMLElement, tabs: string): void {
+    const cf = this.storyCountry;
+    const done = completed();
+    const vs = (a: CountryId, b: CountryId): string => `<span class="mu">${flagSvg(a)}<span>${esc(COUNTRIES[a].name)}</span><i>vs</i>${flagSvg(b)}<span>${esc(COUNTRIES[b].name)}</span></span>`;
+    const card = (bt: BattleDef): string => {
+      const playable = bt.status === 'playable';
+      const ms = (bt.missions ?? []).map((id) => findMission(id)).filter((x): x is CampaignMission => !!x);
+      return `<div class="bcard ${playable ? 'playable' : ''}">
+        <div class="bhead"><div><b>${esc(bt.name)}</b><div class="muted small">${esc(bt.dates)} · ${esc(bt.place)}</div></div>
+          <span class="tag ${playable ? 'ok' : ''}">${playable ? 'Playable' : 'In development'}</span></div>
+        <div class="matchups">${bt.matchups.map((mu) => `<div>${vs(mu.sides[0], mu.sides[1])}${mu.note ? `<span class="muted small"> · ${esc(mu.note)}</span>` : ''}</div>`).join('')}</div>
+        <p class="small">${esc(bt.history)}</p>
+        ${bt.infantryAngle ? `<p class="small muted"><b>As an infantryman:</b> ${esc(bt.infantryAngle)}</p>` : ''}
+        ${ms.length ? `<div class="row" style="margin:6px 0 0">${ms.map((m) => {
+          const i = MISSIONS.indexOf(m);
+          const open = isUnlocked(i);
+          return `<button class="btn ${open ? '' : 'secondary'}" data-bm="${m.id}" ${open ? '' : 'disabled'}>${esc(m.title)}${done.includes(m.id) ? ' ✓' : open ? '' : ' (locked)'}</button>`;
+        }).join('')}</div>` : ''}
+      </div>`;
+    };
+    const years = battlesByYear().map(([y, list]) => [y, cf ? list.filter((bt) => bt.matchups.some((mu) => mu.sides.includes(cf))) : list] as const).filter(([, l]) => l.length);
+    const total = BATTLES.length, ready = BATTLES.filter((b) => b.status === 'playable').length;
+    panel.innerHTML = `<h2>Story Mode</h2>${tabs}
+      <p class="muted">${total} battles of the Second World War in the order they were fought, each with the countries that really fought there. Story Mode is infantry only: battles fought mainly at sea or in the air are told from the ground. ${ready} are playable now; the others are being built one at a time to the same standard.</p>
+      <div class="countries"><button class="cchip ${cf ? '' : 'active'}" data-cty="">All countries</button>${(Object.keys(COUNTRIES) as CountryId[]).map((id) => `<button class="cchip ${cf === id ? 'active' : ''}" data-cty="${id}">${flagSvg(id, 24, 16)}${esc(COUNTRIES[id].name)}</button>`).join('')}</div>
+      ${years.map(([y, list]) => `<div class="year"><div class="yr">${y}</div><div class="bcards">${list.map(card).join('')}</div></div>`).join('')}`;
+    panel.querySelectorAll<HTMLButtonElement>('[data-cty]').forEach((b) => b.addEventListener('click', () => {
+      this.storyCountry = (b.dataset.cty || null) as CountryId | null;
+      this.storyPanel(panel);
+    }));
+    panel.querySelectorAll<HTMLButtonElement>('[data-bm]').forEach((b) => b.addEventListener('click', () => this.storyBriefing(findMission(b.dataset.bm!)!)));
   }
 
   storyBriefing(m: CampaignMission): void {

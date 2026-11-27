@@ -73,8 +73,10 @@ export class NavGrid {
   private readonly portal = new Map<number, { x: number; z: number; nx: number; nz: number }>();
   private readonly heap = new MinHeap();
 
-  constructor(col: CollisionWorld, cell: number, agentRadius: number, maxSlope = 0.6, doorways: { x: number; z: number; nx: number; nz: number }[] = []) {
-    const t = col.terrain;
+  /** `area`: only this part of the map (a local battle on a very large map); default the whole terrain. */
+  constructor(col: CollisionWorld, cell: number, agentRadius: number, maxSlope = 0.6, doorways: { x: number; z: number; nx: number; nz: number }[] = [],
+    area?: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+    const t = area ?? col.terrain;
     this.cell = cell;
     this.minX = t.minX;
     this.minZ = t.minZ;
@@ -90,7 +92,7 @@ export class NavGrid {
       for (let i = 0; i < this.cols; i++) {
         const x = this.minX + (i + 0.5) * cell, z = this.minZ + (j + 0.5) * cell;
         const h = col.heightAt(x, z);
-        if (h < t.waterLevel + 0.15) {
+        if (h < col.terrain.waterLevel + 0.15) {
           this.blocked[j * this.cols + i] = 1;
           continue;
         }

@@ -215,6 +215,7 @@ export function buildWesterplatte(w: World): MapLayout {
   w.footprints.push(...b.footprints);
   w.finalize(b.trees, new Vector3(PB.x, 2, PB.z));
   w.buildNav(2, 0.45);
+  w.buildVehicleNav(4, 2.2);
   return {
     spawns: {
       [Faction.Poland]: [PB, { x: PB.x + 20, z: PB.z + 6 }, { x: PB.x - 18, z: PB.z + 4 }],
@@ -282,7 +283,8 @@ export function buildBzura(w: World): MapLayout {
   w.doorways = b.doorways;
   w.footprints.push(...b.footprints);
   w.finalize(b.trees, new Vector3(Z.polishBase.x, 5, Z.polishBase.z));
-  w.buildNav(4, 2.2);
+  w.buildNav(2, 0.45); // infantry
+  w.buildVehicleNav(4, 2.2); // tanks and lorries
   return {
     spawns: {
       [Faction.Poland]: [Z.polishBase, { x: Z.polishBase.x + 30, z: Z.polishBase.z + 10 }, { x: Z.polishBase.x - 30, z: Z.polishBase.z + 10 }],
@@ -521,6 +523,7 @@ export function buildWarsaw(w: World): MapLayout {
   w.footprints.push(...b.footprints);
   w.finalize(b.trees, new Vector3(A.polishBase.x, 33, A.polishBase.z));
   w.buildNav(2, 0.45);
+  w.buildVehicleNav(4, 2.2);
   return {
     spawns: {
       [Faction.Poland]: [A.polishBase, { x: A.polishBase.x - 20, z: A.polishBase.z + 30 }],

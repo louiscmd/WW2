@@ -298,7 +298,7 @@ export class TankAI {
       if (d > this.holdRadius && !engagingTank) {
         if (this.repath <= 0 || !this.path.length) {
           this.repath = 8;
-          this.path = ctx.world.nav?.findPath({ x: me.pos.x, z: me.pos.z }, this.objective, 40000) ?? [this.objective];
+          this.path = (ctx.world.navVehicle ?? ctx.world.nav)?.findPath({ x: me.pos.x, z: me.pos.z }, this.objective, 40000) ?? [this.objective];
         }
         while (this.path.length > 1 && Math.hypot(this.path[0].x - me.pos.x, this.path[0].z - me.pos.z) < 8) this.path.shift();
         const wp = this.path[0] ?? this.objective;

@@ -164,6 +164,7 @@ export class Battle implements BattleContext {
     this.debris = new DebrisSystem(this.world.scene, this.effects, this.world.heightAt, this.world.terrain.waterLevel);
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
       : scenario.map === 'warsaw' ? buildWarsaw(this.world) : buildCountryside(this.world);
+    if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
     this.mission = new Mission({ attacker: scenario.attacker, timeLimitS: scenario.timeLimitS, tickets: { ...scenario.tickets }, sequential: true });
     for (const z of scenario.zones) this.mission.addCapture(z, opponent(scenario.attacker));
     if (scenario.mode === 'aircraft') {
@@ -483,6 +484,8 @@ export class Battle implements BattleContext {
         const d = pp ? Math.hypot(s.pos.x - pp.x, s.pos.z - pp.z) : 0;
         ai.lod = d < 150 ? 0 : d < 400 ? 1 : 2;
         s.lod = ai.lod;
+        // Only soldiers close to the player cast shadows (beyond ~60 m they are a few pixels).
+        s.castShadows(d < 60);
       }
     }
   }
@@ -1248,6 +1251,15 @@ export class Battle implements BattleContext {
       const s = this.soldiers[i];
       if (!s.alive && s.deathTime > 45 && !s.isPlayer) {
         this.world.scene.remove(s.model.root);
+        // free the body's bone texture (geometry and materials are shared with the living)
+        const seen = new Set<object>();
+        s.model.root.traverse((o) => {
+          const sk = (o as unknown as { skeleton?: { dispose(): void } }).skeleton;
+          if (sk && !seen.has(sk)) {
+            seen.add(sk);
+            sk.dispose();
+          }
+        });
         this.soldierAI.get(s)?.update(0, this);
         this.soldierAI.delete(s);
         this.soldiers.splice(i, 1);
@@ -1315,9 +1327,6 @@ export class Battle implements BattleContext {
     this.stopEngine();
     audio.setOccluder(null);
     audio.setInterior(0);
-    this.world.scene.traverse((o) => {
-      const m = o as unknown as { geometry?: { dispose(): void } };
-      m.geometry?.dispose();
-    });
+    this.world.dispose();
   }
 }

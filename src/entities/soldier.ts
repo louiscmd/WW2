@@ -268,6 +268,54 @@ export class Soldier implements Combatant {
   private animAcc = 0;
   private animFrame = 0;
   private stepAcc = 0;
+  /** Climbing over a low wall or sandbag line: start, landing, top of the obstacle, progress. */
+  private vault: { from: Vector3; to: Vector3; top: number; t: number; dur: number } | null = null;
+
+  private shadows = true;
+
+  /** Turns the model's shadow casting on or off (distant soldiers skip the shadow pass). */
+  castShadows(on: boolean): void {
+    if (on === this.shadows) return;
+    this.shadows = on;
+    this.model.root.traverse((o) => {
+      if ((o as Mesh).isMesh) o.castShadow = on;
+    });
+  }
+
+  get vaulting(): boolean {
+    return this.vault !== null;
+  }
+
+  /**
+   * Climbs over a low obstacle straight ahead (0.4-1.25 m high, up to about a metre thick) if there
+   * is head room above it and ground to land on beyond it. Returns true if the climb started.
+   */
+  tryVault(dir: Vector3, ctx: BattleContext): boolean {
+    if (this.vault || !this.onGround || this.busy > 0 || this.inVehicle || !this.alive) return false;
+    const col = ctx.world.col;
+    const d = new Vector3(dir.x, 0, dir.z);
+    if (d.lengthSq() < 1e-6) return false;
+    d.normalize();
+    const f = this.pos;
+    const low = col.raycast(new Vector3(f.x, f.y + 0.35, f.z), d, 0.9);
+    if (!low || low.terrain || low.water) return false;
+    // head and chest room over the obstacle (a firing slit or a window is not a way over)
+    for (const h of [1.3, 1.6, 1.9]) if (col.raycast(new Vector3(f.x, f.y + h, f.z), d, low.distance + 1.4)) return false;
+    const px = f.x + d.x * (low.distance + 0.12), pz = f.z + d.z * (low.distance + 0.12);
+    const top = col.groundAt(px, pz, f.y + 1.3, 0.05);
+    if (top - f.y < 0.4 || top - f.y > 1.25) return false;
+    for (const ahead of [0.7, 1.0, 1.3]) {
+      const lx = f.x + d.x * (low.distance + ahead), lz = f.z + d.z * (low.distance + ahead);
+      const g = col.groundAt(lx, lz, top + 0.1);
+      if (top - g < 0.3) continue; // still on top of it
+      if (!col.lineOfSight(new Vector3(f.x, f.y + 1.3, f.z), new Vector3(lx, g + 1.0, lz))) return false;
+      this.vault = { from: f.clone(), to: new Vector3(lx, g, lz), top, t: 0, dur: 0.7 + (top - f.y) * 0.35 };
+      this.aiming = false;
+      this.sprinting = false;
+      return true;
+    }
+    return false;
+  }
 
   readonly pos = new Vector3();
   readonly vel = new Vector3();
@@ -519,6 +567,27 @@ export class Soldier implements Combatant {
   move(input: SoldierInput, dt: number, ctx: BattleContext): void {
     if (!this.alive || this.inVehicle) return;
     const col = ctx.world.col;
+    if (this.vault) {
+      // hands on the top, body over, drop down the far side
+      const v = this.vault;
+      v.t += dt / v.dur;
+      const s = Math.min(1, v.t);
+      const e = s * s * (3 - 2 * s);
+      const over = v.top + 0.12;
+      this.pos.x = v.from.x + (v.to.x - v.from.x) * e;
+      this.pos.z = v.from.z + (v.to.z - v.from.z) * e;
+      this.pos.y = s < 0.35 ? v.from.y + (over - v.from.y) * (s / 0.35) : s < 0.7 ? over : over + (v.to.y - over) * ((s - 0.7) / 0.3);
+      this.vel.set(0, 0, 0);
+      this.onGround = false;
+      if (s >= 1) {
+        this.pos.copy(v.to);
+        this.onGround = true;
+        this.vault = null;
+        audio.footstep('wood', this.pos, this.isPlayer ? 0.8 : 1);
+      }
+      this.updateCenter();
+      return;
+    }
     this.sprinting = input.sprint && input.forward > 0.1 && this.stance === 'stand' && !this.injury.legWound && this.busy <= 0;
     if (this.sprinting) this.aiming = false;
     const fwd = this.forwardFlat();
@@ -589,7 +658,7 @@ export class Soldier implements Combatant {
   trigger(held: boolean, ctx: BattleContext, aimError = 0): boolean {
     const fresh = held && !this.triggerHeldLast;
     this.triggerHeldLast = held;
-    if (!held || !this.alive || this.busy > 0 || this.sprinting || this.inVehicle || !this.weaponInHand) return false;
+    if (!held || !this.alive || this.busy > 0 || this.sprinting || this.inVehicle || !this.weaponInHand || this.vault) return false;
     const w = this.weapon;
     if (!w.spec || (w.spec.mode !== 'auto' && !fresh)) return false;
     if (w.ammo <= 0) {
@@ -678,7 +747,7 @@ export class Soldier implements Combatant {
       const every = this.lod === 0 || this.isPlayer ? 1 : this.lod === 1 ? 2 : 4;
       if (this.model instanceof RiggedSoldier) this.model.ik = this.lod < 2 || this.isPlayer;
       if (++this.animFrame % every === 0) {
-        this.model.animate(this.animAcc, Math.hypot(this.vel.x, this.vel.z), this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
+        this.model.animate(this.animAcc, this.vault ? 1.2 : Math.hypot(this.vel.x, this.vel.z), this.vault ? 'crouch' : this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
         this.animAcc = 0;
       }
     }

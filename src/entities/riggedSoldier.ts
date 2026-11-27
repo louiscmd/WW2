@@ -7,7 +7,7 @@
 // - Country: uniform, legwear, leather, helmet and kit meshes are chosen and tinted per soldier.
 import {
   AnimationAction, AnimationClip, AnimationMixer, Bone, CylinderGeometry, Group, LoopOnce, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
-  SkinnedMesh, Vector3,
+  Skeleton, SkinnedMesh, Vector3,
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { clamp } from '../core/math';
@@ -107,6 +107,8 @@ const HOLD = {
 };
 /** Handle centre relative to the wrist, along d and n (from the fist's shape). */
 const HANDLE_D = 0.1, HANDLE_N = 0.026;
+/** How far the hand's knuckle direction leans toward the forearm (0 = ideal grip, 1 = straight wrist). */
+const WRIST_STRAIGHT = 0.5;
 
 /** Analytic two-bone IK: shoulder-elbow-wrist reach `target`, elbow bending toward `pole`. */
 function twoBoneIK(upper: Bone, lower: Bone, hand: Bone, target: Vector3, pole: Vector3): void {
@@ -151,6 +153,21 @@ export class RiggedSoldier {
     this.root.add(this.gun);
     inner.traverse((o) => {
       if ((o as Bone).isBone) this.bones[o.name] = o as Bone;
+    });
+    // One skeleton for all the soldier's skinned parts (body, kit, helmet, pack): the loader gives each
+    // part its own copy, which means one bone texture and one bone-matrix update per part per frame.
+    let shared: Skeleton | null = null;
+    inner.traverse((o) => {
+      const m = o as SkinnedMesh;
+      if (!m.isSkinnedMesh) return;
+      if (!shared) {
+        shared = m.skeleton;
+        return;
+      }
+      const a = m.skeleton.bones, b = (shared as Skeleton).bones;
+      if (a.length === b.length && a.every((bone, i) => bone === b[i]) && m.skeleton.boneInverses.every((inv, i) => inv.equals((shared as Skeleton).boneInverses[i]))) {
+        m.skeleton = shared;
+      }
     });
     this.upper = this.bones.chest ?? inner;
     if (!handFrames) handFrames = computeHandFrames(inner);
@@ -197,6 +214,13 @@ export class RiggedSoldier {
       const h = HOLD[`${pistol ? 'pistol' : 'rifle'}${side}`];
       const dT = h.d.clone().normalize().applyQuaternion(gunQuat), nT = h.n.clone().normalize().applyQuaternion(gunQuat);
       const wrist = target.clone().addScaledVector(dT, -HANDLE_D).addScaledVector(nT, -HANDLE_N);
+      twoBoneIK(up, lo, hand, wrist, pole);
+      // Keep the wrist close to straight: a hand turned far from its forearm twists the skin. The
+      // knuckle direction leans toward the forearm's, then the arm is solved again for that hand.
+      const fore = hand.getWorldPosition(new Vector3()).sub(lo.getWorldPosition(new Vector3())).normalize();
+      dT.lerp(fore, WRIST_STRAIGHT).normalize();
+      nT.addScaledVector(dT, -nT.dot(dT)).normalize();
+      wrist.copy(target).addScaledVector(dT, -HANDLE_D).addScaledVector(nT, -HANDLE_N);
       twoBoneIK(up, lo, hand, wrist, pole);
       orientBone(hand, f, dT, nT);
     };
