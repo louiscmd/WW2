@@ -7,6 +7,7 @@ import { Faction } from '../sim/ballistics';
 import { canDrive, canFire, crewAlive } from '../sim/armor';
 import type { Battle } from '../game/battle';
 import type { PlayerController } from '../game/player';
+import type { Soldier } from '../entities/soldier';
 
 const FONT = '"Courier New", Courier, monospace';
 const INK = 'rgba(236, 228, 204, 0.95)';
@@ -112,7 +113,146 @@ export class Hud {
     }
     if (b.time - b.hitTextTime < 1.6 && b.hitText) this.text(b.hitText.toUpperCase(), W / 2, H / 2 + 60, 16, '#f0d38a', 'center', true);
     if (pc.interactHint) this.text(pc.interactHint, W / 2, H * 0.68, 15, INK, 'center', true);
+    if (pc.interaction) this.prompt(keyName('interact'), pc.interaction.label, pc.interaction.enabled, pc.interaction.reason, H * 0.66);
+    if (pc.healOption) this.prompt(keyName('heal'), pc.healOption.label, pc.healOption.enabled, pc.healOption.reason, H * 0.66 + (pc.interaction ? 38 : 0));
     if (settings.showFps) this.text(`${this.fps.toFixed(0)} FPS  ${b.projectiles.count} proj`, W - 10, H - 14, 12, DIM, 'right');
+  }
+
+  /** "PRESS F – OPEN WEAPON CRATE" box with a key cap. */
+  private prompt(keyLabel: string, label: string, enabled: boolean, reason: string | undefined, y: number): void {
+    const g = this.g;
+    g.font = `bold 15px ${FONT}`;
+    const text = enabled ? `PRESS ${keyLabel} – ${label}` : `${label} – ${(reason ?? 'unavailable').toUpperCase()}`;
+    const tw = g.measureText(text).width;
+    const capW = Math.max(26, keyLabel.length * 10 + 12);
+    const w = tw + capW + 34, x = this.w / 2 - w / 2;
+    g.fillStyle = 'rgba(16,16,12,0.62)';
+    g.fillRect(x, y - 16, w, 32);
+    g.strokeStyle = enabled ? 'rgba(236,228,204,0.5)' : 'rgba(236,228,204,0.2)';
+    g.strokeRect(x + 0.5, y - 15.5, w - 1, 31);
+    g.fillStyle = enabled ? 'rgba(236,228,204,0.92)' : 'rgba(236,228,204,0.3)';
+    g.fillRect(x + 8, y - 11, capW, 22);
+    g.fillStyle = '#16160f';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(keyLabel, x + 8 + capW / 2, y + 1);
+    this.text(text, x + capW + 20, y + 1, 15, enabled ? INK : DIM, 'left', true);
+  }
+
+  /** Inventory bar, bottom right: six slots, the one in hand highlighted. */
+  private inventory(b: Battle, pc: PlayerController, s: Soldier): void {
+    const g = this.g;
+    const W = this.w, H = this.h;
+    const sw = 76, sh = 54, gap = 4;
+    const x0 = W - 20 - (sw * 6 + gap * 5), y0 = H - 20 - sh;
+    const short = (n: string, max = 12): string => (n.length > max ? `${n.slice(0, max - 1)}.` : n);
+    const slots: { label: string; count: string; icon: (x: number, y: number) => void; has: boolean }[] = [
+      { label: short(s.weapons[0].spec.name), count: `${s.weapons[0].ammo}/${s.weapons[0].reserve}`, icon: (x, y) => this.iconGun(x, y, s.weapons[0].spec.category), has: true },
+      { label: s.weapons[1] ? short(s.weapons[1].spec.name) : '—', count: s.weapons[1] ? `${s.weapons[1].ammo}/${s.weapons[1].reserve}` : '', icon: (x, y) => this.iconGun(x, y, s.weapons[1]?.spec.category ?? 'pistol'), has: s.weapons.length > 1 },
+      { label: s.grenadeId === 'stg24' ? 'Stg. 24' : s.grenadeId === 'wz24' ? 'wz. 24' : 'wz. 33', count: `×${s.grenades}`, icon: (x, y) => this.iconGrenade(x, y, s.grenadeId === 'stg24'), has: s.grenades > 0 },
+      { label: 'Bandage', count: `×${s.bandages}`, icon: (x, y) => this.iconBandage(x, y), has: s.bandages > 0 },
+      s.repairKits > 0
+        ? { label: 'Repair kit', count: `×${s.repairKits}`, icon: (x, y) => this.iconKit(x, y, false), has: true }
+        : { label: 'Medical kit', count: `×${s.medKits}`, icon: (x, y) => this.iconKit(x, y, true), has: s.medKits > 0 },
+      { label: 'Binoculars', count: '', icon: (x, y) => this.iconBinoculars(x, y), has: s.binoculars },
+    ];
+    slots.forEach((sl, i) => {
+      const x = x0 + i * (sw + gap);
+      const sel = s.slot === i + 1;
+      g.fillStyle = sel ? 'rgba(60,56,40,0.78)' : 'rgba(16,16,12,0.55)';
+      g.fillRect(x, y0, sw, sh);
+      g.strokeStyle = sel ? 'rgba(240,211,138,0.95)' : 'rgba(236,228,204,0.25)';
+      g.lineWidth = sel ? 2 : 1;
+      g.strokeRect(x + 0.5, y0 + 0.5, sw - 1, sh - 1);
+      g.lineWidth = 1;
+      g.globalAlpha = sl.has ? 1 : 0.28;
+      this.text(`${i + 1}`, x + 5, y0 + 9, 11, sel ? '#f0d38a' : DIM, 'left', true);
+      sl.icon(x + sw / 2, y0 + 22);
+      this.text(sl.label, x + sw / 2, y0 + 40, 10, INK, 'center');
+      if (sl.count) this.text(sl.count, x + sw - 4, y0 + 9, 10, INK, 'right', true);
+      g.globalAlpha = 1;
+    });
+    // Item in hand, above the bar
+    const w = s.weapon;
+    const yT = y0 - 14;
+    if (s.weaponInHand) {
+      this.text(w.spec.name, W - 20, yT - 34, 14, INK, 'right', true);
+      this.text(`${w.ammo} / ${w.reserve}`, W - 20, yT - 12, 22, w.ammo === 0 ? RED : INK, 'right', true);
+      if (w.reloading) this.bar(W - 180, yT + 2, 160, 6, w.reloadProgress, '#b9b08f');
+      else this.text(`${w.munition.name}  ·  ${w.spec.mode === 'bolt' ? 'BOLT ACTION' : w.spec.mode === 'auto' ? 'AUTOMATIC' : w.spec.mode === 'semi' ? 'SEMI-AUTO' : 'SINGLE SHOT'}`, W - 20, yT + 4, 11, DIM, 'right');
+    } else {
+      const use = s.slot === 3 ? 'LMB throw · RMB+LMB short lob' : s.slot === 4 ? 'LMB bandage' : s.slot === 5 ? (s.repairKits > 0 ? 'LMB repair vehicle in front' : 'LMB treat comrade / yourself') : 'RMB look · LMB spot enemy';
+      this.text(slots[s.slot - 1].label, W - 20, yT - 22, 14, INK, 'right', true);
+      this.text(use, W - 20, yT, 11, DIM, 'right');
+    }
+    if (pc.notice && b.time - pc.noticeTime < 2) this.text(pc.notice.toUpperCase(), W - 20, yT - 56, 13, '#f0d38a', 'right', true);
+  }
+
+  private iconGun(cx: number, cy: number, cat: string): void {
+    const g = this.g;
+    g.fillStyle = 'rgba(236,228,204,0.85)';
+    if (cat === 'pistol') {
+      g.fillRect(cx - 10, cy - 5, 18, 5);
+      g.fillRect(cx + 2, cy - 1, 6, 9);
+      return;
+    }
+    const long = cat === 'rifle' || cat === 'sniper' || cat === 'atRifle';
+    const L = long ? 46 : cat === 'smg' ? 30 : 40;
+    g.fillRect(cx - L / 2, cy - 2, L, 3);
+    g.fillRect(cx - L / 2 - 2, cy - 1, 13, 6);
+    if (cat === 'smg' || cat === 'lmg') g.fillRect(cx - 3, cy + 1, 4, 8);
+    if (cat === 'sniper') g.fillRect(cx - 8, cy - 6, 14, 3);
+    if (cat === 'atRifle') g.fillRect(cx + L / 2 - 4, cy - 3, 6, 5);
+  }
+
+  private iconGrenade(cx: number, cy: number, stick: boolean): void {
+    const g = this.g;
+    g.fillStyle = 'rgba(236,228,204,0.85)';
+    if (stick) {
+      g.fillRect(cx - 14, cy - 1, 20, 3);
+      g.fillRect(cx + 6, cy - 4, 9, 9);
+    } else {
+      g.beginPath();
+      g.ellipse(cx, cy + 1, 6, 8, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillRect(cx - 2, cy - 10, 5, 4);
+    }
+  }
+
+  private iconBandage(cx: number, cy: number): void {
+    const g = this.g;
+    g.strokeStyle = 'rgba(236,228,204,0.85)';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(cx - 3, cy, 6, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(cx + 3, cy + 6);
+    g.lineTo(cx + 14, cy + 6);
+    g.stroke();
+    g.lineWidth = 1;
+  }
+
+  private iconKit(cx: number, cy: number, medical: boolean): void {
+    const g = this.g;
+    g.fillStyle = 'rgba(236,228,204,0.85)';
+    g.fillRect(cx - 11, cy - 7, 22, 15);
+    g.fillStyle = medical ? '#b3262b' : '#3a3a33';
+    if (medical) {
+      g.fillRect(cx - 2, cy - 5, 4, 11);
+      g.fillRect(cx - 5, cy - 2, 10, 4);
+    } else {
+      g.fillRect(cx - 7, cy - 1, 14, 3);
+      g.fillRect(cx + 4, cy - 4, 3, 9);
+    }
+  }
+
+  private iconBinoculars(cx: number, cy: number): void {
+    const g = this.g;
+    g.fillStyle = 'rgba(236,228,204,0.85)';
+    g.fillRect(cx - 11, cy - 6, 8, 13);
+    g.fillRect(cx + 3, cy - 6, 8, 13);
+    g.fillRect(cx - 3, cy - 3, 6, 4);
   }
 
   private objectives(b: Battle, cam: PerspectiveCamera): void {
@@ -161,8 +301,8 @@ export class Hud {
       this.text(`◆ ${z.def.name}`, s.x, s.y, 13, z.contested ? RED : INK, 'center', true);
       this.text(`${verb} ${dist} m`, s.x, s.y + 15, 11, DIM, 'center');
     }
-    // Friendly markers (arcade/realistic only)
-    if (settings.realism !== 'simulator') {
+    // Friendly markers (realism option)
+    if (settings.realismOptions.friendlyMarkers) {
       for (const c of b.combatants()) {
         if (!c.alive || c.faction !== b.playerFaction || b.isPlayer(c)) continue;
         const pp = b.playerPosition();
@@ -175,16 +315,6 @@ export class Hud {
         g.lineTo(s.x + 4, s.y - 5);
         g.lineTo(s.x, s.y);
         g.fill();
-      }
-    }
-    // Enemy aircraft markers in arcade mode
-    if (settings.realism === 'arcade' && b.playerAircraft) {
-      for (const c of b.aircraft) {
-        if (!c.alive || c.faction === b.playerFaction) continue;
-        const s = this.project(c.center, cam);
-        if (s.behind) continue;
-        g.strokeStyle = RED;
-        g.strokeRect(s.x - 8, s.y - 8, 16, 16);
       }
     }
   }
@@ -264,9 +394,31 @@ export class Hud {
     const g = this.g;
     const W = this.w, H = this.h;
     if (!s.alive) return;
-    const w = s.weapon;
+    // Binoculars: two overlapping circles and a mil scale
+    if (pc.binocularView) {
+      g.fillStyle = '#000';
+      g.beginPath();
+      g.rect(0, 0, W, H);
+      const r = H * 0.36;
+      g.arc(W / 2 - r * 0.62, H / 2, r, 0, Math.PI * 2, true);
+      g.fill();
+      g.beginPath();
+      g.rect(0, 0, W, H);
+      g.arc(W / 2 + r * 0.62, H / 2, r, 0, Math.PI * 2, true);
+      g.fill();
+      g.strokeStyle = 'rgba(20,20,20,0.85)';
+      g.beginPath();
+      g.moveTo(W / 2 - r * 0.8, H / 2);
+      g.lineTo(W / 2 + r * 0.8, H / 2);
+      for (let i = -8; i <= 8; i++) {
+        const x = W / 2 + i * r * 0.09;
+        g.moveTo(x, H / 2 - (i % 5 === 0 ? 9 : 4));
+        g.lineTo(x, H / 2);
+      }
+      g.stroke();
+    }
     // Crosshair (hip fire only; realism hides it in simulator)
-    if (!s.aiming && settings.realism !== 'simulator') {
+    if (!s.aiming && s.weaponInHand && settings.realismOptions.crosshair) {
       const spread = Math.max(6, (s.spreadDeg() * DEG / ((pc.camera.fov * DEG) / 2)) * (H / 2));
       g.strokeStyle = 'rgba(236,228,204,0.8)';
       g.beginPath();
@@ -290,13 +442,7 @@ export class Hud {
     if (s.stance === 'crouch') status.push('CROUCHED');
     if (s.busy > 0) status.push(`${s.busyLabel.toUpperCase()}...`);
     this.text(status.join('   '), 24, H - 54, 12, inj.bleedPerSecond > 0 ? RED : DIM, 'left', true);
-    if (s.medKits > 0) this.text(`MEDICAL KITS ${s.medKits}`, 24, H - 36, 12, DIM);
-    if (s.repairKits > 0) this.text(`REPAIR KITS ${s.repairKits}`, 24, H - 36, 12, DIM);
-    // Weapon and ammo
-    this.text(w.spec.name, W - 24, H - 78, 14, INK, 'right', true);
-    this.text(`${w.ammo} / ${w.reserve}`, W - 24, H - 56, 22, w.ammo === 0 ? RED : INK, 'right', true);
-    if (w.reloading) this.bar(W - 184, H - 38, 160, 6, w.reloadProgress, '#b9b08f');
-    else this.text(`${w.spec.mode === 'bolt' ? 'BOLT ACTION' : w.spec.mode === 'auto' ? 'AUTOMATIC' : w.spec.mode === 'semi' ? 'SEMI-AUTO' : 'SINGLE SHOT'}`, W - 24, H - 34, 11, DIM, 'right');
+    this.inventory(b, pc, s);
     // Suppression and damage vignette
     const sup = inj.suppression;
     if (sup > 0.05 || inj.health < 40) {

@@ -44,6 +44,7 @@ const W = (
 export const WEAPONS: readonly WeaponSpec[] = [
   // Poland
   W('kbk_wz29', 'Karabinek wz. 29', PL, 'rifle', 'bolt', '792_s_pl', 845, 50, 5, 45, 3.2, 3.4, 0.8, 2.2, 0.055, 55, 4.0, 1.1, 0),
+  W('kb_wz98a', 'Karabin wz. 98a', PL, 'rifle', 'bolt', '792_s_pl', 870, 48, 5, 45, 3.3, 3.2, 0.7, 2.3, 0.05, 55, 4.2, 1.25, 0),
   W('kbk_wz29_scoped', 'Karabinek wz. 29 (scoped)', PL, 'sniper', 'bolt', '792_s_pl', 845, 40, 5, 40, 4.0, 3.6, 0.8, 2.6, 0.035, 15, 4.6, 1.1, 0, true),
   W('vis_wz35', 'Vis wz. 35', PL, 'pistol', 'semi', '9x19', 345, 240, 8, 24, 2.2, 2.4, 0.9, 1.6, 0.3, 65, 1.0, 0.21, 0),
   W('rkm_wz28', 'Browning wz. 28 (rkm)', PL, 'lmg', 'auto', '792_s_pl', 853, 600, 20, 140, 3.4, 1.5, 0.7, 3.2, 0.28, 55, 9.0, 1.11, 0),
@@ -53,6 +54,7 @@ export const WEAPONS: readonly WeaponSpec[] = [
   W('km_wz37', 'KM wz. 37 (flexible)', PL, 'aircraftGun', 'auto', '792_s_pl', 845, 1000, 91, 364, 3.0, 0, 0, 0.6, 0.6, 50, 9, 1.15, 3),
   // Germany
   W('kar98k', 'Karabiner 98k', DE, 'rifle', 'bolt', '792_ss', 760, 50, 5, 45, 3.2, 3.3, 0.8, 2.2, 0.055, 55, 3.9, 1.11, 0),
+  W('gew98', 'Gewehr 98', DE, 'rifle', 'bolt', '792_ss', 785, 48, 5, 45, 3.3, 3.1, 0.7, 2.3, 0.05, 55, 4.1, 1.25, 0),
   W('kar98k_zf', 'Karabiner 98k (ZF)', DE, 'sniper', 'bolt', '792_ss', 760, 40, 5, 40, 4.0, 3.5, 0.8, 2.6, 0.035, 15, 4.5, 1.11, 0, true),
   W('p08', 'Pistole 08', DE, 'pistol', 'semi', '9x19', 350, 240, 8, 24, 2.2, 2.3, 0.9, 1.6, 0.3, 65, 0.9, 0.22, 0),
   W('mp38', 'MP 38', DE, 'smg', 'auto', '9x19', 400, 500, 32, 160, 2.8, 0.9, 0.5, 2.0, 0.55, 60, 4.2, 0.83, 0),
@@ -231,3 +233,74 @@ export const moveSpeedFactor = (s: InjuryState): number => (s.legWound ? 0.6 : 1
 /** Multiplies weapon spread and sway. */
 export const aimPenalty = (s: InjuryState): number =>
   (s.armWound ? 1.8 : 1) * (1 + 1.5 * s.suppression) * (s.health < 35 ? 1.3 : 1);
+
+// ---------------------------------------------------------------------------------------------
+// Grenades
+// ---------------------------------------------------------------------------------------------
+export interface GrenadeSpec {
+  id: string;
+  name: string;
+  side: Faction;
+  /** Fuse delay in seconds. */
+  fuse: number;
+  explosiveKg: number;
+  /** Fragmentation sleeve: large danger radius (defensive grenade). */
+  fragmentation: boolean;
+  massKg: number;
+  /** Stick grenades are thrown further. */
+  throwSpeed: number;
+  note: string;
+}
+
+export const GRENADES: readonly GrenadeSpec[] = [
+  { id: 'wz33', name: 'Granat obronny wz. 33', side: PL, fuse: 3.5, explosiveKg: 0.06, fragmentation: true, massKg: 0.6, throwSpeed: 16, note: 'Defensive fragmentation grenade: throw from cover.' },
+  { id: 'wz24', name: 'Granat zaczepny wz. 24', side: PL, fuse: 3.5, explosiveKg: 0.1, fragmentation: false, massKg: 0.45, throwSpeed: 17, note: 'Offensive blast grenade for clearing positions.' },
+  { id: 'stg24', name: 'Stielhandgranate 24', side: DE, fuse: 4.5, explosiveKg: 0.17, fragmentation: false, massKg: 0.6, throwSpeed: 20, note: 'Stick grenade: long throw, blast effect.' },
+];
+
+export const findGrenade = (id: string): GrenadeSpec => {
+  const g = GRENADES.find((x) => x.id === id);
+  if (!g) throw new Error(`Unknown grenade ${id}`);
+  return g;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Weapon crate options: what each class may take from a supply crate (faction-correct, 1939).
+// ---------------------------------------------------------------------------------------------
+export interface CrateOptions {
+  primary: string[];
+  secondary: string[];
+  grenades: string[];
+  maxGrenades: number;
+  /** Alternative ammunition for the primary weapon (munition ids). */
+  ammo: string[];
+  bandages: number;
+  medKits: number;
+  repairKits: number;
+  binoculars: boolean;
+}
+
+export function crateOptions(side: Faction, cls: InfantryClass): CrateOptions {
+  const pl = side === PL;
+  const pistol = pl ? 'vis_wz35' : 'p08';
+  const rifles = pl ? ['kbk_wz29', 'kb_wz98a'] : ['kar98k', 'gew98'];
+  const nades = pl ? ['wz33', 'wz24'] : ['stg24'];
+  const ball = pl ? '792_s_pl' : '792_ss';
+  const base: CrateOptions = { primary: rifles, secondary: [], grenades: nades, maxGrenades: 2, ammo: [ball], bandages: 3, medKits: 0, repairKits: 0, binoculars: false };
+  switch (cls) {
+    case InfantryClass.Medic:
+      return { ...base, primary: [pistol], secondary: [], maxGrenades: 0, ammo: ['9x19'], bandages: 6, medKits: 12 };
+    case InfantryClass.MachineGunner:
+      return { ...base, primary: [pl ? 'rkm_wz28' : 'mg34'], secondary: [pistol], maxGrenades: 1, ammo: pl ? [ball] : ['792_ss', '792_smk'] };
+    case InfantryClass.Sniper:
+      return { ...base, primary: [pl ? 'kbk_wz29_scoped' : 'kar98k_zf'], secondary: [pistol], maxGrenades: 1 };
+    case InfantryClass.Engineer:
+      return { ...base, maxGrenades: 3, repairKits: 6 };
+    case InfantryClass.AntiTank:
+      return { ...base, primary: [pl ? 'kb_ppanc_wz35' : 'pzb38'], secondary: [pistol], maxGrenades: 2, ammo: [pl ? '792_ds' : '792_p318'] };
+    case InfantryClass.SquadLeader:
+      return { ...base, primary: pl ? rifles : ['mp38', 'kar98k'], secondary: [pistol], maxGrenades: 3, binoculars: true, ammo: pl ? [ball] : ['9x19', '792_ss'] };
+    default:
+      return { ...base, maxGrenades: 2 };
+  }
+}

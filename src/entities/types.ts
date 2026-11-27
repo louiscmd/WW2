@@ -3,6 +3,7 @@ import type { Vector3 } from 'three';
 import type { Realism } from '../core/settings';
 import type { Rng } from '../core/math';
 import type { Faction, Munition } from '../sim/ballistics';
+import type { GrenadeSpec } from '../sim/infantry';
 import type { World } from '../world/world';
 import type { Effects } from './effects';
 
@@ -60,6 +61,9 @@ export interface BattleContext {
   combatants(): Iterable<Combatant>;
   fire(p: ProjectileSpawn): void;
   explode(point: Vector3, explosiveKg: number, source: Combatant | null): void;
+  throwGrenade(origin: Vector3, velocity: Vector3, spec: GrenadeSpec, source: Combatant): void;
+  /** Nearest live grenade within radius (AI uses it to scatter), or null. */
+  grenadeNear?(pos: Vector3, radius: number): Vector3 | null;
   /** A combatant was killed or destroyed. */
   reportKill(victim: Combatant, killer: Combatant | null, how: string): void;
   /** For hit markers / damage indicators. */

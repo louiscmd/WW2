@@ -6,7 +6,8 @@ const zeroCache = new Map<string, number>();
 
 export class WeaponState {
   readonly spec: WeaponSpec;
-  readonly munition: Munition;
+  /** Ammunition loaded (can be swapped at a supply crate, e.g. ball or AP belts). */
+  munition: Munition;
   ammo: number;
   reserve: number;
   cooldown = 0;

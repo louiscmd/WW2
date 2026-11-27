@@ -1,12 +1,17 @@
 // DOM menus: main menu (with all sections), briefing, deploy (faction/class/vehicle), pause and end screens.
 import { audio } from '../core/audio';
-import { profile, saveProfile, saveSettings, settings } from '../core/settings';
+import {
+  Action, ACTION_GROUPS, ACTION_LABELS, applyRealismPreset, bindingConflicts, codeName, DEFAULT_BINDINGS, key, profile, REALISM_PRESETS, saveProfile, saveSettings, settings,
+} from '../core/settings';
 import { Faction, factionName, findMunition, opponent } from '../sim/ballistics';
 import { TANKS } from '../sim/armor';
 import { AIRCRAFT, aeroFor, findAircraft, isBomber } from '../sim/flight';
-import { CLASS_NAMES, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, WEAPONS } from '../sim/infantry';
+import { CLASS_NAMES, crateOptions, findGrenade, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, WEAPONS } from '../sim/infantry';
+import type { EquipChoice, Soldier } from '../entities/soldier';
+import { TacticalMap } from './tacticalMap';
+import { keyName } from '../core/settings';
 import { TERRAINS } from '../sim/terrain';
-import { Battle, DeployChoice } from '../game/battle';
+import { Battle, DeployChoice, SpawnState } from '../game/battle';
 import { ScenarioDef, SCENARIOS } from '../game/scenarios';
 
 export interface UiActions {
@@ -175,24 +180,59 @@ export class Ui {
   }
 
   private settingsForm(panel: HTMLElement): void {
+    const ro = settings.realismOptions;
+    const modified = JSON.stringify(ro) !== JSON.stringify(REALISM_PRESETS[settings.realism]);
+    const opt = (v: string, label: string): string => `<option value="${v}">${label}</option>`;
     panel.innerHTML = `<h2>Settings</h2>
-      <div class="form">
-        <label for="sens">Mouse sensitivity</label><input id="sens" type="range" min="0.03" max="0.5" step="0.01" value="${settings.sensitivity}">
-        <label for="inv">Invert mouse Y</label><input id="inv" type="checkbox" ${settings.invertY ? 'checked' : ''}>
-        <label for="fov">Field of view</label><input id="fov" type="range" min="60" max="100" step="1" value="${settings.fov}">
-        <label for="vol">Master volume</label><input id="vol" type="range" min="0" max="1" step="0.05" value="${settings.volume}">
-        <label for="real">Realism</label><select id="real">
-          <option value="arcade">Arcade — markers, flight assists, no friendly fire</option>
-          <option value="realistic">Realistic — recommended</option>
-          <option value="simulator">Simulator — no markers or crosshair, manual trim, no assists</option></select>
-        <label for="q">Graphics quality</label><select id="q"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
-        <label for="fps">Show FPS</label><input id="fps" type="checkbox" ${settings.showFps ? 'checked' : ''}>
-      </div>`;
+      <div class="tabs"><button class="tab active" data-tab="general">General</button><button class="tab" data-tab="realism">Realism</button><button class="tab" data-tab="keys">Key bindings</button></div>
+      <div data-pane="general">
+        <h3>Controls</h3>
+        <div class="form">
+          <label for="sens">Mouse sensitivity</label><input id="sens" type="range" min="0.03" max="0.5" step="0.01" value="${settings.sensitivity}">
+          <label for="inv">Invert mouse Y</label><input id="inv" type="checkbox" ${settings.invertY ? 'checked' : ''}>
+          <label for="fov">Field of view</label><input id="fov" type="range" min="60" max="100" step="1" value="${settings.fov}">
+          <label for="crt">Crouch</label><select id="crt">${opt('toggle', 'Toggle (press once)')}${opt('hold', 'Hold')}</select>
+          <label for="fs">Fullscreen while playing</label><input id="fs" type="checkbox" ${settings.fullscreen ? 'checked' : ''}>
+        </div>
+        <p class="muted small">Fullscreen also locks the keyboard in Chrome and Edge, so Ctrl+W (crouch + forward) cannot close the tab. In a window, browsers reserve Ctrl+W: rebind crouch or use C.</p>
+        <h3>Graphics and sound</h3>
+        <div class="form">
+          <label for="q">Graphics quality</label><select id="q">${opt('low', 'Low')}${opt('medium', 'Medium')}${opt('high', 'High')}${opt('ultra', 'Ultra')}</select>
+          <label for="vol">Master volume</label><input id="vol" type="range" min="0" max="1" step="0.05" value="${settings.volume}">
+          <label for="fps">Show FPS</label><input id="fps" type="checkbox" ${settings.showFps ? 'checked' : ''}>
+        </div>
+        <h3>Battle size</h3>
+        <div class="form">
+          <label for="ai">AI density</label><select id="ai">${opt('low', 'Low (x0.6)')}${opt('medium', 'Medium (x1)')}${opt('high', 'High (x1.6)')}${opt('ultra', 'Ultra (x2.4)')}</select>
+        </div>
+        <p class="muted small">Number of AI soldiers on each side. Applies from the next mission. Higher values need a faster processor.</p>
+      </div>
+      <div data-pane="realism" class="hidden">
+        <div class="form">
+          <label for="real">Preset</label><select id="real">${opt('arcade', 'Arcade')}${opt('realistic', 'Realistic (recommended)')}${opt('simulator', 'Simulator')}</select>
+        </div>
+        <p class="muted small">${modified ? 'Options changed from the preset. Choosing a preset resets them.' : 'Choosing a preset sets all options below; you can then change any of them.'}</p>
+        <div class="form">
+          <label for="em">Enemy markers</label><select id="em">${opt('all', 'All enemies')}${opt('detected', 'Only seen or reported')}${opt('none', 'None')}</select>
+          <label for="fm">Friendly markers</label><input id="fm" type="checkbox" ${ro.friendlyMarkers ? 'checked' : ''}>
+          <label for="ch">Crosshair</label><input id="ch" type="checkbox" ${ro.crosshair ? 'checked' : ''}>
+          <label for="fa">Flight assists</label><select id="fa">${opt('full', 'Full')}${opt('partial', 'Partial')}${opt('none', 'None')}</select>
+          <label for="dm">Damage to you</label><select id="dm">${opt('forgiving', 'Forgiving (slow bleeding)')}${opt('component', 'Component (normal)')}${opt('severe', 'Severe (fast bleeding)')}</select>
+          <label for="ar">Tank gun auto-ranging</label><input id="ar" type="checkbox" ${ro.autoRange ? 'checked' : ''}>
+        </div>
+      </div>
+      <div data-pane="keys" class="hidden" id="keys"></div>`;
     panel.querySelector<HTMLSelectElement>('#real')!.value = settings.realism;
     panel.querySelector<HTMLSelectElement>('#q')!.value = settings.quality;
+    panel.querySelector<HTMLSelectElement>('#ai')!.value = settings.aiDensity;
+    panel.querySelector<HTMLSelectElement>('#crt')!.value = settings.crouchToggle ? 'toggle' : 'hold';
+    panel.querySelector<HTMLSelectElement>('#em')!.value = ro.enemyMarkers;
+    panel.querySelector<HTMLSelectElement>('#fa')!.value = ro.flightAssists;
+    panel.querySelector<HTMLSelectElement>('#dm')!.value = ro.damage;
     const bind = (id: string, fn: (el: HTMLInputElement & HTMLSelectElement) => void): void => {
       const el = panel.querySelector<HTMLInputElement & HTMLSelectElement>(`#${id}`)!;
-      el.addEventListener('input', () => {
+      const evt = el.tagName === 'SELECT' || (el as HTMLInputElement).getAttribute('type') === 'checkbox' ? 'change' : 'input';
+      el.addEventListener(evt, () => {
         fn(el);
         saveSettings();
         this.act.settingsChanged();
@@ -201,10 +241,80 @@ export class Ui {
     bind('sens', (e) => (settings.sensitivity = Number(e.value)));
     bind('inv', (e) => (settings.invertY = e.checked));
     bind('fov', (e) => (settings.fov = Number(e.value)));
+    bind('crt', (e) => (settings.crouchToggle = e.value === 'toggle'));
+    bind('fs', (e) => (settings.fullscreen = e.checked));
     bind('vol', (e) => (settings.volume = Number(e.value)));
-    bind('real', (e) => (settings.realism = e.value as typeof settings.realism));
     bind('q', (e) => (settings.quality = e.value as typeof settings.quality));
     bind('fps', (e) => (settings.showFps = e.checked));
+    bind('ai', (e) => (settings.aiDensity = e.value as typeof settings.aiDensity));
+    bind('real', (e) => {
+      applyRealismPreset(e.value as typeof settings.realism);
+      this.settingsForm(panel);
+      panel.querySelector<HTMLButtonElement>('[data-tab="realism"]')?.click();
+    });
+    bind('em', (e) => (ro.enemyMarkers = e.value as typeof ro.enemyMarkers));
+    bind('fm', (e) => (ro.friendlyMarkers = e.checked));
+    bind('ch', (e) => (ro.crosshair = e.checked));
+    bind('fa', (e) => (ro.flightAssists = e.value as typeof ro.flightAssists));
+    bind('dm', (e) => (ro.damage = e.value as typeof ro.damage));
+    bind('ar', (e) => (ro.autoRange = e.checked));
+    panel.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((t) => t.addEventListener('click', () => {
+      panel.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('active', x === t));
+      panel.querySelectorAll<HTMLElement>('[data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== t.dataset.tab));
+    }));
+    this.keyBindings(panel.querySelector<HTMLElement>('#keys')!);
+  }
+
+  /** Key binding table: click a key, press the new one (Esc cancels). Conflicts are flagged. */
+  private keyBindings(box: HTMLElement): void {
+    let waiting: Action | null = null;
+    const render = (): void => {
+      const conflicts = bindingConflicts();
+      const bad = new Set(conflicts.flatMap((c) => c.actions));
+      box.innerHTML = `
+        <p class="muted small">Click a key, then press the new key or mouse button. Esc cancels. A key may be shared between infantry, tank and aircraft controls, but not inside one of them.</p>
+        ${conflicts.length ? `<p class="warn small">Conflicts: ${conflicts.map((c) => `${c.group}: ${esc(codeName(c.key))} is used by ${c.actions.map((a) => esc(ACTION_LABELS[a])).join(' and ')}`).join('; ')}</p>` : ''}
+        <div class="keys-grid">${ACTION_GROUPS.map((g) => `<div><h3>${g.name}</h3><table class="stats binds">${g.actions.map((a) => `
+          <tr><th>${esc(ACTION_LABELS[a])}</th><td><button class="keycap ${bad.has(a) ? 'conflict' : ''} ${waiting === a ? 'waiting' : ''}" data-act="${a}">${waiting === a ? 'Press a key…' : esc(codeName(key(a)))}</button></td></tr>`).join('')}</table></div>`).join('')}</div>
+        <div class="row"><button class="btn secondary" id="kreset">Reset all to defaults</button></div>`;
+      box.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((b) => b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        waiting = b.dataset.act as Action;
+        render();
+      }));
+      box.querySelector('#kreset')!.addEventListener('click', () => {
+        settings.bindings = { ...DEFAULT_BINDINGS };
+        saveSettings();
+        render();
+      });
+    };
+    const capture = (code: string, ev: Event): void => {
+      if (!waiting || !box.isConnected) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (code !== 'Escape') {
+        settings.bindings = { ...settings.bindings, [waiting]: code };
+        saveSettings();
+      }
+      waiting = null;
+      render();
+    };
+    const onKey = (e: KeyboardEvent): void => capture(e.code, e);
+    const onMouse = (e: MouseEvent): void => {
+      if (waiting && e.button !== 0) capture(`Mouse${e.button}`, e);
+    };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('mousedown', onMouse, true);
+    // Listeners go away with the panel.
+    const obs = new MutationObserver(() => {
+      if (!box.isConnected) {
+        window.removeEventListener('keydown', onKey, true);
+        window.removeEventListener('mousedown', onMouse, true);
+        obs.disconnect();
+      }
+    });
+    obs.observe(document.body, { childList: true, subtree: true });
+    render();
   }
 
   // ------------------------------------------------------------------------------------------
@@ -291,7 +401,30 @@ export class Ui {
     let cls = b.lastDeploy?.cls ?? InfantryClass.Rifleman;
     let vehicle = b.lastDeploy?.vehicle ?? (sc.mode === 'tank' ? (faction === Faction.Poland ? '7tp' : 'pz2c') : sc.mode === 'aircraft' ? Battle.aircraftChoices(faction)[0] : undefined);
     let airStart = b.lastDeploy?.airStart ?? false;
+    let spawnId = b.lastDeploy?.spawnId;
+    const KIND: Record<string, string> = { base: 'Main base', fob: 'Forward post', position: 'Position', village: 'Village', airfield: 'Airfield', staging: 'Staging area' };
+    /** Why the current class or vehicle cannot spawn at a point ('' = it can). */
+    const blocked = (sp: SpawnState): string => {
+      const st = b.spawnStatus(sp, faction);
+      if (!st.ok) return st.reason;
+      if (sc.mode === 'infantry' && sp.def.classes && !sp.def.classes.includes(cls)) return `No ${CLASS_NAMES[cls].toLowerCase()} kit here`;
+      if (sc.mode !== 'infantry' && vehicle && sp.def.vehicles && !sp.def.vehicles.includes(vehicle)) return 'Vehicle not available here';
+      if (sc.mode !== 'infantry' && !sp.def.vehicles && sc.mode === 'aircraft') return 'No aircraft here';
+      return '';
+    };
+    const spawnList = (): string => b.spawnsFor(faction).map((sp) => {
+      const why = blocked(sp);
+      return `<button class="card spawn ${sp.def.id === spawnId ? 'selected' : ''} ${why ? 'disabled' : ''}" data-sp="${sp.def.id}" ${why ? 'aria-disabled="true"' : ''}>
+        <div class="k">${esc(sp.def.name)}</div><div class="s">${KIND[sp.def.kind]}${sp.def.crate ? ' · supply crate' : ''}${why ? ` · <span class="warn">${esc(why)}</span>` : ''}</div></button>`;
+    }).join('');
+    const tm = new TacticalMap(b);
+    const fixSpawn = (): void => {
+      const list = b.spawnsFor(faction);
+      const cur = list.find((x) => x.def.id === spawnId);
+      if (!cur || blocked(cur)) spawnId = list.find((x) => !blocked(x))?.def.id;
+    };
     const render = (): void => {
+      fixSpawn();
       let cards = '';
       let detail = '';
       if (sc.mode === 'infantry') {
@@ -330,33 +463,177 @@ export class Ui {
           <div class="head"><div><h2 style="font-family:var(--stencil);font-weight:400;letter-spacing:.1em;font-size:30px;margin:0">${firstDeploy ? 'Deployment' : 'Reinforcements'}</h2>
           <div class="muted">${esc(sc.title)} · ${factionName(faction)} · Tickets ${b.mission.tickets[faction]}</div></div>
           <div class="respawn" id="rs">${wait > 0 ? `Ready in ${Math.ceil(wait)} s` : ''}</div></div>
-          <div class="loadout"><div class="cards" style="margin-top:0">${cards}</div><div class="detail">${detail}
+          <div class="loadout"><div><div class="cards" style="margin-top:0">${cards}</div>
+            ${b.spawns.length ? `<h3 class="spawn-h">Spawn point</h3><div class="spawn-row"><div class="cards spawns" id="spawns">${spawnList()}</div><canvas class="deploy-map" id="dmap"></canvas></div>` : ''}</div><div class="detail">${detail}
             <div class="row"><button class="btn" id="dep">Deploy</button>${firstDeploy ? '' : '<button class="btn secondary" id="menu">Quit</button>'}</div></div></div>
         </div>`, 'screen solid');
       el.querySelectorAll<HTMLButtonElement>('[data-c]').forEach((x) => x.addEventListener('click', () => { cls = Number(x.dataset.c) as InfantryClass; render(); }));
       el.querySelectorAll<HTMLButtonElement>('[data-v]').forEach((x) => x.addEventListener('click', () => { vehicle = x.dataset.v; render(); }));
       el.querySelectorAll<HTMLButtonElement>('[data-a]').forEach((x) => x.addEventListener('click', () => { airStart = x.dataset.a === '1'; render(); }));
+      const bindSpawns = (): void => {
+        el.querySelectorAll<HTMLButtonElement>('[data-sp]').forEach((x) => x.addEventListener('click', () => {
+          if (x.classList.contains('disabled')) return;
+          spawnId = x.dataset.sp;
+          render();
+        }));
+      };
+      bindSpawns();
+      const dmap = el.querySelector<HTMLCanvasElement>('#dmap');
+      if (dmap) {
+        tm.attach(dmap, {
+          faction, compact: true, selectedSpawn: () => spawnId,
+          pickSpawn: (id) => {
+            const sp = b.spawns.find((x) => x.def.id === id);
+            if (sp && !blocked(sp)) {
+              spawnId = id;
+              render();
+            }
+          },
+        });
+      }
       const dep = el.querySelector<HTMLButtonElement>('#dep')!;
+      let last = -1;
       const tick = (): void => {
+        if (!el.isConnected) return;
         const left = respawnAt - b.time;
         const rs = el.querySelector('#rs');
         if (rs) rs.textContent = left > 0 ? `Ready in ${Math.ceil(left)} s` : '';
-        dep.disabled = left > 0;
-        dep.style.opacity = left > 0 ? '0.5' : '1';
-        if (left > 0 && el.isConnected) window.setTimeout(tick, 200);
+        const none = b.spawns.length > 0 && !spawnId;
+        dep.disabled = left > 0 || none;
+        dep.style.opacity = dep.disabled ? '0.5' : '1';
+        // Spawn availability changes as the battle moves (positions lost, enemies close).
+        if (b.time - last > 1) {
+          last = b.time;
+          fixSpawn();
+          const box = el.querySelector('#spawns');
+          if (box) {
+            box.innerHTML = spawnList();
+            bindSpawns();
+          }
+        }
+        window.setTimeout(tick, 200);
       };
       tick();
       dep.addEventListener('click', () => {
         if (respawnAt - b.time > 0) return;
+        fixSpawn();
+        if (b.spawns.length && !spawnId) return;
         audio.init();
-        this.act.deploy({ faction, cls, vehicle, airStart });
+        this.act.deploy({ faction, cls, vehicle, airStart, spawnId });
       });
       el.querySelector('#menu')?.addEventListener('click', () => this.act.quitToMenu());
     };
     render();
   }
 
+  /**
+   * Supply crate: choose the equipment your class may carry (historical weapons of your side). The
+   * game keeps running behind the screen, so open it under cover.
+   */
+  crate(s: Soldier, crateName: string, onApply: (c: EquipChoice) => void, onClose: () => void): void {
+    const opts = crateOptions(s.faction, s.cls);
+    const cur = s.currentEquipment();
+    const c: EquipChoice = { ...cur };
+    if (!opts.primary.includes(c.primary)) c.primary = opts.primary[0];
+    if (c.secondary && !opts.secondary.includes(c.secondary)) c.secondary = opts.secondary[0] ?? null;
+    if (!opts.grenades.includes(c.grenade)) c.grenade = opts.grenades[0];
+    const ammoFor = (wid: string): string[] => {
+      const base = findWeapon(wid).munition;
+      const d = findMunition(base).diameterMm;
+      // Same calibre and same cartridge family (anti-tank rifle rounds do not fit a rifle).
+      const at = new Set(WEAPONS.filter((w) => w.category === 'atRifle').map((w) => w.munition));
+      return [base, ...opts.ammo.filter((m) => m !== base && findMunition(m).diameterMm === d && at.has(m) === at.has(base))];
+    };
+    if (!ammoFor(c.primary).includes(c.ammo)) c.ammo = findWeapon(c.primary).munition;
+    // Full issue on taking from the crate.
+    c.bandages = opts.bandages;
+    c.medKits = opts.medKits;
+    c.repairKits = opts.repairKits;
+    c.grenades = Math.max(c.grenades, Math.min(2, opts.maxGrenades));
+    const weight = (): number => {
+      let kg = findWeapon(c.primary).weightKg + (c.secondary ? findWeapon(c.secondary).weightKg : 0);
+      kg += c.grenades * findGrenade(c.grenade).massKg + c.bandages * 0.08 + c.medKits * 0.25 + c.repairKits * 0.9 + (c.binoculars ? 0.9 : 0);
+      return kg + 9; // uniform, helmet, belt, pack, entrenching tool
+    };
+    const render = (): void => {
+      const wcard = (id: string, sel: boolean, attr: string): string => {
+        const w = findWeapon(id);
+        return `<button class="card ${sel ? 'selected' : ''}" ${attr}="${id}"><div class="k">${esc(w.name)}</div>
+          <div class="s">${w.mode === 'bolt' ? 'Bolt action' : w.mode === 'auto' ? 'Automatic' : w.mode === 'semi' ? 'Semi-automatic' : 'Single shot'} · ${w.magazine} rds · ${w.muzzleVelocity} m/s · ${w.weightKg} kg</div></button>`;
+      };
+      const stepper = (id: string, label: string, val: number, max: number): string => max <= 0 ? '' : `
+        <div class="stepper"><span>${label}</span><button class="btn secondary" data-dec="${id}" ${val <= 0 ? 'disabled' : ''}>−</button><b>${val}</b><button class="btn secondary" data-inc="${id}" ${val >= max ? 'disabled' : ''}>+</button><span class="muted">max ${max}</span></div>`;
+      const el = this.mount(`
+        <div class="crate">
+          <div class="crate-head"><div><h2>WEAPON CRATE</h2><div class="muted">${esc(crateName)} · ${esc(CLASS_NAMES[s.cls])} · ${factionName(s.faction)}</div></div>
+            <div class="muted">Carried weight <b id="kg">${weight().toFixed(1)} kg</b></div></div>
+          <h3>Primary weapon</h3><div class="cards">${opts.primary.map((id) => wcard(id, id === c.primary, 'data-p')).join('')}</div>
+          ${ammoFor(c.primary).length > 1 ? `<h3>Ammunition</h3><div class="cards">${ammoFor(c.primary).map((m) => `<button class="card ${m === c.ammo ? 'selected' : ''}" data-am="${m}"><div class="k">${esc(findMunition(m).name)}</div><div class="s">${Math.round(findMunition(m).penetrationMm)} mm penetration at the muzzle</div></button>`).join('')}</div>` : ''}
+          ${opts.secondary.length ? `<h3>Sidearm</h3><div class="cards"><button class="card ${!c.secondary ? 'selected' : ''}" data-sec=""><div class="k">None</div><div class="s">Lighter load</div></button>${opts.secondary.map((id) => wcard(id, id === c.secondary, 'data-sec')).join('')}</div>` : ''}
+          ${opts.maxGrenades > 0 ? `<h3>Grenades</h3><div class="cards">${opts.grenades.map((g) => `<button class="card ${g === c.grenade ? 'selected' : ''}" data-g="${g}"><div class="k">${esc(findGrenade(g).name)}</div><div class="s">${esc(findGrenade(g).note)} Fuse ${findGrenade(g).fuse} s.</div></button>`).join('')}</div>` : ''}
+          <h3>Equipment</h3>
+          <div class="steppers">
+            ${stepper('grenades', 'Grenades', c.grenades, opts.maxGrenades)}
+            ${stepper('bandages', 'Field dressings', c.bandages, opts.bandages)}
+            ${stepper('medKits', 'Medical kits', c.medKits, opts.medKits)}
+            ${stepper('repairKits', 'Repair kits', c.repairKits, opts.repairKits)}
+            ${opts.binoculars ? `<label class="stepper"><span>Binoculars</span><input type="checkbox" id="bino" ${c.binoculars ? 'checked' : ''}></label>` : ''}
+          </div>
+          <div class="row"><button class="btn" id="take">Take equipment</button><button class="btn secondary" id="refill">Refill ammunition only</button><button class="btn secondary" id="close">Close (Esc)</button></div>
+          <p class="muted" style="font-size:12px">The battle continues while the crate is open. Taking equipment issues full magazines.</p>
+        </div>`, 'screen crate-screen');
+      const on = (sel: string, fn: (el: HTMLElement) => void): void => el.querySelectorAll<HTMLElement>(sel).forEach((x) => x.addEventListener('click', () => { fn(x); render(); }));
+      on('[data-p]', (x) => {
+        c.primary = x.dataset.p!;
+        c.ammo = findWeapon(c.primary).munition;
+      });
+      on('[data-am]', (x) => (c.ammo = x.dataset.am!));
+      on('[data-sec]', (x) => (c.secondary = x.dataset.sec || null));
+      on('[data-g]', (x) => (c.grenade = x.dataset.g!));
+      const max: Record<string, number> = { grenades: opts.maxGrenades, bandages: opts.bandages, medKits: opts.medKits, repairKits: opts.repairKits };
+      on('[data-inc]', (x) => {
+        const k = x.dataset.inc as 'grenades';
+        c[k] = Math.min(max[k], c[k] + 1);
+      });
+      on('[data-dec]', (x) => {
+        const k = x.dataset.dec as 'grenades';
+        c[k] = Math.max(0, c[k] - 1);
+      });
+      el.querySelector<HTMLInputElement>('#bino')?.addEventListener('change', (e) => {
+        c.binoculars = (e.target as HTMLInputElement).checked;
+        render();
+      });
+      el.querySelector('#take')!.addEventListener('click', () => onApply({ ...c }));
+      el.querySelector('#refill')!.addEventListener('click', () => onApply({ ...cur, bandages: Math.max(cur.bandages, opts.bandages), grenades: Math.max(cur.grenades, Math.min(2, opts.maxGrenades)) }));
+      el.querySelector('#close')!.addEventListener('click', onClose);
+    };
+    render();
+  }
+
+  /** Full-screen tactical map (M). The battle continues underneath. */
+  mapScreen(b: Battle, faction: Faction, tm: TacticalMap, onClose: () => void): void {
+    const zone = b.mission.activeCapture?.zone?.def;
+    const left = Math.max(0, b.scenario.timeLimitS - b.mission.elapsed);
+    const el = this.mount(`
+      <div class="map-head">
+        <div><b>${esc(b.scenario.title.toUpperCase())}</b> <span class="muted">· ${esc(b.world.terrain.name)} · ${esc(b.scenario.date)}</span></div>
+        <div class="muted">${zone ? `Objective: <b>${esc(zone.name)}</b> · ` : ''}${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')} left · ${factionName(faction)} tickets ${b.mission.tickets[faction]}</div>
+        <div class="row" style="margin:0"><button class="btn secondary" id="me">Centre on me</button><button class="btn secondary" id="all">Whole map</button><button class="btn" id="close">Close (${esc(keyName('map'))})</button></div>
+      </div>
+      <canvas class="map-canvas" id="tmap"></canvas>
+      <div class="map-hint muted">Wheel: zoom · drag: pan · ${esc(keyName('map'))} or Esc: close</div>`, 'screen map-screen');
+    const c = el.querySelector<HTMLCanvasElement>('#tmap')!;
+    tm.attach(c, { faction });
+    el.querySelector('#close')!.addEventListener('click', onClose);
+    el.querySelector('#all')!.addEventListener('click', () => tm.fit());
+    el.querySelector('#me')!.addEventListener('click', () => {
+      const p = b.playerPosition();
+      if (p) tm.focus(p.x, p.z, b.scenario.mode === 'aircraft' ? 15 : 0.8);
+    });
+  }
+
   pause(): void {
+    const k = (a: Action): string => `<kbd>${esc(keyName(a))}</kbd>`;
     const el = this.mount(`
       <div class="center">
         <h1>PAUSED</h1>
@@ -364,9 +641,9 @@ export class Ui {
           <button class="btn" id="r">Resume</button><button class="btn secondary" id="d">Redeploy</button><button class="btn secondary" id="s">Settings</button><button class="btn secondary" id="q">Quit to menu</button>
         </div>
         <div class="keys">
-          <div><h4>Infantry</h4><kbd>WASD</kbd> move · <kbd>Shift</kbd> sprint<br><kbd>LMB</kbd> fire · <kbd>RMB</kbd> aim down sights<br><kbd>R</kbd> reload · <kbd>C</kbd> crouch · <kbd>Space</kbd> jump<br><kbd>1</kbd>/<kbd>2</kbd> weapons · <kbd>B</kbd> bandage<br><kbd>H</kbd> treat comrade / repair · <kbd>F</kbd> enter vehicle<br><kbd>V</kbd> third person</div>
-          <div><h4>Tank</h4><kbd>W</kbd>/<kbd>S</kbd> throttle · <kbd>A</kbd>/<kbd>D</kbd> steer<br>Mouse aims the turret<br><kbd>LMB</kbd> main gun · <kbd>Space</kbd> MG<br><kbd>RMB</kbd> gunner sight<br><kbd>1</kbd>/<kbd>2</kbd> AP / HE · <kbd>C</kbd> camera<br><kbd>F</kbd> dismount</div>
-          <div><h4>Aircraft</h4><kbd>S</kbd>/<kbd>W</kbd> pitch up/down · <kbd>A</kbd>/<kbd>D</kbd> roll<br><kbd>Q</kbd>/<kbd>E</kbd> rudder · mouse = stick<br><kbd>Shift</kbd>/<kbd>Ctrl</kbd> throttle<br><kbd>LMB</kbd>/<kbd>Space</kbd> guns · <kbd>B</kbd> bomb<br><kbd>G</kbd> gear · <kbd>V</kbd> flaps · <kbd>X</kbd> brakes<br><kbd>C</kbd> camera · <kbd>RMB</kbd> look around</div>
+          <div><h4>Infantry</h4>${k('forward')}${k('left')}${k('back')}${k('right')} move · ${k('sprint')} sprint<br><kbd>LMB</kbd> fire / use item · <kbd>RMB</kbd> aim<br>${k('reload')} reload · ${k('crouch')} crouch · ${k('jump')} jump<br>${k('slot1')}–${k('slot6')} inventory · ${k('grenade')} grenade<br>${k('interact')} interact · ${k('heal')} treat / repair · ${k('bandage')} bandage<br>${k('map')} map · ${k('thirdPerson')} third person</div>
+          <div><h4>Tank</h4>${k('forward')}/${k('back')} throttle · ${k('left')}/${k('right')} steer<br>Mouse aims the turret<br><kbd>LMB</kbd> main gun · ${k('mg')} MG<br><kbd>RMB</kbd> gunner sight<br>${k('slot1')}/${k('slot2')} AP / HE · ${k('camera')} camera<br>${k('interact')} dismount · ${k('map')} map</div>
+          <div><h4>Aircraft</h4>${k('back')}/${k('forward')} pitch up/down · ${k('left')}/${k('right')} roll<br>${k('yawLeft')}/${k('yawRight')} rudder · mouse = stick<br>${k('throttleUp')}/${k('throttleDown')} throttle · ${k('engine')} engine<br><kbd>LMB</kbd>/${k('mg')} guns · ${k('bomb')} bomb<br>${k('gear')} gear · ${k('flaps')} flaps · ${k('brakes')} brakes<br>${k('camera')} camera · <kbd>RMB</kbd> look around</div>
         </div>
       </div>`, 'screen');
     el.querySelector('#r')!.addEventListener('click', () => this.act.resume());

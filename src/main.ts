@@ -14,8 +14,11 @@ import { Ui } from './ui/menus';
 import { World } from './world/world';
 import { buildWesterplatte } from './world/maps';
 import { TERRAINS } from './sim/terrain';
+import type { SupplyCrate } from './entities/crate';
+import { TacticalMap } from './ui/tacticalMap';
+import { key } from './core/settings';
 
-type State = 'menu' | 'deploy' | 'playing' | 'paused' | 'ended';
+type State = 'menu' | 'deploy' | 'playing' | 'paused' | 'ended' | 'crate' | 'map';
 
 class Game {
   readonly canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -34,6 +37,8 @@ class Game {
   private fpsN = 0;
   private faction: Faction = Faction.Poland;
   private respawnAt = 0;
+  private openCrateRef: SupplyCrate | null = null;
+  private tmap: TacticalMap | null = null;
   /** Developer photo mode for the menu world: [x, y, z, lookX, lookY, lookZ]. */
   debugView: number[] | null = null;
 
@@ -57,6 +62,10 @@ class Game {
     window.addEventListener('resize', () => this.resize());
     document.addEventListener('pointerlockchange', () => {
       if (!this.input.locked && this.state === 'playing') this.pause();
+    });
+    // If the pointer could not be re-captured (e.g. a screen closed with Esc), a click resumes.
+    this.canvas.addEventListener('click', () => {
+      if (this.state === 'playing' && !this.input.locked) this.input.lock();
     });
     this.applySettings();
     this.resize();
@@ -118,14 +127,84 @@ class Game {
     this.ui.clear();
     this.state = 'playing';
     this.input.enabled = true;
+    this.enterFullscreen();
     this.input.lock();
+  }
+
+  /**
+   * Fullscreen with the keyboard locked (Chrome, Edge): browser shortcuts such as Ctrl+W go to the
+   * game instead of closing the tab. Must run inside a click.
+   */
+  private enterFullscreen(): void {
+    if (!settings.fullscreen || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+      const kb = (navigator as unknown as { keyboard?: { lock?: () => Promise<void> } }).keyboard;
+      return kb?.lock?.();
+    }).catch(() => undefined);
   }
 
   pause(): void {
     if (this.state !== 'playing') return;
     this.state = 'paused';
     this.input.enabled = false;
+    this.input.unlock();
     this.ui.pause();
+  }
+
+  /** Supply crate screen: the battle keeps running; the soldier stands still while choosing. */
+  private openCrate(c: SupplyCrate): void {
+    const b = this.battle;
+    const s = b?.playerSoldier;
+    if (!b || !s || !s.alive) return;
+    this.state = 'crate';
+    this.openCrateRef = c;
+    c.inUse = true;
+    s.vel.set(0, s.vel.y, 0);
+    s.trigger(false, b);
+    s.aiming = false;
+    this.input.enabled = false;
+    this.input.unlock();
+    this.ui.crate(s, c.name, (choice) => {
+      s.equip(choice);
+      audio.boltCycle();
+      this.closeCrate(true);
+    }, () => this.closeCrate(true));
+  }
+
+  /** Tactical map (M): the battle continues, the player stands still while reading it. */
+  private openMap(): void {
+    const b = this.battle;
+    if (!b) return;
+    if (!this.tmap || this.tmap.battle !== b) this.tmap = new TacticalMap(b);
+    this.state = 'map';
+    const s = b.playerSoldier;
+    if (s && !s.inVehicle) {
+      s.trigger(false, b);
+      s.aiming = false;
+    }
+    this.input.enabled = false;
+    this.input.unlock();
+    this.ui.mapScreen(b, this.faction, this.tmap, () => this.closeMap());
+  }
+
+  private closeMap(): void {
+    this.input.consume(key('map'));
+    this.input.consume('Escape');
+    this.tmap?.detach();
+    this.ui.clear();
+    this.state = 'playing';
+    this.input.enabled = true;
+    this.input.lock();
+  }
+
+  private closeCrate(resume: boolean): void {
+    if (this.openCrateRef) this.openCrateRef.inUse = false;
+    this.openCrateRef = null;
+    if (!resume) return;
+    this.ui.clear();
+    this.state = 'playing';
+    this.input.enabled = true;
+    this.input.lock();
   }
 
   resume(): void {
@@ -202,11 +281,20 @@ class Game {
       return;
     }
     if (this.state === 'playing' && this.input.rawPressed('Escape')) this.pause();
-    if (this.state === 'playing' || this.state === 'deploy') {
-      if (this.state === 'playing') this.player.update(dt, b, this.input);
+    else if (this.state === 'crate' && this.input.rawPressed('Escape')) this.closeCrate(true);
+    else if (this.state === 'map' && (this.input.rawPressed('Escape') || this.input.rawPressed(key('map')))) this.closeMap();
+    if (this.state === 'playing' || this.state === 'deploy' || this.state === 'crate' || this.state === 'map') {
+      if (this.state === 'playing') {
+        this.player.update(dt, b, this.input);
+        const req = this.player.takeRequest();
+        if (req?.kind === 'crate') this.openCrate(req.crate);
+        else if (req?.kind === 'map') this.openMap();
+      }
       b.update(dt);
-      if (this.state === 'playing' && b.playerDeployed && !b.playerAlive && b.playerDeadAt >= 0 && b.time - b.playerDeadAt > 4 && !b.mission.result) {
+      if ((this.state === 'playing' || this.state === 'crate' || this.state === 'map') && b.playerDeployed && !b.playerAlive && b.playerDeadAt >= 0 && b.time - b.playerDeadAt > 4 && !b.mission.result) {
         this.respawnAt = b.time + 2;
+        this.closeCrate(false);
+        this.tmap?.detach();
         this.state = 'deploy';
         this.input.enabled = false;
         this.input.unlock();
@@ -248,7 +336,7 @@ class Game {
     this.renderer.autoClear = true;
     this.renderer.render(b.world.scene, this.camera);
     const s = b.playerSoldier;
-    if (this.state === 'playing' && s && s.alive && !s.inVehicle && !this.player.thirdPerson) {
+    if ((this.state === 'playing' || this.state === 'crate' || this.state === 'map') && s && s.alive && !s.inVehicle && !this.player.thirdPerson) {
       this.player.viewmodel.update(dt, s, this.camera.aspect, this.camera.fov * 0.85);
       this.renderer.autoClear = false;
       this.renderer.clearDepth();

@@ -14,6 +14,11 @@ export class ViewModel {
   readonly camera = new PerspectiveCamera(60, 1, 0.01, 10);
   private readonly root = new Group();
   private readonly gun = new Group();
+  /** Non-weapon item in hand (grenade, bandage, kit, binoculars). */
+  private readonly item = new Group();
+  private itemKey = '';
+  private swap = 0;
+  private lastSlot = 1;
   private readonly bolt = new Object3D();
   private specId = '';
   private aim = 0;
@@ -33,6 +38,50 @@ export class ViewModel {
     this.scene.add(this.camera);
     this.camera.add(this.root);
     this.root.add(this.gun);
+    this.root.add(this.item);
+  }
+
+  private buildItem(slot: number, s: Soldier): void {
+    this.item.clear();
+    const skin = mat(PALETTE.skin);
+    const sleeve = mat(s.faction === Faction.Poland ? PALETTE.plUniform : PALETTE.deUniform);
+    const add = (geo: BoxGeometry | CylinderGeometry, m: ReturnType<typeof mat>, x: number, y: number, z: number, rx = 0, rz = 0): Mesh => {
+      const mesh = new Mesh(geo, m);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx, 0, rz);
+      mesh.frustumCulled = false;
+      this.item.add(mesh);
+      return mesh;
+    };
+    // Right hand and sleeve
+    add(new BoxGeometry(0.07, 0.07, 0.11), skin, 0.02, -0.06, 0.02, 0.3);
+    add(new BoxGeometry(0.08, 0.08, 0.3), sleeve, 0.06, -0.11, 0.22, 0.3);
+    if (slot === 3) {
+      if (s.grenadeId === 'stg24') {
+        add(new CylinderGeometry(0.035, 0.035, 0.08, 10), mat(0x4c5246), 0.01, 0.13, -0.03);
+        add(new CylinderGeometry(0.014, 0.014, 0.26, 8), mat(0x7a5a38), 0.01, 0.0, -0.01);
+      } else {
+        const egg = add(new CylinderGeometry(0.03, 0.03, 0.07, 10), mat(0x4f5534), 0.01, 0.0, -0.02);
+        egg.scale.set(1, 1, 1);
+        add(new BoxGeometry(0.02, 0.025, 0.02), mat(0x777770, { metalness: 0.6 }), 0.01, 0.045, -0.02);
+      }
+    } else if (slot === 4) {
+      add(new CylinderGeometry(0.035, 0.035, 0.07, 12), mat(0xe8e4d8), 0.01, 0.0, -0.03, 0, Math.PI / 2);
+    } else if (slot === 5) {
+      add(new BoxGeometry(0.16, 0.1, 0.06), mat(s.repairKits > 0 ? 0x4a4a40 : 0x6b6a52), 0.0, -0.01, -0.04);
+      if (s.repairKits <= 0) {
+        add(new BoxGeometry(0.06, 0.02, 0.005), mat(0xb3262b), 0.0, -0.01, -0.0745);
+        add(new BoxGeometry(0.02, 0.06, 0.005), mat(0xb3262b), 0.0, -0.01, -0.0745);
+      }
+    } else if (slot === 6) {
+      const dark = mat(0x26261f, { roughness: 0.6 });
+      add(new CylinderGeometry(0.025, 0.028, 0.12, 10), dark, -0.04, 0.0, -0.06, Math.PI / 2);
+      add(new CylinderGeometry(0.025, 0.028, 0.12, 10), dark, 0.04, 0.0, -0.06, Math.PI / 2);
+      add(new BoxGeometry(0.05, 0.02, 0.04), dark, 0.0, 0.0, -0.05);
+      // Left hand
+      add(new BoxGeometry(0.07, 0.07, 0.11), skin, -0.06, -0.06, 0.0, 0.3);
+      add(new BoxGeometry(0.08, 0.08, 0.3), sleeve, -0.1, -0.11, 0.2, 0.3);
+    }
   }
 
   private build(spec: WeaponSpec, faction: Faction): void {
@@ -114,12 +163,24 @@ export class ViewModel {
       this.specId = key;
       this.build(w.spec, s.faction);
     }
+    const itemKey = `${s.slot}:${s.grenadeId}:${s.repairKits > 0}:${s.faction}`;
+    if (!s.weaponInHand && itemKey !== this.itemKey) {
+      this.itemKey = itemKey;
+      this.buildItem(s.slot, s);
+    }
+    if (s.slot !== this.lastSlot) {
+      this.swap = 1;
+      this.lastSlot = s.slot;
+    }
+    this.swap = Math.max(0, this.swap - dt * 4);
+    this.gun.visible = s.weaponInHand;
+    this.item.visible = !s.weaponInHand;
     this.camera.aspect = aspect;
     this.camera.fov = fov;
     this.camera.updateProjectionMatrix();
     const aiming = s.aiming && !w.reloading && s.busy <= 0;
     this.aim = clamp(this.aim + (aiming ? dt * 6 : -dt * 6), 0, 1);
-    this.scoped = !!w.spec.scoped && this.aim > 0.9;
+    this.scoped = !!w.spec.scoped && this.aim > 0.9 && s.weaponInHand;
     const speed = Math.hypot(s.vel.x, s.vel.z);
     this.bob += dt * speed * (s.sprinting ? 2.4 : 2.0);
     const bobAmt = (s.onGround ? Math.min(1, speed / 4) : 0) * (1 - this.aim * 0.85);
@@ -163,6 +224,16 @@ export class ViewModel {
       y -= 0.25;
       rx -= 0.6;
     }
+    // Item swap: the hand comes up from below.
+    y -= this.swap * 0.2;
+    rx -= this.swap * 0.5;
+    if (!s.weaponInHand) {
+      // Items are held lower and closer than a rifle; binoculars come up to the eyes when used.
+      const glass = s.slot === 6 && s.aiming;
+      x = glass ? 0 : 0.14 + this.swayX;
+      y += glass ? 0.1 : -0.02;
+      z = glass ? -0.1 : -0.28;
+    }
     if (s.sprinting) {
       x -= 0.06;
       y -= 0.06;
@@ -171,7 +242,7 @@ export class ViewModel {
     }
     this.root.position.set(x, y, z);
     this.root.rotation.set(rx, ry, rz);
-    this.root.visible = !this.scoped;
+    this.root.visible = !this.scoped && !(s.slot === 6 && s.aiming);
   }
 
   /** Mouse movement makes the weapon lag behind the view slightly. */

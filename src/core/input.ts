@@ -81,6 +81,11 @@ export class Input {
     return this.pressed.has(code);
   }
 
+  /** Marks a press as handled so nothing else reacts to it this frame. */
+  consume(code: string): void {
+    this.pressed.delete(code);
+  }
+
   axis(neg: string, pos: string): number {
     return (this.isDown(pos) ? 1 : 0) - (this.isDown(neg) ? 1 : 0);
   }

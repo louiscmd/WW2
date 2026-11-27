@@ -59,6 +59,25 @@ Conclusions:
 | Every aircraft tested separately | Implemented | 9 aircraft x (engine start + take-off + landing) in `tests/aircraft.test.ts`. |
 | Anti-aircraft guns | Implemented | Polish 40 mm Bofors, German 2 cm Flak; lead and tracking error; destroyable. |
 
-## Priority 2 to 5, Parts 13 to 15
+## Priority 2: spawns, interaction, crates, map, controls, vehicles
+
+| Feature | Status | Notes |
+|---|---|---|
+| Multiple spawn points per map | Implemented | Westerplatte: 5 Polish, 3 German. Bzura: 3 Polish, 2 German (with vehicle lists). Air map: 3 airfields. Chosen on the deploy screen (list or map). |
+| Spawn ownership | Implemented | Spawns tied to a zone open or close as the zone changes hands (verified: German "Railway gate breach" opened after the gate fell). Forward spawns are blocked while enemies are within 30 m. Some spawns only offer certain classes or vehicles. |
+| Reusable F interaction system | Implemented | One prompt at a time, chosen by distance and where you look ("PRESS F – OPEN WEAPON CRATE"). Used by crates, tanks, aircraft; H for treating comrades and repairing vehicles. Unusable options show greyed with the reason. |
+| Physical weapon crates | Implemented | Wooden chest with hinged lid, rope handles, stencilled Polish or German marking and an ammunition box, at spawn points. Solid (collides). Lid opens while in use. |
+| Crate equipment screen | Implemented | Primary weapon, ammunition type, sidearm, grenade type and count, dressings, medical and repair kits, binoculars, carried weight. Only weapons of your side and class (for example Kar98k or MP 38 for a German squad leader). Taking equipment really replaces the soldier's weapons and items (verified in game and by unit test). |
+| Inventory bar (bottom right) | Implemented | Six slots: primary, sidearm, grenades, dressings, medical or repair kit, binoculars, with counts. Number keys or the mouse wheel select; the item appears in the first-person view. |
+| Grenades | Implemented | wz. 33 defensive, wz. 24 offensive, Stielhandgranate 24. Thrown with LMB (RMB+LMB short lob) or G, bounce, roll, fuse, blast or fragmentation radius. AI throws at enemies 10 to 32 m away, especially behind cover, and scatters from grenades landing nearby. |
+| Binoculars | Implemented | 6x view with reticle; LMB spots the enemy in the centre, which then appears on the map for your side. |
+| Tactical map (M) | Implemented | Drawn from the real terrain: relief shading, contours, water, forest, fields, buildings, paved roads, dirt tracks, railways. Grid squares, objectives with current owner, spawns, crates, friendly units, you. Wheel zoom, drag pan, legend, scale bar. Enemies by realism: all, only seen or reported (with fading last known positions), or none. Also on the deploy screen, where spawns can be clicked. |
+| Ctrl crouch | Implemented | Toggle or hold (Settings). Smooth camera and hitbox transition. Standing up is refused under a low ceiling (verified). C also toggles unless rebound. |
+| Ctrl+W in the browser | Partial | In fullscreen (default when playing) Chrome and Edge lock the keyboard, so Ctrl+W goes to the game. In a normal window browsers keep Ctrl+W; rebind crouch or use C. Not testable on your Windows PC from here. |
+| Configurable key bindings | Implemented | Settings, Key bindings: every action for infantry, tank and aircraft; click and press a key or mouse button; conflicts inside a group are flagged; reset to defaults. The pause screen shows your keys. |
+| Settings additions | Implemented | Ultra graphics, AI density (Low x0.6 to Ultra x2.4, applied to both sides), individual realism options (enemy/friendly markers, crosshair, flight assists, damage, tank auto-ranging), crouch mode, fullscreen. |
+| Usable wheeled vehicles | Not implemented | Next. |
+
+## Priority 3 to 5, Parts 13 to 15
 
 Not started yet in this checkpoint. Tracked in later sections as they are implemented.

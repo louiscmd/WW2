@@ -4,10 +4,11 @@ import {
   BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SphereGeometry, Vector3,
 } from 'three';
 import { audio, ShotKind } from '../core/audio';
+import { settings } from '../core/settings';
 import { clamp, DEG, GRAVITY, lerp } from '../core/math';
-import { blastDamage, Faction, impactDamage, Munition, penetrateMaterial } from '../sim/ballistics';
+import { blastDamage, Faction, findMunition, impactDamage, Munition, penetrateMaterial } from '../sim/ballistics';
 import {
-  applyGenericDamage, applyHit, bandage, BodyZone, CLASS_NAMES, DEFAULT_INJURY, findLoadout, findWeapon, InfantryClass, InjuryState, Loadout,
+  applyGenericDamage, applyHit, bandage, BodyZone, CLASS_NAMES, crateOptions, DEFAULT_INJURY, findGrenade, findLoadout, findWeapon, InfantryClass, InjuryState, Loadout,
   medicTreat, moveSpeedFactor, newInjuryState, tickInjury, aimPenalty, addSuppression,
 } from '../sim/infantry';
 import { mat, PALETTE } from '../world/assets';
@@ -15,8 +16,24 @@ import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
 import { WeaponState } from './weapon';
 
 let nextId = 1;
+const FORGIVING = { ...DEFAULT_INJURY, bleedFactor: 0.015 };
+const SEVERE = { ...DEFAULT_INJURY, bleedFactor: 0.05, maxBleed: 5 };
 
 export type Stance = 'stand' | 'crouch';
+
+/** Equipment chosen at a supply crate. */
+export interface EquipChoice {
+  primary: string;
+  secondary: string | null;
+  /** Munition id for the primary weapon. */
+  ammo: string;
+  grenade: string;
+  grenades: number;
+  bandages: number;
+  medKits: number;
+  repairKits: number;
+  binoculars: boolean;
+}
 
 export interface SoldierInput {
   forward: number;
@@ -119,6 +136,15 @@ class SoldierModel {
     this.upper.add(this.gun);
   }
 
+  setGunLength(len: number): void {
+    const [stock, barrel] = this.gun.children as Mesh[];
+    if (stock) stock.scale.z = len / 1.1;
+    if (barrel) {
+      barrel.scale.z = len / 1.1;
+      barrel.position.z = -0.35 * (len / 1.1) - 0.2;
+    }
+  }
+
   animate(dt: number, speed: number, stance: Stance, aimPitch: number, alive: boolean, deathT: number, sprint: boolean): void {
     if (!alive) {
       const t = clamp(deathT / 0.7, 0, 1);
@@ -173,6 +199,15 @@ export class Soldier implements Combatant {
   bandages: number;
   medKits: number;
   repairKits: number;
+  /** Grenade type and count carried. */
+  grenadeId: string;
+  grenades: number;
+  binoculars = false;
+  /** Inventory slot in hand: 1 primary, 2 secondary, 3 grenade, 4 bandage, 5 medical/repair kit, 6 binoculars. */
+  slot = 1;
+  /** 0 = standing, 1 = crouched; eases between the two. */
+  stanceBlend = 0;
+  private grenadeCooldown = 0;
   /** Time-limited actions (bandaging, healing) block shooting. */
   busy = 0;
   busyLabel = '';
@@ -198,6 +233,10 @@ export class Soldier implements Combatant {
     this.bandages = this.loadout.bandages;
     this.medKits = this.loadout.medKits;
     this.repairKits = this.loadout.repairKits;
+    const opts = crateOptions(faction, cls);
+    this.grenadeId = opts.grenades[0];
+    this.grenades = Math.min(2, opts.maxGrenades);
+    this.binoculars = opts.binoculars;
     this.model = new SoldierModel(faction, this.weapons[0].spec.lengthM);
   }
 
@@ -206,7 +245,102 @@ export class Soldier implements Combatant {
   }
 
   get eyeHeight(): number {
-    return this.stance === 'crouch' ? 1.08 : 1.64;
+    return 1.64 - 0.56 * this.stanceBlend;
+  }
+
+  /** Applies a supply-crate selection to this soldier's actual equipment. */
+  equip(choice: EquipChoice): void {
+    this.weapons = [new WeaponState(findWeapon(choice.primary))];
+    if (choice.ammo) this.weapons[0].munition = findMunition(choice.ammo);
+    if (choice.secondary) this.weapons.push(new WeaponState(findWeapon(choice.secondary)));
+    this.weaponIndex = 0;
+    this.slot = 1;
+    this.grenadeId = choice.grenade;
+    this.grenades = choice.grenades;
+    this.bandages = choice.bandages;
+    this.medKits = choice.medKits;
+    this.repairKits = choice.repairKits;
+    this.binoculars = choice.binoculars;
+    this.model.setGunLength(this.weapons[0].spec.lengthM);
+  }
+
+  /** What the soldier carries now, in crate-choice form. */
+  currentEquipment(): EquipChoice {
+    return {
+      primary: this.weapons[0].spec.id, secondary: this.weapons[1]?.spec.id ?? null, ammo: this.weapons[0].munition.id,
+      grenade: this.grenadeId, grenades: this.grenades, bandages: this.bandages, medKits: this.medKits, repairKits: this.repairKits, binoculars: this.binoculars,
+    };
+  }
+
+  /** Inventory slot selection (number keys). Weapon slots switch weapons; others put the item in hand. */
+  selectSlot(n: number): void {
+    if (n === 1 || (n === 2 && this.weapons.length > 1)) {
+      this.switchWeapon(n - 1);
+      this.slot = n;
+      return;
+    }
+    const has = n === 3 ? this.grenades > 0 : n === 4 ? this.bandages > 0 : n === 5 ? this.medKits > 0 || this.repairKits > 0 : n === 6 ? this.binoculars : false;
+    if (has) {
+      this.slot = n;
+      this.aiming = false;
+    }
+  }
+
+  /** True when the current slot is a weapon (shooting allowed). */
+  get weaponInHand(): boolean {
+    return this.slot <= 2;
+  }
+
+  /** Throws the carried grenade along the look direction. */
+  throwGrenade(ctx: BattleContext, strength = 1): boolean {
+    if (this.grenades <= 0 || this.grenadeCooldown > 0 || !this.alive || this.busy > 0 || this.inVehicle) return false;
+    const spec = findGrenade(this.grenadeId);
+    this.grenades--;
+    this.grenadeCooldown = 1.2;
+    const dir = this.lookDir();
+    dir.y += 0.25;
+    dir.normalize();
+    const origin = this.eye().addScaledVector(dir, 0.5);
+    ctx.throwGrenade(origin, dir.multiplyScalar(spec.throwSpeed * strength).add(this.vel), spec, this);
+    if (this.grenades === 0 && this.slot === 3) this.selectSlot(1);
+    return true;
+  }
+
+  /**
+   * Lobs the grenade at a point (AI): low-arc ballistic solution for the grenade's throw speed,
+   * corrected for the height difference; if out of reach it is thrown at 45 degrees.
+   */
+  throwGrenadeAt(ctx: BattleContext, target: Vector3): boolean {
+    if (this.grenades <= 0 || this.grenadeCooldown > 0 || !this.alive || this.busy > 0 || this.inVehicle) return false;
+    const spec = findGrenade(this.grenadeId);
+    const eye = this.eye();
+    const dx = target.x - eye.x, dz = target.z - eye.z;
+    const d = Math.hypot(dx, dz);
+    const v = spec.throwSpeed;
+    const dy = target.y - eye.y;
+    // Low-arc launch angle reaching (d, dy): a*u^2 - d*u + (a + dy) = 0 with u = tan(theta).
+    const a = (GRAVITY * d * d) / (2 * v * v);
+    const disc = d * d - 4 * a * (a + dy);
+    const theta = disc < 0 || a < 1e-6 ? Math.PI / 4 : clamp(Math.atan((d - Math.sqrt(disc)) / (2 * a)), -0.3, Math.PI / 3);
+    const h = Math.cos(theta) * v;
+    const vel = new Vector3((dx / (d || 1)) * h, Math.sin(theta) * v, (dz / (d || 1)) * h);
+    this.grenades--;
+    this.grenadeCooldown = 1.2;
+    this.yaw = Math.atan2(-dx, -dz);
+    ctx.throwGrenade(eye.addScaledVector(vel.clone().normalize(), 0.5), vel, spec, this);
+    return true;
+  }
+
+  /** Room overhead to stand up? */
+  canStand(ctx: BattleContext): boolean {
+    let free = true;
+    const col = ctx.world.col;
+    col.forEachNear(this.pos.x - 0.4, this.pos.x + 0.4, this.pos.z - 0.4, this.pos.z + 0.4, (c) => {
+      if (!free || !c.solid) return;
+      const bottom = c.cy - c.hy;
+      if (bottom > this.pos.y + 1.15 && bottom < this.pos.y + 1.85 && col.pointInBoxXZ(c, this.pos.x, this.pos.z, 0.3)) free = false;
+    });
+    return free;
   }
 
   eye(out = new Vector3()): Vector3 {
@@ -281,7 +415,8 @@ export class Soldier implements Combatant {
     this.updateCenter();
   }
 
-  setStance(s: Stance): void {
+  setStance(s: Stance, ctx?: BattleContext): void {
+    if (s === 'stand' && this.stance === 'crouch' && ctx && !this.canStand(ctx)) return; // something overhead
     this.stance = s;
     this.updateCenter();
   }
@@ -303,7 +438,7 @@ export class Soldier implements Combatant {
   trigger(held: boolean, ctx: BattleContext, aimError = 0): boolean {
     const fresh = held && !this.triggerHeldLast;
     this.triggerHeldLast = held;
-    if (!held || !this.alive || this.busy > 0 || this.sprinting || this.inVehicle) return false;
+    if (!held || !this.alive || this.busy > 0 || this.sprinting || this.inVehicle || !this.weaponInHand) return false;
     const w = this.weapon;
     if (!w.spec || (w.spec.mode !== 'auto' && !fresh)) return false;
     if (w.ammo <= 0) {
@@ -368,13 +503,18 @@ export class Soldier implements Combatant {
   // -------------------------------------------------------------------------------------------
   update(dt: number, ctx: BattleContext): void {
     for (const w of this.weapons) w.update(dt);
+    this.grenadeCooldown = Math.max(0, this.grenadeCooldown - dt);
+    this.stanceBlend += ((this.stance === 'crouch' ? 1 : 0) - this.stanceBlend) * Math.min(1, dt * 9);
     this.recoil = Math.max(0, this.recoil - this.recoil * Math.min(1, dt * 7) - 0.01 * dt);
     if (this.busy > 0) {
       this.busy -= dt;
       if (this.busy <= 0 && this.busyLabel === 'Bandaging') bandage(this.injury);
     }
     if (this.alive) {
-      if (tickInjury(this.injury, dt, ctx.realism === 'arcade' ? { ...DEFAULT_INJURY, bleedFactor: 0.015 } : DEFAULT_INJURY)) {
+      // Bleeding: the player's damage option (forgiving / component / severe), the AI follows the preset.
+      const dmg = this.isPlayer ? settings.realismOptions.damage : ctx.realism === 'arcade' ? 'forgiving' : 'component';
+      const tune = dmg === 'forgiving' ? FORGIVING : dmg === 'severe' ? SEVERE : DEFAULT_INJURY;
+      if (tickInjury(this.injury, dt, tune)) {
         this.die(null, 'bled out', ctx);
       }
     } else {

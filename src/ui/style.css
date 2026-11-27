@@ -122,3 +122,47 @@ kbd { border: 1px solid var(--line); padding: 0 5px; font-family: var(--type); f
   .brand h1 span { font-size: 42px; }
   .keys { grid-template-columns: 1fr; }
 }
+
+/* Supply crate screen: translucent so the battle stays visible behind it */
+.crate-screen { background: linear-gradient(90deg, rgba(10,11,8,0.9) 0%, rgba(10,11,8,0.82) 55%, rgba(10,11,8,0.35) 100%); }
+.crate { padding: 30px 48px; max-width: 980px; }
+.crate-head { display: flex; justify-content: space-between; align-items: baseline; gap: 20px; flex-wrap: wrap; }
+.crate h2 { font-family: var(--stencil); font-weight: 400; letter-spacing: 0.12em; font-size: 30px; margin: 0; }
+.crate h3 { font-family: var(--stencil); font-weight: 400; letter-spacing: 0.08em; font-size: 16px; margin: 18px 0 0; color: var(--paper); }
+.crate .cards { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 8px; }
+.crate .card { padding: 10px 12px; }
+.crate .card .k { font-size: 16px; }
+.steppers { display: flex; flex-wrap: wrap; gap: 10px 26px; margin-top: 10px; }
+.stepper { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.stepper > span:first-child { min-width: 120px; color: var(--ink-dim); text-transform: uppercase; letter-spacing: 0.06em; font-size: 12px; }
+.stepper .btn { padding: 2px 10px; min-width: 0; }
+.stepper b { min-width: 22px; text-align: center; }
+.stepper input { accent-color: var(--red); width: 18px; height: 18px; }
+.btn[disabled] { opacity: 0.35; cursor: default; }
+
+.spawn-h { font-family: var(--stencil); font-weight: 400; letter-spacing: 0.08em; font-size: 16px; margin: 22px 0 0; color: var(--paper); }
+.cards.spawns { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 8px; }
+.card.spawn { padding: 10px 12px; }
+.card.spawn .k { font-size: 15px; }
+.warn { color: #e6a19c; }
+
+.spawn-row { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 12px; margin-top: 8px; align-items: start; }
+.spawn-row .cards.spawns { grid-template-columns: 1fr; margin-top: 0; max-height: 380px; overflow: auto; }
+.deploy-map { width: 100%; height: 380px; border: 1px solid var(--line); background: #cfc5a6; display: block; touch-action: none; }
+@media (max-width: 900px) { .spawn-row { grid-template-columns: 1fr; } .loadout { grid-template-columns: 1fr; } }
+.map-screen { background: rgba(10,11,8,0.88); padding: 14px 18px; gap: 10px; }
+.map-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 13px; }
+.map-canvas { flex: 1; width: 100%; min-height: 300px; border: 1px solid var(--line); display: block; touch-action: none; }
+.map-hint { font-size: 12px; }
+
+.tabs { display: flex; gap: 4px; margin: 14px 0 6px; border-bottom: 1px solid var(--line); }
+.tab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--ink-dim); font-family: var(--type); font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; padding: 8px 14px; cursor: pointer; }
+.tab.active, .tab:hover { color: var(--ink); border-bottom-color: var(--red); }
+.small { font-size: 12px; max-width: 640px; }
+.keys-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px 24px; }
+table.binds th { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--ink-dim); }
+table.binds td, table.binds th { padding: 3px 8px; }
+.keycap { min-width: 110px; background: rgba(0,0,0,0.35); border: 1px solid var(--line); color: var(--ink); font-family: var(--type); font-size: 12px; padding: 3px 8px; cursor: pointer; text-align: center; }
+.keycap:hover { border-color: var(--paper); }
+.keycap.waiting { border-color: #f0d38a; color: #f0d38a; }
+.keycap.conflict { border-color: var(--red); color: #e6a19c; }

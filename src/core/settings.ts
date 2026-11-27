@@ -37,6 +37,35 @@ export const DEFAULT_BINDINGS: Record<Action, string> = {
   engine: 'KeyI', brakes: 'KeyX', diveBrakes: 'KeyN', mg: 'Space',
 };
 
+/** Actions grouped by what the player controls; a key may be reused across groups but not within one. */
+export const ACTION_GROUPS: { name: string; actions: Action[] }[] = [
+  { name: 'Infantry', actions: ['forward', 'back', 'left', 'right', 'jump', 'crouch', 'sprint', 'reload', 'interact', 'heal', 'bandage', 'grenade', 'map', 'thirdPerson', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'slot6'] },
+  { name: 'Tank', actions: ['forward', 'back', 'left', 'right', 'mg', 'camera', 'interact', 'map', 'slot1', 'slot2'] },
+  { name: 'Aircraft', actions: ['forward', 'back', 'left', 'right', 'yawLeft', 'yawRight', 'throttleUp', 'throttleDown', 'engine', 'gear', 'flaps', 'brakes', 'diveBrakes', 'bomb', 'mg', 'camera', 'interact', 'map'] },
+];
+
+/** Actions in the same group bound to the same key. */
+export function bindingConflicts(): { group: string; key: string; actions: Action[] }[] {
+  const out: { group: string; key: string; actions: Action[] }[] = [];
+  for (const g of ACTION_GROUPS) {
+    const by = new Map<string, Action[]>();
+    for (const a of g.actions) {
+      const k = key(a);
+      by.set(k, [...(by.get(k) ?? []), a]);
+    }
+    for (const [k, list] of by) if (list.length > 1) out.push({ group: g.name, key: k, actions: list });
+  }
+  return out;
+}
+
+/** Display name for a key code ("KeyF" -> "F", "ControlLeft" -> "Ctrl"). */
+export function codeName(c: string): string {
+  if (c.startsWith('Key')) return c.slice(3);
+  if (c.startsWith('Digit')) return c.slice(5);
+  if (c.startsWith('Mouse')) return ['LMB', 'MMB', 'RMB', 'Mouse 4', 'Mouse 5'][Number(c.slice(5))] ?? c;
+  return c.replace('Left', ' (left)').replace('Right', ' (right)').replace('Control', 'Ctrl').replace('Arrow', 'Arrow ');
+}
+
 export const ACTION_LABELS: Record<Action, string> = {
   forward: 'Move forward', back: 'Move back', left: 'Move left', right: 'Move right', jump: 'Jump', crouch: 'Crouch', sprint: 'Sprint',
   reload: 'Reload', interact: 'Interact / enter / exit', map: 'Tactical map', bandage: 'Bandage', heal: 'Treat comrade / repair',
@@ -57,6 +86,8 @@ export interface Settings {
   aiDensity: Density;
   showFps: boolean;
   crouchToggle: boolean;
+  /** Play in fullscreen with the keyboard locked (stops Ctrl+W closing the tab in Chrome and Edge). */
+  fullscreen: boolean;
   bindings: Record<Action, string>;
 }
 
@@ -101,7 +132,7 @@ const DEFAULT_LOOK = (): SoldierLook => ({ uniform: 0, headgear: 0, equipment: {
 
 const DEFAULT_SETTINGS: Settings = {
   sensitivity: 0.12, invertY: false, fov: 75, volume: 0.8, realism: 'realistic', realismOptions: { ...REALISM_PRESETS.realistic },
-  quality: 'high', aiDensity: 'medium', showFps: false, crouchToggle: true, bindings: { ...DEFAULT_BINDINGS },
+  quality: 'high', aiDensity: 'medium', showFps: false, crouchToggle: true, fullscreen: true, bindings: { ...DEFAULT_BINDINGS },
 };
 const DEFAULT_PROFILE: Profile = {
   callsign: 'Kapral', kills: 0, deaths: 0, aircraftKills: 0, tankKills: 0, missionsWon: 0, missionsPlayed: 0, playtimeS: 0, aircraftFlown: [], vehiclesUsed: [],
@@ -176,8 +207,5 @@ export const key = (a: Action): string => settings.bindings[a] ?? DEFAULT_BINDIN
 
 /** Human-readable key name for prompts ("PRESS F"). */
 export function keyName(a: Action): string {
-  const c = key(a);
-  if (c.startsWith('Key')) return c.slice(3);
-  if (c.startsWith('Digit')) return c.slice(5);
-  return c.replace('Left', '').replace('Right', '').replace('Control', 'Ctrl');
+  return codeName(key(a)).replace(' (left)', '').replace(' (right)', '');
 }

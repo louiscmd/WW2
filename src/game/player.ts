@@ -4,15 +4,18 @@ import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { audio } from '../core/audio';
 import { Input } from '../core/input';
 import { clamp, DEG, lerp, wrapRad } from '../core/math';
-import { key, settings } from '../core/settings';
+import { Action, ACTION_GROUPS, key, keyName, settings } from '../core/settings';
 import { headingAltitudeDir, autopilot } from '../sim/autopilot';
 import { compassHeadingDeg } from '../core/math';
-import { InfantryClass } from '../sim/infantry';
 import type { Soldier } from '../entities/soldier';
+import type { SupplyCrate } from '../entities/crate';
+import type { Combatant } from '../entities/types';
+import { InteractOption, pickInteraction } from './interact';
 import type { Battle } from './battle';
 import { ViewModel } from './viewmodel';
 
 export type TankCam = 'third' | 'gunner' | 'driver' | 'commander';
+export type PlayerRequest = { kind: 'crate'; crate: SupplyCrate } | { kind: 'map' };
 export type AirCam = 'cockpit' | 'chase' | 'free' | 'gunner';
 
 export class PlayerController {
@@ -31,6 +34,14 @@ export class PlayerController {
   private kick = 0;
   sightZoom = false;
   interactHint = '';
+  /** The F option currently looked at, and the heal/repair (H) option. */
+  interaction: InteractOption | null = null;
+  healOption: InteractOption | null = null;
+  /** Looking through binoculars (slot 6 + right mouse). */
+  binocularView = false;
+  notice = '';
+  noticeTime = -99;
+  private request: PlayerRequest | null = null;
   /** Distance to the aim point (tank sight range readout). */
   aimRange = 0;
   private readonly tmp = new Vector3();
@@ -53,6 +64,9 @@ export class PlayerController {
 
   update(dt: number, b: Battle, input: Input): void {
     this.interactHint = '';
+    this.interaction = null;
+    this.healOption = null;
+    this.binocularView = false;
     if (b.playerSoldier && !b.playerSoldier.inVehicle) this.soldier(dt, b, input, b.playerSoldier);
     else if (b.playerTank) this.tank(dt, b, input);
     else if (b.playerAircraft) this.aircraft(dt, b, input);
@@ -62,7 +76,7 @@ export class PlayerController {
 
   // -------------------------------------------------------------------------------------------
   private soldier(dt: number, b: Battle, input: Input, s: Soldier): void {
-    const sens = settings.sensitivity * 0.01;
+    const sens = settings.sensitivity * 0.01 * (this.binocularView ? 0.25 : 1);
     if (s.alive) {
       s.yaw -= input.mouseDX * sens;
       s.pitch = clamp(s.pitch - input.mouseDY * sens * (settings.invertY ? -1 : 1), -85 * DEG, 85 * DEG);
@@ -76,22 +90,40 @@ export class PlayerController {
         this.kick = r * 0.6;
       }
       this.lastSinceShot = w.sinceShot;
-      if (input.wasPressed('KeyC') || input.wasPressed('ControlLeft')) s.setStance(s.stance === 'crouch' ? 'stand' : 'crouch');
-      if (input.wasPressed('Space') && s.stance === 'crouch') s.setStance('stand');
-      s.aiming = input.isDown('Mouse2') && !s.sprinting && s.busy <= 0;
+      // Crouch: toggle or hold (Settings). C also toggles while no infantry action uses C.
+      const cAlias = input.wasPressed('KeyC') && !ACTION_GROUPS[0].actions.some((a) => key(a) === 'KeyC');
+      if (settings.crouchToggle) {
+        if (input.wasPressed(key('crouch')) || cAlias) s.setStance(s.stance === 'crouch' ? 'stand' : 'crouch', b);
+      } else {
+        const want = input.isDown(key('crouch')) ? 'crouch' : 'stand';
+        if (want !== s.stance) s.setStance(want, b);
+      }
+      if (input.wasPressed(key('jump')) && s.stance === 'crouch') s.setStance('stand', b);
+      // Inventory slots: number keys select, the wheel cycles through what is carried.
+      for (let n = 1; n <= 6; n++) if (input.wasPressed(key(`slot${n}` as Action))) s.selectSlot(n);
+      if (input.wheel !== 0) {
+        const have = [1, 2, 3, 4, 5, 6].filter((n) => this.slotHas(s, n));
+        const i = have.indexOf(s.slot);
+        s.selectSlot(have[(i + (input.wheel > 0 ? 1 : have.length - 1)) % have.length]);
+      }
+      s.aiming = input.isDown('Mouse2') && !s.sprinting && s.busy <= 0 && (s.weaponInHand || s.slot === 6);
+      this.binocularView = s.aiming && s.slot === 6;
       s.move({
-        forward: input.axis('KeyS', 'KeyW'),
-        right: input.axis('KeyA', 'KeyD'),
-        sprint: input.isDown('ShiftLeft') || input.isDown('ShiftRight'),
-        jump: input.wasPressed('Space') && s.stance === 'stand',
+        forward: input.axis(key('back'), key('forward')),
+        right: input.axis(key('left'), key('right')),
+        sprint: input.isDown(key('sprint')) || input.isDown('ShiftRight'),
+        jump: input.wasPressed(key('jump')) && s.stance === 'stand',
       }, dt, b);
-      s.trigger(input.isDown('Mouse0'), b);
-      if (input.wasPressed('KeyR')) s.reload();
-      if (input.wasPressed('Digit1')) s.switchWeapon(0);
-      if (input.wasPressed('Digit2')) s.switchWeapon(1);
-      if (input.wheel !== 0 && s.weapons.length > 1) s.switchWeapon((s.weaponIndex + 1) % s.weapons.length);
-      if (input.wasPressed('KeyB')) s.startBandage();
-      if (input.wasPressed('KeyV')) this.thirdPerson = !this.thirdPerson;
+      if (s.weaponInHand) s.trigger(input.isDown('Mouse0'), b);
+      else {
+        s.trigger(false, b);
+        if (input.wasPressed('Mouse0')) this.useItem(b, s, input);
+      }
+      if (input.wasPressed(key('grenade')) && !s.throwGrenade(b) && s.grenades === 0) this.note(b, 'No grenades');
+      if (input.wasPressed(key('reload'))) s.reload();
+      if (input.wasPressed(key('bandage')) && !s.startBandage()) this.note(b, s.bandages === 0 ? 'No bandages left' : s.injury.bleedPerSecond <= 0 ? 'Not bleeding' : '');
+      if (input.wasPressed(key('thirdPerson'))) this.thirdPerson = !this.thirdPerson;
+      if (input.wasPressed(key('map'))) this.request = { kind: 'map' };
       this.interactions(b, input, s);
     }
     this.kick = Math.max(0, this.kick - dt * 6 * Math.max(this.kick, 0.02) * 20);
@@ -103,6 +135,7 @@ export class PlayerController {
       this.camera.position.set(s.pos.x, s.pos.y + 1 + t * 5, s.pos.z + t * 4);
       this.camera.lookAt(s.pos);
       s.model.root.visible = true;
+      this.binocularView = false;
       return;
     }
     if (this.thirdPerson) {
@@ -117,45 +150,131 @@ export class PlayerController {
     this.camera.quaternion.setFromEuler(new Euler(s.pitch + this.kick, s.yaw, 0, 'YXZ'));
     const w = s.weapon;
     const baseFov = settings.fov;
-    const targetFov = s.aiming ? (w.spec.scoped ? 15 : Math.min(baseFov, w.spec.aimFov + 10)) : s.sprinting ? baseFov + 4 : baseFov;
+    let targetFov = s.sprinting ? baseFov + 4 : baseFov;
+    if (this.binocularView) targetFov = 9; // 6x binoculars
+    else if (s.aiming) targetFov = w.spec.scoped ? 15 : Math.min(baseFov, w.spec.aimFov + 10);
     this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 12));
     this.camera.updateProjectionMatrix();
   }
 
+  /** Short message above the inventory bar ("No grenades"). */
+  private note(b: Battle, text: string): void {
+    if (!text) return;
+    this.notice = text;
+    this.noticeTime = b.time;
+  }
+
+  slotHas(s: Soldier, n: number): boolean {
+    if (n === 1) return true;
+    if (n === 2) return s.weapons.length > 1;
+    if (n === 3) return s.grenades > 0;
+    if (n === 4) return s.bandages > 0;
+    if (n === 5) return s.medKits > 0 || s.repairKits > 0;
+    return s.binoculars;
+  }
+
+  /** Left mouse button with an item in hand. */
+  private useItem(b: Battle, s: Soldier, input: Input): void {
+    if (s.slot === 3) {
+      // Right mouse held: short underhand lob for close targets.
+      s.throwGrenade(b, input.isDown('Mouse2') ? 0.45 : 1);
+    } else if (s.slot === 4) {
+      if (!s.startBandage()) this.note(b, s.injury.bleedPerSecond <= 0 ? 'Not bleeding' : 'Busy');
+    } else if (s.slot === 5) {
+      const opt = this.healOption;
+      if (opt && opt.enabled) opt.run();
+      else if (s.medKits > 0 && s.injury.health < s.injury.maxHealth && s.treat(s)) this.note(b, 'Treating your wounds');
+      else this.note(b, s.repairKits > 0 ? 'Look at a damaged vehicle to repair it' : 'Look at a wounded comrade to treat him');
+    } else if (s.slot === 6) {
+      this.spot(b, s);
+    }
+  }
+
+  /** Binoculars: mark the enemy in the centre of view for your side. */
+  private spot(b: Battle, s: Soldier): void {
+    const origin = this.camera.position.clone();
+    const dir = this.camera.getWorldDirection(new Vector3());
+    const wall = b.world.col.raycast(origin, dir, 1500, { opaqueOnly: true });
+    let best: Combatant | null = null;
+    let bestT = wall ? wall.distance : 1500;
+    for (const c of b.combatants()) {
+      if (!c.alive || c.faction === s.faction) continue;
+      // Generous cone: anything within ~0.6 degrees of the view centre.
+      const to = c.center.clone().sub(origin);
+      const t = to.dot(dir);
+      if (t <= 0 || t > bestT) continue;
+      const miss = to.addScaledVector(dir, -t).length();
+      if (miss > Math.max(1.5, t * 0.011)) continue;
+      best = c;
+      bestT = t;
+    }
+    if (!best) {
+      this.note(b, 'Nothing spotted');
+      return;
+    }
+    b.detected.set(best, { t: b.time, pos: best.center.clone(), reported: true });
+    const what = best.kind === 'tank' ? 'Tank' : best.kind === 'aircraft' ? 'Aircraft' : best.kind === 'emplacement' ? 'Gun position' : 'Infantry';
+    const brg = Math.round(compassHeadingDeg(dir.clone().setY(0).normalize()));
+    b.say('You', `${what} spotted, bearing ${brg}, ${Math.round(bestT / 10) * 10} m.`);
+  }
+
   private interactions(b: Battle, input: Input, s: Soldier): void {
-    // Enter vehicles
+    const opts: InteractOption[] = [];
+    const heal: InteractOption[] = [];
+    for (const c of b.crates) {
+      const ours = c.faction === s.faction;
+      opts.push({
+        label: 'OPEN WEAPON CRATE', pos: c.center, range: 2.6, enabled: ours, reason: ours ? undefined : 'Enemy supply crate',
+        run: () => { this.request = { kind: 'crate', crate: c }; },
+      });
+    }
     for (const t of b.tanks) {
-      if (t.alive && t.faction === s.faction && !t.playerControlled && t.pos.distanceTo(s.pos) < Math.max(4, t.spec.length * 0.8)) {
-        this.interactHint = `[F] Take command of ${t.spec.name}`;
-        if (s.cls === InfantryClass.Engineer && s.repairKits > 0) this.interactHint += `   [H] Repair`;
-        if (input.wasPressed('KeyH') && s.cls === InfantryClass.Engineer && s.repairKits > 0 && s.busy <= 0 && t.repair(0.5)) {
-          s.repairKits--;
-          s.busy = 4;
-          s.busyLabel = `Repairing ${t.spec.name}`;
-        }
-        break;
+      if (!t.alive || t.faction !== s.faction || t.playerControlled) continue;
+      const range = Math.max(4, t.spec.length * 0.8);
+      opts.push({ label: `ENTER ${t.spec.name.toUpperCase()}`, pos: t.center, range, enabled: true, run: () => { if (b.tryEnterVehicle(t)) this.reset(); } });
+      if (s.repairKits > 0) {
+        heal.push({
+          label: `REPAIR ${t.spec.name.toUpperCase()}`, pos: t.center, range, enabled: true, action: 'heal',
+          run: () => {
+            if (s.busy > 0) return;
+            if (!t.repair(0.5)) {
+              this.note(b, 'Nothing to repair');
+              return;
+            }
+            s.repairKits--;
+            s.busy = 4;
+            s.busyLabel = `Repairing ${t.spec.name}`;
+          },
+        });
       }
     }
     for (const a of b.aircraft) {
-      if (a.alive && a.faction === s.faction && a.playerSeat < 0 && a.state.onGround && a.pos.distanceTo(s.pos) < a.spec.wingSpan * 0.6) {
-        this.interactHint = `[F] Climb into ${a.spec.name}`;
-        break;
-      }
+      if (!a.alive || a.faction !== s.faction || a.playerSeat >= 0 || !a.state.onGround) continue;
+      const moving = a.state.vel.length() > 3;
+      opts.push({
+        label: `CLIMB INTO ${a.spec.name.toUpperCase()}`, pos: a.pos, range: a.spec.wingSpan * 0.6, enabled: !moving, reason: moving ? 'Aircraft moving' : undefined,
+        run: () => { if (b.tryEnterVehicle(a)) this.reset(); },
+      });
     }
-    if (input.wasPressed('KeyF') && b.tryEnterVehicle()) {
-      this.reset();
-      return;
-    }
-    // Medic: treat the comrade in front of you.
-    if (s.cls === InfantryClass.Medic && s.medKits > 0) {
+    if (s.medKits > 0) {
       for (const o of b.soldiers) {
         if (o === s || !o.alive || o.faction !== s.faction || o.inVehicle) continue;
-        if (o.pos.distanceTo(s.pos) > 2.5 || o.injury.health >= o.injury.maxHealth) continue;
-        this.interactHint = `[H] Treat ${o.name} (${Math.round(o.injury.health)}%)`;
-        if (input.wasPressed('KeyH')) s.treat(o);
-        break;
+        if (o.injury.health >= o.injury.maxHealth) continue;
+        heal.push({ label: `TREAT ${o.name.toUpperCase()} (${Math.round(o.injury.health)}%)`, pos: o.center, range: 2.5, enabled: true, action: 'heal', run: () => { s.treat(o); } });
       }
     }
+    const look = s.lookDir();
+    this.interaction = pickInteraction(s.pos, look, opts);
+    this.healOption = pickInteraction(s.pos, look, heal);
+    if (this.interaction && this.interaction.enabled && input.wasPressed(key('interact'))) this.interaction.run();
+    else if (this.healOption && this.healOption.enabled && input.wasPressed(key('heal'))) this.healOption.run();
+  }
+
+  /** Takes the pending UI request (crate screen, map). */
+  takeRequest(): PlayerRequest | null {
+    const r = this.request;
+    this.request = null;
+    return r;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -187,22 +306,23 @@ export class PlayerController {
     this.camYaw -= input.mouseDX * sens;
     this.camPitch = clamp(this.camPitch - input.mouseDY * sens * (settings.invertY ? -1 : 1), -60 * DEG, 40 * DEG);
     if (t.alive) {
-      t.throttle = input.axis('KeyS', 'KeyW');
-      t.steer = input.axis('KeyA', 'KeyD');
+      t.throttle = input.axis(key('back'), key('forward'));
+      t.steer = input.axis(key('left'), key('right'));
       if (t.drive.speed < -0.2) t.steer = -t.steer; // reverse steering like a car
       if (input.wasPressed('Mouse0')) t.fireMain(b);
-      t.mgTrigger = input.isDown('Space');
-      if (input.wasPressed('Digit1')) t.selectAmmo(0);
-      if (input.wasPressed('Digit2')) t.selectAmmo(1);
-      if (input.wasPressed('KeyC')) {
+      t.mgTrigger = input.isDown(key('mg'));
+      if (input.wasPressed(key('slot1'))) t.selectAmmo(0);
+      if (input.wasPressed(key('slot2'))) t.selectAmmo(1);
+      if (input.wasPressed(key('camera'))) {
         const order: TankCam[] = ['third', 'gunner', 'driver', 'commander'];
         this.tankCam = order[(order.indexOf(this.tankCam) + 1) % order.length];
       }
-      if (input.wasPressed('KeyF') && b.tryExitVehicle()) {
+      if (input.wasPressed(key('interact')) && b.tryExitVehicle()) {
         this.reset();
         return;
       }
-      if (Math.abs(t.drive.speed) < 2) this.interactHint = '[F] Dismount';
+      if (Math.abs(t.drive.speed) < 2) this.interactHint = `[${keyName('interact')}] Dismount`;
+      if (input.wasPressed(key('map'))) this.request = { kind: 'map' };
     } else {
       t.throttle = 0;
       t.mgTrigger = false;
@@ -251,7 +371,7 @@ export class PlayerController {
     const s = a.state;
     const freeLook = input.isDown('Mouse2') || this.airCam === 'free';
     const sens = settings.sensitivity * 0.01;
-    if (input.wasPressed('KeyC')) {
+    if (input.wasPressed(key('camera'))) {
       const order: AirCam[] = a.spec.gunners.length ? ['cockpit', 'chase', 'free', 'gunner'] : ['cockpit', 'chase', 'free'];
       this.airCam = order[(order.indexOf(this.airCam) + 1) % order.length];
       this.freeLook.set(0, 0, 0);
@@ -271,20 +391,21 @@ export class PlayerController {
     this.stickY -= this.stickY * Math.min(1, dt * 1.2);
     if (a.alive && a.playerSeat === 0) {
       const c = a.controls;
-      c.pitch = clamp(input.axis('KeyW', 'KeyS') + this.stickY, -1, 1);
-      c.roll = clamp(input.axis('KeyA', 'KeyD') + this.stickX, -1, 1);
-      c.yaw = input.axis('KeyQ', 'KeyE');
-      if (input.isDown('ShiftLeft')) c.throttle = Math.min(1, c.throttle + dt * 0.5);
-      if (input.isDown('ControlLeft')) c.throttle = Math.max(0, c.throttle - dt * 0.5);
-      c.brakes = input.isDown('KeyX') ? 1 : 0;
-      if (input.wasPressed('KeyG') && a.spec.retractableGear) c.gearDown = !c.gearDown;
-      if (input.wasPressed('KeyV') && a.spec.flaps) c.flaps = ((c.flaps + 1) % 3) as 0 | 1 | 2;
-      if (input.wasPressed('KeyN')) c.diveBrakes = !c.diveBrakes;
+      c.pitch = clamp(input.axis(key('forward'), key('back')) + this.stickY, -1, 1);
+      c.roll = clamp(input.axis(key('left'), key('right')) + this.stickX, -1, 1);
+      c.yaw = input.axis(key('yawLeft'), key('yawRight'));
+      if (input.isDown(key('throttleUp'))) c.throttle = Math.min(1, c.throttle + dt * 0.5);
+      if (input.isDown(key('throttleDown'))) c.throttle = Math.max(0, c.throttle - dt * 0.5);
+      c.brakes = input.isDown(key('brakes')) ? 1 : 0;
+      if (input.wasPressed(key('gear')) && a.spec.retractableGear) c.gearDown = !c.gearDown;
+      if (input.wasPressed(key('flaps')) && a.spec.flaps) c.flaps = ((c.flaps + 1) % 3) as 0 | 1 | 2;
+      if (input.wasPressed(key('diveBrakes'))) c.diveBrakes = !c.diveBrakes;
       if (input.wasPressed(key('engine'))) c.engineOn = !c.engineOn;
-      a.triggerGuns = input.isDown('Mouse0') || input.isDown('Space');
-      if (input.wasPressed('KeyB')) a.dropBomb(b);
-      if (s.onGround && s.vel.length() < 2) this.interactHint = '[F] Climb out';
-      if (input.wasPressed('KeyF') && b.tryExitVehicle()) {
+      a.triggerGuns = input.isDown('Mouse0') || input.isDown(key('mg'));
+      if (input.wasPressed(key('bomb'))) a.dropBomb(b);
+      if (s.onGround && s.vel.length() < 2) this.interactHint = `[${keyName('interact')}] Climb out`;
+      if (input.wasPressed(key('map'))) this.request = { kind: 'map' };
+      if (input.wasPressed(key('interact')) && b.tryExitVehicle()) {
         this.reset();
         return;
       }

@@ -6,6 +6,25 @@ import type { Atmosphere } from '../world/world';
 export type BattleMode = 'infantry' | 'aircraft' | 'tank';
 export type MapId = 'westerplatte' | 'bzura' | 'countryside';
 
+export type SpawnKind = 'base' | 'fob' | 'position' | 'village' | 'airfield' | 'staging';
+
+export interface SpawnDef {
+  id: string;
+  name: string;
+  kind: SpawnKind;
+  /** Owning faction; if zone is set, the spawn is usable only while that faction holds the zone. */
+  faction: Faction;
+  zone?: string;
+  x: number;
+  z: number;
+  /** Allowed infantry classes (undefined = all). */
+  classes?: number[];
+  /** Vehicles available here (tank or aircraft ids). */
+  vehicles?: string[];
+  /** A supply crate stands here. */
+  crate: boolean;
+}
+
 export interface ScenarioDef {
   id: string;
   title: string;
@@ -24,6 +43,7 @@ export interface ScenarioDef {
   atmosphere: Atmosphere;
   /** Capture zones in order. */
   zones: { id: string; name: string; x: number; z: number; radius: number; captureTime: number }[];
+  spawns: SpawnDef[];
   historical: string;
 }
 
@@ -69,6 +89,16 @@ export const SCENARIOS: ScenarioDef[] = [
       { id: 'wartownia1', name: 'Guardhouse No. 1', x: W.guardhouse1.x, z: W.guardhouse1.z, radius: 18, captureTime: 30 },
       { id: 'koszary', name: 'Barracks', x: W.barracks.x, z: W.barracks.z + 12, radius: 26, captureTime: 40 },
     ],
+    spawns: [
+      { id: 'pl_hq', name: 'Depot HQ (main base)', kind: 'base', faction: Faction.Poland, x: W.polishBase.x, z: W.polishBase.z, crate: true },
+      { id: 'pl_barracks', name: 'Barracks (defensive position)', kind: 'position', faction: Faction.Poland, zone: 'koszary', x: W.barracks.x - 20, z: W.barracks.z - 14, crate: true, classes: [0, 1, 2, 4, 6] },
+      { id: 'pl_wart2', name: 'Guardhouse No. 2', kind: 'position', faction: Faction.Poland, x: W.guardhouse2.x + 6, z: W.guardhouse2.z - 12, crate: true, classes: [0, 1, 2, 3] },
+      { id: 'pl_fort', name: 'The Fort (north shore)', kind: 'position', faction: Faction.Poland, x: W.fort.x + 8, z: W.fort.z + 22, crate: false, classes: [0, 2, 3] },
+      { id: 'pl_wart1', name: 'Guardhouse No. 1', kind: 'position', faction: Faction.Poland, zone: 'wartownia1', x: W.guardhouse1.x - 10, z: W.guardhouse1.z - 16, crate: true, classes: [0, 2, 1] },
+      { id: 'de_base', name: 'Assembly area (main base)', kind: 'base', faction: Faction.Germany, x: W.germanBase.x, z: W.germanBase.z, crate: true },
+      { id: 'de_gate', name: 'Railway gate breach', kind: 'fob', faction: Faction.Germany, zone: 'gate', x: W.gate.x + 12, z: W.gate.z + 40, crate: true, classes: [0, 1, 2, 4, 6] },
+      { id: 'de_wart1', name: 'Captured Guardhouse No. 1', kind: 'position', faction: Faction.Germany, zone: 'wartownia1', x: W.guardhouse1.x + 10, z: W.guardhouse1.z + 18, crate: false, classes: [0, 1, 2] },
+    ],
     historical:
       'Around 200 defenders of Westerplatte under Major Henryk Sucharski held out for seven days against naval bombardment, artillery, ' +
       'dive bombers and repeated assaults. The map is inspired by, not a survey of, the real depot.',
@@ -98,6 +128,13 @@ export const SCENARIOS: ScenarioDef[] = [
       { id: 'bridge', name: 'Bzura Bridge', x: BZURA.bridge.x, z: BZURA.bridge.z + 40, radius: 30, captureTime: 25 },
       { id: 'village', name: 'Village', x: BZURA.village.x, z: BZURA.village.z, radius: 45, captureTime: 35 },
     ],
+    spawns: [
+      { id: 'pl_staging', name: 'North bank staging area', kind: 'staging', faction: Faction.Poland, x: BZURA.polishBase.x, z: BZURA.polishBase.z, crate: true, vehicles: ['7tp', 'vickers_e', 'tks'] },
+      { id: 'pl_wood', name: 'Forest edge (forward)', kind: 'fob', faction: Faction.Poland, x: -260, z: -420, crate: true, classes: [0, 2, 5, 1] },
+      { id: 'pl_bridge', name: 'Bridgehead', kind: 'position', faction: Faction.Poland, zone: 'bridge', x: 20, z: 60, crate: false, vehicles: ['7tp', 'tks'] },
+      { id: 'de_village', name: 'Village HQ', kind: 'base', faction: Faction.Germany, x: BZURA.germanBase.x, z: BZURA.germanBase.z, crate: true, vehicles: ['pz2c', 'pz1b', 'pz3e'] },
+      { id: 'de_manor', name: 'Manor', kind: 'position', faction: Faction.Germany, zone: 'village', x: BZURA.manor.x + 30, z: BZURA.manor.z - 20, crate: true, classes: [0, 1, 2, 5] },
+    ],
     historical:
       'The Battle of the Bzura (9-22 September 1939) was the largest battle of the campaign and the only major Polish counter-offensive. ' +
       'The 7TP was among the best light tanks of 1939. The tank line-up in this mission is a gameplay composition, not an order of battle.',
@@ -124,6 +161,11 @@ export const SCENARIOS: ScenarioDef[] = [
     infantry: { [Faction.Poland]: 0, [Faction.Germany]: 0 },
     atmosphere: AFTERNOON,
     zones: [],
+    spawns: [
+      { id: 'pl_forward', name: 'Forward field airfield', kind: 'airfield', faction: Faction.Poland, x: COUNTRYSIDE.airfield.x, z: COUNTRYSIDE.airfield.z, crate: false, vehicles: ['pzl_p11c', 'pzl_p7a', 'pzl_23b'] },
+      { id: 'pl_main', name: 'Main air base', kind: 'airfield', faction: Faction.Poland, x: COUNTRYSIDE.airbase.x, z: COUNTRYSIDE.airbase.z, crate: false, vehicles: ['pzl_p11c', 'pzl_23b', 'pzl_37b'] },
+      { id: 'de_field', name: 'Luftwaffe airfield', kind: 'airfield', faction: Faction.Germany, x: COUNTRYSIDE.germanAirfield.x, z: COUNTRYSIDE.germanAirfield.z, crate: false, vehicles: ['bf109e1', 'bf110c', 'ju87b1'] },
+    ],
     historical:
       'Polish fighter units flying outdated PZL P.11c and P.7a fighters claimed over a hundred German aircraft in September 1939. ' +
       'The town and airfield are fictional.',

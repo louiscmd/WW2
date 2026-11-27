@@ -26,7 +26,8 @@ export class SoldierAI {
   private repath = 0;
   private think = Math.random() * 0.3;
   target: Combatant | null = null;
-  private targetVisible = false;
+  /** The target is in sight right now (shared with the side's tactical picture). */
+  targetVisible = false;
   private lastSeen = new Vector3();
   private reaction = 0;
   private cover: CoverPoint | null = null;
@@ -41,6 +42,10 @@ export class SoldierAI {
   private aimOffset = new Vector3();
   private healTarget: Soldier | null = null;
   private coverTime = 0;
+  private grenadeTimer = 8 + Math.random() * 10;
+  private lastSeenTime = -99;
+  /** Running from a grenade: where to and until when. */
+  private scatter: { x: number; z: number; until: number } | null = null;
   readonly state = { label: 'idle' };
 
   constructor(s: Soldier, skill = 0.5) {
@@ -149,6 +154,7 @@ export class SoldierAI {
     this.repath -= dt;
     this.reaction -= dt;
     this.shotWait -= dt;
+    this.grenadeTimer -= dt;
     if (this.think <= 0) {
       this.think = 0.3 + Math.random() * 0.15;
       this.perceive(ctx);
@@ -160,6 +166,28 @@ export class SoldierAI {
   private decide(ctx: BattleContext): void {
     const s = this.s;
     const supp = s.injury.suppression;
+    if (this.targetVisible) this.lastSeenTime = ctx.time;
+    // A live grenade close by: get away from it (any direction away, then drop flat behind cover).
+    const g = ctx.grenadeNear?.(s.pos, 9);
+    if (g && (!this.scatter || ctx.time > this.scatter.until)) {
+      const dx = s.pos.x - g.x, dz = s.pos.z - g.z;
+      const d = Math.hypot(dx, dz) || 1;
+      this.scatter = { x: s.pos.x + (dx / d) * 10, z: s.pos.z + (dz / d) * 10, until: ctx.time + 2.5 };
+    }
+    // Grenade: at an enemy 10-32 m away, especially one hiding behind cover, when no friend is near him.
+    if (this.target && this.target.kind === 'soldier' && this.target.alive && s.grenades > 0 && this.grenadeTimer <= 0 && s.busy <= 0 && ctx.time - this.lastSeenTime < 8) {
+      const aim = this.targetVisible ? this.target.center : this.lastSeen;
+      const d = Math.hypot(aim.x - s.pos.x, aim.z - s.pos.z);
+      if (d > 10 && d < 32 && (!this.targetVisible || Math.random() < 0.35)) {
+        let friendly = false;
+        for (const c of ctx.combatants()) if (c.alive && c.faction === s.faction && c !== s && c.center.distanceTo(aim) < 9) friendly = true;
+        if (!friendly) {
+          const spot = aim.clone();
+          spot.y = ctx.world.col.heightAt(spot.x, spot.z);
+          if (s.throwGrenadeAt(ctx, spot)) this.grenadeTimer = 14 + Math.random() * 16;
+        } else this.grenadeTimer = 3;
+      }
+    }
     // Treat bleeding when safe.
     const heavyBleed = s.injury.bleedPerSecond > 1 || s.injury.health < 50;
     if (s.injury.bleedPerSecond > 0 && (!this.targetVisible || heavyBleed) && s.bandages > 0 && s.busy <= 0) s.startBandage();
@@ -223,7 +251,9 @@ export class SoldierAI {
     const order = this.order;
 
     // ---- choose where to stand ----
-    if (this.healTarget && !engaging) {
+    if (this.scatter && ctx.time < this.scatter.until) {
+      moveTo = { x: this.scatter.x, z: this.scatter.z };
+    } else if (this.healTarget && !engaging) {
       moveTo = { x: this.healTarget.pos.x, z: this.healTarget.pos.z };
       if (this.healTarget.pos.distanceTo(s.pos) < 2) {
         s.treat(this.healTarget);
@@ -282,7 +312,7 @@ export class SoldierAI {
           this.sidestep -= dt;
           input.right += this.sidestepDir;
         }
-        input.sprint = !engaging && d > 25 && s.injury.suppression < 0.4;
+        input.sprint = (!engaging && d > 25 && s.injury.suppression < 0.4) || (!!this.scatter && ctx.time < this.scatter.until);
         moving = dl > 0.1;
       } else if (this.cover && moveTo.x === this.cover.x) {
         s.setStance('crouch');
