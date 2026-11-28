@@ -140,7 +140,7 @@ Conclusions:
 |---|---|---|
 | New main menu | Implemented | STORY MODE, MULTIPLAYER, INFANTRY, AIRCRAFT, TANKS, CUSTOMIZATION, PLAYER PROFILE, SETTINGS. |
 | 3D soldier or aircraft | Implemented | The landing page shows your customised soldier at ease in the barracks (or your aircraft in the hangar, or your tank in the garage: "Show on the main menu" in Customization), with your name, account state and statistics at the top. |
-| Multiplayer | Not implemented | The screen says so plainly. |
+| Multiplayer | Partial | Rooms with join codes over Supabase Realtime, up to 4 players, host-run AI and objectives. Tested between two tabs; see the multiplayer rows in REALISM_UPGRADE_STATUS.md. |
 
 ## Priority 5: polish
 

@@ -83,6 +83,7 @@ class Game {
       const b = this.battle;
       if (!document.hidden || !b?.net || this.state === 'menu' || this.state === 'ended') return;
       b.update(0.1);
+      this.checkHostGone();
     }, 100);
   }
 
@@ -119,8 +120,12 @@ class Game {
       this.faction = faction;
       this.renderer.toneMappingExposure = sc.atmosphere.exposure;
       this.player.reset();
-      audio.init();
-      audio.startAmbience(sc.mode === 'aircraft' ? 0.6 : 1);
+      try {
+        audio.init();
+        audio.startAmbience(sc.mode === 'aircraft' ? 0.6 : 1);
+      } catch (e) {
+        console.error('Audio failed to start; playing without sound.', e);
+      }
       loading.remove();
       this.state = 'deploy';
       this.respawnAt = 0;
@@ -238,6 +243,13 @@ class Game {
     this.ui.deploy(b, this.respawnAt, false, this.faction);
   }
 
+  /** Online client: the host left, so the battle has stopped; back to the Multiplayer page. */
+  private checkHostGone(): void {
+    if (!this.battle?.net?.hostGone || this.state === 'menu' || this.state === 'ended') return;
+    this.quitToMenu();
+    this.ui.multiplayerNotice('The host left the game, so the battle ended. Host a new game or join another one.');
+  }
+
   quitToMenu(): void {
     if (this.room) this.ui.leaveRoom();
     this.room = null;
@@ -294,6 +306,8 @@ class Game {
         else if (req?.kind === 'map') this.openMap();
       }
       b.update(dt);
+      this.checkHostGone();
+      if (!this.battle) return; // the host left: back on the menu
       if ((this.state === 'playing' || this.state === 'crate' || this.state === 'map') && b.playerDeployed && !b.playerAlive && b.playerDeadAt >= 0 && b.time - b.playerDeadAt > 4 && !b.mission.result) {
         this.respawnAt = b.time + 2;
         this.closeCrate(false);

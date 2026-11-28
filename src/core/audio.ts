@@ -2,7 +2,7 @@
 // aircraft and tank engines, wind and distant artillery. Distant sounds arrive late (speed of sound) and
 // lose their high frequencies, which sells the scale of the battlefield.
 import { Vector3 } from 'three';
-import { buildSoundBank, ImpactKind, SoundBank, Space } from './soundbank';
+import { buildSoundBank, ImpactKind, SOUND_BANK_RATE, SoundBank, Space } from './soundbank';
 
 export type ShotKind = 'rifle' | 'pistol' | 'smg' | 'mg' | 'atRifle' | 'aircraftGun' | 'cannon' | 'tankGun';
 
@@ -48,7 +48,14 @@ export class AudioSystem {
     }
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
-    this.ctx = new Ctx();
+    // The sound bank (and the reverb impulses) are rendered at 44.1 kHz, and a ConvolverNode refuses
+    // a buffer whose rate differs from its context's. Most Windows devices run at 48 kHz, so ask for
+    // 44.1 kHz explicitly; the browser resamples to the device.
+    try {
+      this.ctx = new Ctx({ sampleRate: SOUND_BANK_RATE });
+    } catch {
+      this.ctx = new Ctx();
+    }
     this.master = this.ctx.createGain();
     this.master.gain.value = this.volume;
     const comp = this.ctx.createDynamicsCompressor();
@@ -79,7 +86,12 @@ export class AudioSystem {
   setSpace(space: Space): void {
     if (!this.ctx || !this.bank || this.space === space) return;
     this.space = space;
-    this.reverb.buffer = this.bank.space[space];
+    try {
+      this.reverb.buffer = this.bank.space[space];
+    } catch (e) {
+      // Only if the browser ignored the 44.1 kHz request: play dry rather than break the game.
+      console.warn('Reverb disabled:', e);
+    }
   }
 
   /**

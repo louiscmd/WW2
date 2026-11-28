@@ -11,7 +11,8 @@ export type ImpactKind = 'dirt' | 'wood' | 'metal' | 'masonry' | 'water' | 'fles
 export type BlastKind = 'grenade' | 'shell' | 'heavy' | 'bomb';
 export type Space = 'field' | 'forest' | 'urban' | 'interior';
 
-const SR = 44100;
+export const SOUND_BANK_RATE = 44100;
+const SR = SOUND_BANK_RATE;
 
 // ------------------------------------------------------------------------------------------------
 // Small DSP toolkit on Float32Arrays

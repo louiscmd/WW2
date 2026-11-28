@@ -67,6 +67,13 @@ export class NetSync {
   private readonly off: (() => void)[] = [];
   /** Last time anything was heard from each peer (ms). */
   readonly heard = new Map<string, number>();
+  /** Client: battle time when the host left (-1 while the host is here). */
+  private hostLeftAt = -1;
+
+  /** Client: the host left a while ago, so nothing is running the AI or the objectives any more. */
+  get hostGone(): boolean {
+    return this.hostLeftAt >= 0 && this.now - this.hostLeftAt > 5;
+  }
 
   constructor(private readonly b: Battle, readonly room: Room) {
     this.host = room.isHost;
@@ -525,6 +532,9 @@ export class NetSync {
       this.b.removeVehicle(vp.e);
       this.vehicles.delete(vid);
     }
-    if (!this.host && this.room.host?.id === undefined) this.b.say('Radio', 'The host has left the game.');
+    if (!this.host && this.room.host?.id === undefined && this.hostLeftAt < 0) {
+      this.hostLeftAt = this.now;
+      this.b.say('Radio', 'The host has left the game. The battle ends in a few seconds.');
+    }
   }
 }

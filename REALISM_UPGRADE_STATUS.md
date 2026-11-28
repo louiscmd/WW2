@@ -94,8 +94,26 @@ battle code, unit tests). Nothing here has been tried on your Windows PC yet, an
 | New vehicle types and transport choice | **Done** (unit tests: road speed, off-road slower) | Bicycles (pedal power, no fuel), solo motorcycles, Stoewer light car, Henschel six-wheeler; lorries seat 8-12 players on bed benches. The deploy screen offers transport per spawn point (forward positions: bicycles and motorcycles; main base: everything) and you start at the wheel. Rough ground limits speed (field 55, forest 30 km/h). | |
 | Multiplayer | **Partial, works between two browser tabs on this Mac** | Rooms with a five-letter code over your Supabase project (Realtime broadcast and presence). The host runs AI, tanks, objectives and events; guests mirror them. Each player sends 5 bundled messages a second. Shots and grenades are re-fired on every machine; damage is applied by the victim's own machine. Shared vehicles: guests can ride in the back of another player's lorry. Tested: lobby and player list, start, puppets on both sides, a guest's shots killing the host's soldier (kill credit, kill feed and tickets on both), riding in the host's lorry while he drives, leaving. | **Not yet tried between two different computers or networks.** Up to 4 players (free plan: 100 messages a second, 2 million a month, about 46 hours of two-player play). Aircraft of air raids are not shown to guests (their bombs are). Guests cannot drive another player's vehicle, only ride. With lag, shooters may miss fast-moving targets (damage favours the victim's view). No voice chat, no server browser, no anti-cheat. |
 
+### Checked on 28 November 2026: multiplayer on the Windows PC
+
+Two players in two browser tabs on the Windows PC, against the live Supabase project (Westerplatte, host Poland, guest Germany).
+
+| Check | Result |
+|---|---|
+| Lobby: host, join by code, player list on both, start | Works |
+| Loading the battle | **Was broken, fixed.** Every battle (single player too) hung on "Loading" on 48 kHz sound devices, which most Windows PCs have: the sound bank is rendered at 44.1 kHz and the browser refused it as reverb (`ConvolverNode` sample-rate mismatch). The audio context now runs at 44.1 kHz (the browser resamples), a reverb failure plays dry instead of throwing, and a sound failure can no longer stop a battle from loading. The Mac runs at 44.1 kHz, which is why it never showed there. |
+| Players see each other move; AI, tickets and kill feed mirrored | Works |
+| Guest shoots host: victim-side damage, kill credit, kill feed, tickets | Works on both machines |
+| Respawn: old body stays, new life appears | Works |
+| Guest spawns with a car from the motor pool and drives it; host sees car and driver | Works |
+| Guest rides in the host's lorry, the host drives it, guest gets out beside it | Works |
+| Grenades replicated, credited to the thrower | Works |
+| Host leaves | **Was a dead end, fixed.** Guests got a radio line but stayed in a frozen battle (no AI, no objectives). Now the radio says the battle ends, and five seconds later the guest is back on the Multiplayer page with an explanation. |
+
+Still not tried: two different computers or networks, real mouse and keyboard play (the tests drove the game from the console because the test browser was in the background), more than two players.
+
 ### Next, in order
-1. Test on the Windows PC: frame rate, the crate, climbing, the two converted missions, and a multiplayer game between two computers.
+1. Test on the Windows PC: frame rate, the crate, climbing, the two converted missions, and a multiplayer game between two computers (two tabs on one PC done on 28 November).
 2. Models for the PzB 38, wz. 35 anti-tank rifle and ckm wz. 30; one building and one environment to the new standard.
 3. Soldier draw-call reduction (merged materials, distant LOD).
 4. With your permission: CC0 textures (ambientCG, Poly Haven) and recorded gunfire (Sonniss GDC bundles).

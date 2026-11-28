@@ -416,6 +416,12 @@ export class Ui {
     this.multiplayerPanel(panel);
   }
 
+  /** Opens the Multiplayer page with a message (e.g. after the host left a battle). */
+  multiplayerNotice(msg: string): void {
+    this.mpError = msg;
+    this.mainMenu('multiplayer');
+  }
+
   /** Leaves the current room (also called when an online battle is quit). */
   leaveRoom(): void {
     for (const f of this.roomOff.splice(0)) f();
