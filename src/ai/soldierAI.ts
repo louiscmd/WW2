@@ -169,7 +169,7 @@ export class SoldierAI {
     for (const c of ctx.combatants()) {
       if (!c.alive || c.faction === s.faction) continue;
       const d = c.center.distanceTo(eye);
-      const range = c.kind === 'aircraft' ? 500 : c.kind === 'tank' ? 450 : 260;
+      const range = Math.min(c.kind === 'aircraft' ? 500 : c.kind === 'tank' ? 450 : 260, ctx.world.visibility() * (c.kind === 'soldier' ? 1 : 1.3));
       if (d > range) continue;
       const to = c.center.clone().sub(eye).setY(0).normalize();
       const inFov = to.dot(fwd) > Math.cos(75 * DEG) || recentlyHit || d < 25;
@@ -489,11 +489,16 @@ export class SoldierAI {
         this.coverTime += dt;
       }
     }
-    // Stance: crouch when engaging or suppressed; stand to run.
-    if (engaging || s.injury.suppression > 0.5) {
-      if (!input.sprint) s.setStance('crouch');
-    } else if (moving) s.setStance('stand');
-    if (input.sprint) s.setStance('stand');
+    // Stance: crouch when engaging or suppressed; stand to run. Machine gunners lie down behind the bipod
+    // when they fire from a position; a rifleman pinned down in the open (no cover claimed) goes flat.
+    const mgPosition = engaging && !moving && (s.cls === InfantryClass.MachineGunner);
+    const pinnedInOpen = s.injury.suppression > 0.75 && !this.cover && !moving;
+    if (mgPosition || pinnedInOpen) {
+      if (s.stance !== 'prone') s.setStance('prone', ctx);
+    } else if (engaging || s.injury.suppression > 0.5) {
+      if (!input.sprint) s.setStance('crouch', ctx);
+    } else if (moving) s.setStance('stand', ctx);
+    if (input.sprint || (moving && s.stance === 'prone' && s.injury.suppression < 0.6)) s.setStance('stand', ctx);
 
     // Stuck detection: not moving at all for 1.2 s, or 6 s without getting closer to the current
     // waypoint (sliding along a wall, circling a corner). Progress is measured per waypoint, so a

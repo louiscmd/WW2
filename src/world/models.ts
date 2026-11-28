@@ -1,6 +1,6 @@
 // Authored 3D models (glTF from the Blender scripts in tools/blender/). Loaded once at start-up and
 // cloned per use; geometry and materials are shared between clones.
-import { AnimationClip, Group, Mesh, MeshStandardMaterial, Object3D, Texture, Vector3 } from 'three';
+import { AnimationClip, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 /** Weapons that have an authored model, by weapon id (several ids may share a model). */
@@ -173,3 +173,133 @@ export function vehicleModel(id: string): VehicleModel | null {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Tanks (tools/blender/tanks/*.py, contract in docs/ASSET_PIPELINE.md): a scene per tank with the
+// pivots 'turret' (turret ring centre) and 'gun' (trunnion axis, child of the turret), the empties
+// 'muzzle' and 'mg_muzzle' (children of the gun), spinning 'wheel_*' parts, and '_lod1' meshes.
+// The list of authored tanks is public/models/tanks/index.json, so new tanks need no code change.
+// ---------------------------------------------------------------------------------------------
+const tankScenes = new Map<string, Group>();
+let tanksLoading: Promise<void> | null = null;
+
+async function loadIndex(dir: string): Promise<string[]> {
+  try {
+    const r = await fetch(`/models/${dir}/index.json`);
+    if (!r.ok) return [];
+    const j = (await r.json()) as { ids?: string[] };
+    return j.ids ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function prepare(scene: Group): void {
+  scene.traverse((o) => {
+    const m = (o as Mesh).material as MeshStandardMaterial | undefined;
+    if (!m || !m.isMeshStandardMaterial) return;
+    for (const t of [m.map, m.normalMap, m.roughnessMap] as (Texture | null)[]) if (t) t.anisotropy = 4;
+    if (m.name.startsWith('glass')) {
+      m.transparent = true;
+      m.opacity = 0.35;
+      m.depthWrite = false;
+    }
+  });
+}
+
+/** Loads the authored tank models listed in public/models/tanks/index.json. */
+export function loadTankModels(): Promise<void> {
+  if (tanksLoading) return tanksLoading;
+  const loader = new GLTFLoader();
+  tanksLoading = loadIndex('tanks').then((ids) => Promise.all(ids.map((id) => loader.loadAsync(`/models/tanks/${id}.glb`).then((g) => {
+    prepare(g.scene);
+    tankScenes.set(id, g.scene);
+  }).catch((e) => console.warn('tank model failed', id, e))))).then(() => undefined);
+  return tanksLoading;
+}
+
+/** A fresh instance of an authored tank (geometry and materials shared), or null if there is none. */
+export function tankScene(id: string): Group | null {
+  const src = tankScenes.get(id);
+  return src ? (src.clone(true) as Group) : null;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Buildings (tools/blender/buildings/*.py, contract in docs/ASSET_PIPELINE.md). Each glb is one
+// building in its local frame (origin at the ground-floor level in the middle of the footprint, front
+// facade toward +Z). Visual meshes are merged into the map's per-material batches by the Builder;
+// empties carry the game data: COL_<surface>_* boxes (scale = half extents, yaw only) become colliders,
+// DOOR_* mark doorways for the navigation grid, COVER_* mark firing positions at windows.
+// Materials with the same name are shared between all buildings (one batch per material per map).
+// ---------------------------------------------------------------------------------------------
+export interface BuildingCollider { c: Vector3; h: Vector3; yaw: number; surface: string }
+export interface BuildingAsset {
+  id: string;
+  /** Visual meshes with their transform in the building frame. */
+  parts: { geometry: BufferGeometry; material: MeshStandardMaterial; matrix: Matrix4 }[];
+  colliders: BuildingCollider[];
+  doors: Vector3[];
+  cover: Vector3[];
+  /** Footprint half sizes (x, z) and height. */
+  half: { x: number; z: number; h: number };
+}
+const buildingAssets = new Map<string, BuildingAsset>();
+const sharedMaterials = new Map<string, MeshStandardMaterial>();
+let buildingsLoading: Promise<void> | null = null;
+
+function parseBuilding(id: string, scene: Group): BuildingAsset {
+  scene.updateMatrixWorld(true);
+  const out: BuildingAsset = { id, parts: [], colliders: [], doors: [], cover: [], half: { x: 0, z: 0, h: 0 } };
+  const pos = new Vector3(), scl = new Vector3(), quat = new Quaternion();
+  scene.traverse((o) => {
+    if (o === scene) return;
+    o.matrixWorld.decompose(pos, quat, scl);
+    if (o.name.startsWith('COL_')) {
+      const yaw = 2 * Math.atan2(quat.y, quat.w);
+      out.colliders.push({ c: pos.clone(), h: new Vector3(Math.abs(scl.x), Math.abs(scl.y), Math.abs(scl.z)), yaw, surface: o.name.slice(4).split('_')[0] || 'brick' });
+      return;
+    }
+    if (o.name.startsWith('DOOR')) {
+      out.doors.push(pos.clone());
+      return;
+    }
+    if (o.name.startsWith('COVER')) {
+      out.cover.push(pos.clone());
+      return;
+    }
+    const mesh = o as Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const m0 = mats[0] as MeshStandardMaterial;
+    let shared = sharedMaterials.get(m0.name);
+    if (!shared) {
+      sharedMaterials.set(m0.name, m0);
+      shared = m0;
+    }
+    out.parts.push({ geometry: mesh.geometry, material: shared, matrix: mesh.matrixWorld.clone() });
+  });
+  for (const c of out.colliders) {
+    const ex = Math.abs(Math.cos(c.yaw)) * c.h.x + Math.abs(Math.sin(c.yaw)) * c.h.z;
+    const ez = Math.abs(Math.sin(c.yaw)) * c.h.x + Math.abs(Math.cos(c.yaw)) * c.h.z;
+    out.half.x = Math.max(out.half.x, Math.abs(c.c.x) + ex);
+    out.half.z = Math.max(out.half.z, Math.abs(c.c.z) + ez);
+    out.half.h = Math.max(out.half.h, c.c.y + c.h.y);
+  }
+  return out;
+}
+
+/** Loads the authored buildings listed in public/models/buildings/index.json. */
+export function loadBuildingModels(): Promise<void> {
+  if (buildingsLoading) return buildingsLoading;
+  const loader = new GLTFLoader();
+  buildingsLoading = loadIndex('buildings').then((ids) => Promise.all(ids.map((id) => loader.loadAsync(`/models/buildings/${id}.glb`).then((g) => {
+    prepare(g.scene);
+    buildingAssets.set(id, parseBuilding(id, g.scene));
+  }).catch((e) => console.warn('building model failed', id, e))))).then(() => undefined);
+  return buildingsLoading;
+}
+
+/** A loaded building, or null (callers fall back to the procedural builder). */
+export const buildingAsset = (id: string): BuildingAsset | null => buildingAssets.get(id) ?? null;
+/** Ids of all loaded buildings. */
+export const buildingIds = (): string[] => [...buildingAssets.keys()];

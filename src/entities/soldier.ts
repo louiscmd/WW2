@@ -23,7 +23,7 @@ let nextId = 1;
 const FORGIVING = { ...DEFAULT_INJURY, bleedFactor: 0.015 };
 const SEVERE = { ...DEFAULT_INJURY, bleedFactor: 0.05, maxBleed: 5 };
 
-export type Stance = 'stand' | 'crouch';
+export type Stance = 'stand' | 'crouch' | 'prone';
 
 /** Equipment chosen at a supply crate. */
 export interface EquipChoice {
@@ -343,6 +343,8 @@ export class Soldier implements Combatant {
   slot = 1;
   /** 0 = standing, 1 = crouched; eases between the two. */
   stanceBlend = 0;
+  /** 0 standing or crouching, 1 lying prone (smoothed). */
+  proneBlend = 0;
   private grenadeCooldown = 0;
   /** Time-limited actions (bandaging, healing) block shooting. */
   busy = 0;
@@ -385,8 +387,9 @@ export class Soldier implements Combatant {
     return this.weapons[this.weaponIndex];
   }
 
+  /** Eye height above the feet, blended between stances (stand 1.64 m, crouch 1.08 m, prone 0.38 m). */
   get eyeHeight(): number {
-    return 1.64 - 0.56 * this.stanceBlend;
+    return 1.64 - 0.56 * this.stanceBlend - 0.7 * this.proneBlend;
   }
 
   /** Applies a supply-crate selection to this soldier's actual equipment. */
@@ -520,6 +523,18 @@ export class Soldier implements Combatant {
     return true;
   }
 
+  /** Room to get up from prone to a crouch (nothing between 0.6 and 1.2 m overhead)? */
+  canCrouch(ctx: BattleContext): boolean {
+    let free = true;
+    const col = ctx.world.col;
+    col.forEachNear(this.pos.x - 0.4, this.pos.x + 0.4, this.pos.z - 0.4, this.pos.z + 0.4, (c) => {
+      if (!free || !c.solid) return;
+      const bottom = c.cy - c.hy;
+      if (bottom > this.pos.y + 0.6 && bottom < this.pos.y + 1.2 && col.pointInBoxXZ(c, this.pos.x, this.pos.z, 0.3)) free = false;
+    });
+    return free;
+  }
+
   /** Room overhead to stand up? */
   canStand(ctx: BattleContext): boolean {
     let free = true;
@@ -554,15 +569,15 @@ export class Soldier implements Combatant {
   }
 
   private updateCenter(): void {
-    this.center.set(this.pos.x, this.pos.y + (this.stance === 'crouch' ? 0.6 : 0.9), this.pos.z);
+    this.center.set(this.pos.x, this.pos.y + (this.stance === 'prone' ? 0.25 : this.stance === 'crouch' ? 0.6 : 0.9), this.pos.z);
   }
 
   // -------------------------------------------------------------------------------------------
   // Movement
   // -------------------------------------------------------------------------------------------
   maxSpeed(): number {
-    let s = this.stance === 'crouch' ? 1.9 : this.sprinting ? 5.6 : 3.5;
-    if (this.aiming) s = Math.min(s, 1.7);
+    let s = this.stance === 'prone' ? 0.45 : this.stance === 'crouch' ? 1.9 : this.sprinting ? 5.6 : 3.5;
+    if (this.aiming) s = Math.min(s, this.stance === 'prone' ? 0.2 : 1.7);
     return s * this.loadout.moveSpeedFactor * moveSpeedFactor(this.injury);
   }
 
@@ -607,7 +622,7 @@ export class Soldier implements Combatant {
     this.vel.y -= GRAVITY * dt;
     const prev = this.pos.clone();
     this.pos.addScaledVector(this.vel, dt);
-    col.resolveCylinder(this.pos, 0.34, this.stance === 'crouch' ? 1.2 : 1.75, 0.5);
+    col.resolveCylinder(this.pos, this.stance === 'prone' ? 0.42 : 0.34, this.stance === 'prone' ? 0.55 : this.stance === 'crouch' ? 1.2 : 1.75, this.stance === 'prone' ? 0.3 : 0.5);
     // Deep water and map edges block.
     const t = ctx.world.terrain;
     if (col.heightAt(this.pos.x, this.pos.z) < t.waterLevel - 1.1 || this.pos.x < t.minX + 5 || this.pos.x > t.maxX - 5 || this.pos.z < t.minZ + 5 || this.pos.z > t.maxZ - 5) {
@@ -627,18 +642,19 @@ export class Soldier implements Combatant {
     const v = Math.hypot(this.vel.x, this.vel.z);
     if (this.onGround && v > 0.5 && (this.isPlayer || this.lod === 0)) {
       this.stepAcc += v * dt;
-      const stride = this.sprinting ? 1.7 : this.stance === 'crouch' ? 0.85 : 1.25;
+      const stride = this.sprinting ? 1.7 : this.stance === 'prone' ? 0.6 : this.stance === 'crouch' ? 0.85 : 1.25;
       if (this.stepAcc > stride) {
         this.stepAcc = 0;
         const onObject = ground > col.heightAt(this.pos.x, this.pos.z) + 0.25;
         const surf = onObject ? 'wood' : t.surface(this.pos.x, this.pos.z, this.pos.y);
-        audio.footstep(surf, this.pos, (this.isPlayer ? 0.7 : 1) * (this.sprinting ? 1.3 : this.stance === 'crouch' ? 0.5 : 1));
+        audio.footstep(surf, this.pos, (this.isPlayer ? 0.7 : 1) * (this.sprinting ? 1.3 : this.stance === 'prone' ? 0.3 : this.stance === 'crouch' ? 0.5 : 1));
       }
     }
   }
 
   setStance(s: Stance, ctx?: BattleContext): void {
-    if (s === 'stand' && this.stance === 'crouch' && ctx && !this.canStand(ctx)) return; // something overhead
+    if (s === 'stand' && this.stance !== 'stand' && ctx && !this.canStand(ctx)) return; // something overhead
+    if (s !== 'prone' && this.stance === 'prone' && ctx && !this.canCrouch(ctx)) return; // under something low
     this.stance = s;
     this.updateCenter();
   }
@@ -652,6 +668,7 @@ export class Soldier implements Combatant {
     const speed = Math.hypot(this.vel.x, this.vel.z);
     let s = this.aiming ? w.aimSpreadDeg * (1 + speed * 0.9) : w.hipSpreadDeg * (1 + speed * 0.25);
     if (this.stance === 'crouch') s *= 0.8;
+    if (this.stance === 'prone') s *= 0.6; // rested on the ground
     if (!this.onGround) s *= 3;
     return s * aimPenalty(this.injury);
   }
@@ -686,7 +703,7 @@ export class Soldier implements Combatant {
     ctx.effects.muzzleFlash(muzzle, this.lookDir(), w.spec.category === 'pistol' ? 0.6 : 1, this.isPlayer);
     audio.shot(SHOT_KIND[w.spec.category] ?? 'rifle', this.eye());
     if (this.isPlayer && w.spec.mode === 'bolt' && w.ammo > 0) audio.boltCycle();
-    this.recoil += w.spec.recoilPitchDeg * DEG * (this.stance === 'crouch' ? 0.8 : 1) * (this.aiming ? 0.85 : 1);
+    this.recoil += w.spec.recoilPitchDeg * DEG * (this.stance === 'prone' ? 0.6 : this.stance === 'crouch' ? 0.8 : 1) * (this.aiming ? 0.85 : 1);
     if (w.ammo === 0 && w.reserve > 0) window.setTimeout(() => w.startReload(), 250);
     return true;
   }
@@ -726,7 +743,8 @@ export class Soldier implements Combatant {
   update(dt: number, ctx: BattleContext): void {
     for (const w of this.weapons) w.update(dt);
     this.grenadeCooldown = Math.max(0, this.grenadeCooldown - dt);
-    this.stanceBlend += ((this.stance === 'crouch' ? 1 : 0) - this.stanceBlend) * Math.min(1, dt * 9);
+    this.stanceBlend += ((this.stance === 'stand' ? 0 : 1) - this.stanceBlend) * Math.min(1, dt * 9);
+    this.proneBlend += ((this.stance === 'prone' ? 1 : 0) - this.proneBlend) * Math.min(1, dt * 4);
     this.recoil = Math.max(0, this.recoil - this.recoil * Math.min(1, dt * 7) - 0.01 * dt);
     if (this.busy > 0) {
       this.busy -= dt;
@@ -747,7 +765,15 @@ export class Soldier implements Combatant {
       this.model.root.rotation.y = this.yaw;
       this.animAcc += dt;
       const every = this.lod === 0 || this.isPlayer ? 1 : this.lod === 1 ? 2 : 4;
-      if (this.model instanceof RiggedSoldier) this.model.ik = this.lod < 2 || this.isPlayer;
+      if (this.model instanceof RiggedSoldier) {
+        this.model.ik = this.lod < 2 || this.isPlayer;
+        // what the hands are doing besides holding the weapon: reloading, working the bolt, throwing
+        const w = this.weapon, throwT = (1.2 - this.grenadeCooldown) / 0.75;
+        if (this.grenadeCooldown > 0 && throwT < 1) this.model.setAction('throw', throwT, false);
+        else if (w.reloading) this.model.setAction('reload', w.reloadPhase, w.spec.mode === 'bolt');
+        else if (w.spec.mode === 'bolt' && w.cooldown > 0 && w.cycleTotal > 0.5) this.model.setAction('bolt', w.cyclePhase, true);
+        else this.model.setAction('none', 0, false);
+      }
       if (++this.animFrame % every === 0) {
         this.model.animate(this.animAcc, this.vault ? 1.2 : Math.hypot(this.vel.x, this.vel.z), this.vault ? 'crouch' : this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
         this.animAcc = 0;
@@ -764,7 +790,19 @@ export class Soldier implements Combatant {
     const e = this.eyeHeight;
     const fwd = this.forwardFlat();
     const right = new Vector3(-fwd.z, 0, fwd.x);
-    const spheres: [number, number, number, number, BodyZone][] = [
+    const prone = this.stance === 'prone';
+    // Prone: measured from the prone_idle pose (head at the front, over the eye; legs trailing behind).
+    const spheres: [number, number, number, number, BodyZone][] = prone ? [
+      [0, 0.38, 0.26, 0.13, 'head'],
+      [0, 0.21, -0.06, 0.2, 'torso'],
+      [0, 0.18, -0.38, 0.2, 'torso'],
+      [-0.1, 0.13, -0.62, 0.13, 'leg'],
+      [0.1, 0.13, -0.62, 0.13, 'leg'],
+      [-0.1, 0.13, -0.86, 0.12, 'leg'],
+      [0.1, 0.13, -0.86, 0.12, 'leg'],
+      [-0.1, 0.13, -1.1, 0.11, 'leg'],
+      [0.1, 0.13, -1.1, 0.11, 'leg'],
+    ] : [
       [0, e + 0.05, 0, 0.13, 'head'],
       [0, e - 0.36, 0, 0.23, 'torso'],
       [0, e - 0.66, 0, 0.21, 'torso'],
@@ -775,8 +813,8 @@ export class Soldier implements Combatant {
     ];
     let best: EntityHit | null = null;
     const c = new Vector3();
-    for (const [lx, ly, , r, zone] of spheres) {
-      c.set(this.pos.x, this.pos.y + ly, this.pos.z).addScaledVector(right, lx);
+    for (const [lx, ly, lf, r, zone] of spheres) {
+      c.set(this.pos.x, this.pos.y + ly, this.pos.z).addScaledVector(right, lx).addScaledVector(fwd, lf);
       const oc = origin.clone().sub(c);
       const b = oc.dot(dir);
       const cc = oc.lengthSq() - r * r;

@@ -23,10 +23,11 @@ import { AAGun } from '../entities/aaGun';
 import type { Runway } from '../sim/autopilot';
 import { compassHeadingDeg } from '../core/math';
 import { ProjectileSystem } from '../entities/projectiles';
+import { RiggedSoldier } from '../entities/riggedSoldier';
 import { Soldier } from '../entities/soldier';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
-import { buildBzura, buildCountryside, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps';
+import { buildBzura, buildCountryside, buildKock, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps/index';
 import { World } from '../world/world';
 import { SupplyCrate } from '../entities/crate';
 import { NetSync } from './netSync';
@@ -39,6 +40,17 @@ import { ConvoyAI } from '../ai/convoyAI';
 import { BZURA, WESTERPLATTE, Vec2 } from '../sim/terrain';
 import { ScenarioDef, SpawnDef } from './scenarios';
 import { EventDirector, eventsFor } from './events';
+import { Builder } from '../world/builder';
+import { buildingAsset, buildingIds } from '../world/models';
+
+/** Dev check of the authored building kit: `?kit=1` in the page URL (docs/ASSET_PIPELINE.md). */
+function kitRequested(): boolean {
+  try {
+    return typeof location !== 'undefined' && new URLSearchParams(location.search).get('kit') === '1';
+  } catch {
+    return false;
+  }
+}
 
 export interface KillEvent {
   time: number;
@@ -174,8 +186,9 @@ export class Battle implements BattleContext {
     this.grenades = new GrenadeSystem(this.world.scene);
     this.debris = new DebrisSystem(this.world.scene, this.effects, this.world.heightAt, this.world.terrain.waterLevel);
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
-      : scenario.map === 'warsaw' ? buildWarsaw(this.world) : buildCountryside(this.world);
+      : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
+    if (kitRequested()) this.placeKitRow();
     this.mission = new Mission({ attacker: scenario.attacker, timeLimitS: scenario.timeLimitS, tickets: { ...scenario.tickets }, sequential: true });
     for (const z of scenario.zones) this.mission.addCapture(z, opponent(scenario.attacker));
     if (scenario.mode === 'aircraft') {
@@ -276,10 +289,92 @@ export class Battle implements BattleContext {
   // ------------------------------------------------------------------------------------------
   // Spawning
   // ------------------------------------------------------------------------------------------
+  /** ?kit=1: the authored buildings placed for checking (centre, yaw, floor level). */
+  readonly kitRow: { id: string; x: number; z: number; yaw: number; floorY: number }[] = [];
+
+  /**
+   * Dev check (?kit=1): every loaded authored building in a row 30 m from the first spawn, 25 m apart,
+   * fronts toward the spawn, on the flattest free side. It uses its own Builder after the map is built
+   * (the map code stays untouched): the buildings' colliders, doorways and cover points join the world,
+   * grass is cleared under them and the navigation grids are rebuilt so AI can path through the doors.
+   * Floors sit at the highest terrain point under each footprint (+5 cm): no terrain shows inside and the
+   * plinth and steps reach 0.6 m down.
+   */
+  private placeKitRow(): void {
+    const ids = buildingIds();
+    const sp = this.scenario.spawns[0];
+    if (!ids.length || !sp) return;
+    const w = this.world, col = w.col;
+    const step = 25, span = (ids.length - 1) * step;
+    let best = { ox: sp.x, oz: sp.z + 30, ax: 1, az: 0, score: Infinity };
+    for (const [dx, dz, dist] of [[0, 1, 30], [0, -1, 30], [1, 0, 30], [-1, 0, 30], [0, 1, 50], [0, -1, 50], [1, 0, 50], [-1, 0, 50]]) {
+      const ox = sp.x + dx * dist, oz = sp.z + dz * dist, ax = -dz, az = dx;
+      let score = dist * 0.2;
+      for (let i = 0; i < ids.length; i++) {
+        const cx = ox + ax * (i * step - span / 2), cz = oz + az * (i * step - span / 2);
+        const a = buildingAsset(ids[i]);
+        const g0 = col.heightAt(cx, cz);
+        if (a && col.overlapsFootprint(cx, cz, a.half.x + 1, a.half.z + 1, Math.atan2(dx, dz), g0 - 1, g0 + 12)) score += 60;
+        let lo = Infinity, hi = -Infinity;
+        for (let u = -8; u <= 8; u += 4) {
+          for (let v = -8; v <= 8; v += 4) {
+            const h = col.heightAt(cx + u, cz + v);
+            lo = Math.min(lo, h);
+            hi = Math.max(hi, h);
+            if (w.nav && !w.nav.isFree(cx + u, cz + v)) score += 5;
+            if (h < w.terrain.waterLevel + 0.5) score += 100;
+          }
+        }
+        score += (hi - lo) * 10;
+      }
+      if (score < best.score) best = { ox, oz, ax, az, score };
+    }
+    const b = new Builder(w.scene, col, 1939);
+    for (let i = 0; i < ids.length; i++) {
+      const a = buildingAsset(ids[i]);
+      if (!a) continue;
+      const x = best.ox + best.ax * (i * step - span / 2), z = best.oz + best.az * (i * step - span / 2);
+      const yaw = Math.atan2(sp.x - best.ox, sp.z - best.oz); // the building's front (+Z) faces the spawn
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      let g = -Infinity;
+      for (let u = -1; u <= 1; u += 0.25) {
+        for (let v = -1; v <= 1; v += 0.25) {
+          const lx = u * a.half.x, lz = v * a.half.z;
+          g = Math.max(g, col.heightAt(x + lx * c + lz * s, z - lx * s + lz * c));
+        }
+      }
+      b.building(ids[i], x, z, yaw, g + 0.05);
+      this.kitRow.push({ id: ids[i], x, z, yaw, floorY: g + 0.05 });
+      // grass would grow through the floors: hand its weight to bare earth under the footprint
+      const wf = w.weights;
+      if (wf) {
+        const t = w.terrain, cell = col.cell, r = Math.hypot(a.half.x, a.half.z) + cell;
+        for (let j = Math.floor((z - r - t.minZ) / cell); j <= Math.ceil((z + r - t.minZ) / cell); j++) {
+          for (let k = Math.floor((x - r - t.minX) / cell); k <= Math.ceil((x + r - t.minX) / cell); k++) {
+            if (k < 0 || j < 0 || k >= col.cols || j >= col.rows) continue;
+            const px = t.minX + k * cell - x, pz = t.minZ + j * cell - z;
+            if (Math.abs(px * c - pz * s) > a.half.x + cell * 0.6 || Math.abs(px * s + pz * c) > a.half.z + cell * 0.6) continue;
+            const o = (j * col.cols + k) * 8;
+            wf.data[o + 4] = Math.min(255, wf.data[o + 4] + wf.data[o] + wf.data[o + 1] + wf.data[o + 2]);
+            wf.data[o] = wf.data[o + 1] = wf.data[o + 2] = 0;
+          }
+        }
+      }
+    }
+    b.finish();
+    w.cover.push(...b.cover);
+    w.doorways.push(...b.doorways);
+    w.footprints.push(...b.footprints);
+    const n = w.nav;
+    if (n) w.buildNav(n.cell, 0.45, { minX: n.minX, maxX: n.minX + n.cols * n.cell, minZ: n.minZ, maxZ: n.minZ + n.rows * n.cell });
+    if (w.navVehicle) w.buildVehicleNav(w.navVehicle.cell, 2.2);
+    console.info('[kit]', this.kitRow.map((k) => `${k.id} @ ${k.x.toFixed(1)}, ${k.z.toFixed(1)} floor ${k.floorY.toFixed(2)}`).join('; '));
+  }
+
   /** Builds spawn points from the scenario and places a supply crate at those that have one. */
   private setupSpawns(): void {
     for (const def of this.scenario.spawns) {
-      const free = this.world.nav?.nearestFree(def.x, def.z, 14) ?? { x: def.x, z: def.z };
+      const free = this.openGround(def.x, def.z);
       const pos = new Vector3(free.x, this.world.col.heightAt(free.x, free.z), free.z);
       this.spawns.push({ def, pos });
       if (!def.crate) continue;
@@ -287,7 +382,8 @@ export class Battle implements BattleContext {
       for (let k = 0; k < 8; k++) {
         const a = k * 0.785 + 0.4;
         const cx = pos.x + Math.cos(a) * 4, cz = pos.z + Math.sin(a) * 4;
-        const ok = this.world.nav ? this.world.nav.isFree(cx, cz) && this.world.nav.isFree(cx + 0.8, cz) && this.world.nav.isFree(cx - 0.8, cz) : true;
+        const ok = (this.world.nav ? this.world.nav.isFree(cx, cz) && this.world.nav.isFree(cx + 0.8, cz) && this.world.nav.isFree(cx - 0.8, cz) : true)
+          && !this.world.insideBuilding(cx, cz, 0.5);
         if (!ok) continue;
         // Stencilled front (+Z local) faces the spawn point.
         const c = new SupplyCrate(def.faction, new Vector3(cx, this.world.col.heightAt(cx, cz), cz), Math.atan2(-Math.cos(a), -Math.sin(a)), def.name, this.world.col, def.kind === 'base' || def.kind === 'staging' || def.kind === 'airfield');
@@ -296,6 +392,34 @@ export class Battle implements BattleContext {
         break;
       }
     }
+  }
+
+  /**
+   * The nearest walkable point to (x, z) in the open, not in a building and with room round it for the
+   * soldiers scattered on spawning. Spawns are defined by coordinates in the scenarios while the maps' kit
+   * buildings can change (a house can now stand where a spawn was), so they are placed here, not trusted.
+   */
+  private openGround(x: number, z: number): { x: number; z: number } {
+    const w = this.world, nav = w.nav;
+    const crowd = (px: number, pz: number): number => {
+      let n = 0;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) if (w.insideBuilding(px + i * 4, pz + j * 4, 0.4)) n++;
+      return n;
+    };
+    const ok = (px: number, pz: number, maxCrowd: number): boolean =>
+      (!nav || nav.isFree(px, pz)) && !w.insideBuilding(px, pz, 1.5) && crowd(px, pz) <= maxCrowd && w.heightAt(px, pz) > w.terrain.waterLevel + 0.3;
+    const start = nav?.nearestFree(x, z, 14) ?? { x, z };
+    if (ok(start.x, start.z, 2)) return start;
+    for (const maxCrowd of [2, 4]) {
+      for (let r = 2; r <= 40; r += 2) {
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+          if (ok(px, pz, maxCrowd)) return { x: px, z: pz };
+        }
+      }
+    }
+    return start;
   }
 
   /** Current owner of a capture zone (Faction.None while neutral), or null if no such zone. */
@@ -349,8 +473,14 @@ export class Battle implements BattleContext {
       const pts = this.layout.spawns[f];
       base = pts[this.rng.int(0, pts.length - 1)];
     }
-    const x = base.x + this.rng.range(-6, 6), z = base.z + this.rng.range(-6, 6);
-    const free = this.world.nav?.nearestFree(x, z, 10) ?? { x, z };
+    // Scatter round the spawn, but never into a building: enterable houses are walkable inside, and AI
+    // soldiers cannot path out of their rooms on the 2 m navigation grid.
+    let free = { x: base.x, z: base.z };
+    for (let tries = 0; tries < 16; tries++) {
+      const x = base.x + this.rng.range(-6, 6), z = base.z + this.rng.range(-6, 6);
+      free = this.world.nav?.nearestFree(x, z, 10) ?? { x, z };
+      if (!this.world.insideBuilding(free.x, free.z, 0.4)) break;
+    }
     return new Vector3(free.x, this.world.col.heightAt(free.x, free.z), free.z);
   }
 
@@ -510,6 +640,13 @@ export class Battle implements BattleContext {
         s.lod = ai.lod;
         // Only soldiers close to the player cast shadows (beyond ~60 m they are a few pixels).
         s.castShadows(d < 60);
+      }
+      // Mesh detail by distance from the camera (every soldier, players and puppets included).
+      const cam = audio.listenerPos;
+      for (const s of this.soldiers) {
+        if (s.isPlayer || !(s.model instanceof RiggedSoldier)) continue;
+        const d = Math.hypot(s.pos.x - cam.x, s.pos.z - cam.z);
+        s.model.setDetail(d < 25 ? 0 : d < 80 ? 1 : 2);
       }
     }
   }

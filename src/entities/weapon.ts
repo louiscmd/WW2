@@ -12,6 +12,9 @@ export class WeaponState {
   reserve: number;
   cooldown = 0;
   reloadTimer = 0;
+  /** Length of the reload in progress and of the current firing cycle (for the third-person hand motions). */
+  reloadTotal = 0;
+  cycleTotal = 0;
   /** Seconds since the last shot (for procedural animation). */
   sinceShot = 99;
   /** Elevation (rad) of the bore relative to the sight line, zeroed at 300 m (100 m for pistols/SMGs). */
@@ -36,6 +39,16 @@ export class WeaponState {
     return this.reloadTimer > 0;
   }
 
+  /** 0..1 through the reload in progress (0 when not reloading). */
+  get reloadPhase(): number {
+    return this.reloading && this.reloadTotal > 0 ? 1 - this.reloadTimer / this.reloadTotal : 0;
+  }
+
+  /** 0..1 through the cycle after a shot (1 when ready). */
+  get cyclePhase(): number {
+    return this.cooldown > 0 && this.cycleTotal > 0 ? 1 - this.cooldown / this.cycleTotal : 1;
+  }
+
   get reloadProgress(): number {
     return this.reloading ? 1 - this.reloadTimer / this.spec.reloadS : 1;
   }
@@ -49,6 +62,7 @@ export class WeaponState {
     if (!this.canFire()) return false;
     this.ammo--;
     this.cooldown = fireInterval(this.spec);
+    this.cycleTotal = this.cooldown;
     this.sinceShot = 0;
     return true;
   }
@@ -58,6 +72,7 @@ export class WeaponState {
     // Bolt actions with stripper clips reload faster when partly loaded.
     const frac = this.spec.mode === 'bolt' ? 0.45 + 0.55 * (1 - this.ammo / this.spec.magazine) : 1;
     this.reloadTimer = this.spec.reloadS * frac;
+    this.reloadTotal = this.reloadTimer;
     return true;
   }
 

@@ -1,0 +1,318 @@
+# Map completion status
+
+_Phase 1 audit: 28 November 2026, on the Windows PC (Blender 5.3, Chrome-based test browser).
+Numbers below were measured by loading every Infantry Mode battle in the game, not read from the code._
+
+Statuses: **Not Started** (no map), **Blockout** (terrain and placeholder shapes), **In Progress** (playable but below the
+quality standard), **Playable** (meets the gameplay half of the standard, visuals still below), **Production Complete**
+(passes the whole acceptance test at the end of this file, including a full play-through).
+
+**Nothing is Production Complete yet.** No map passes the building standard, because the building kit itself does not
+exist yet (see "Findings that affect every map").
+
+## Summary
+
+| # | Story Mode battle | Year | Infantry map | Status | Main blockers |
+|---|---|---|---|---|---|
+| 1 | Invasion of Poland | 1939 | The Railway Town (countryside map) | In Progress | No cover at all, no vehicles, German base 500 m out in open fields, solid-box houses |
+| 1 | (Invasion of Poland) | 1939 | Warsaw Barricades (warsaw map) | In Progress | Solid-box tenements, barracks area unfinished, Polish main base 950 m from the first objective |
+| 1 | (Invasion of Poland) | 1939 | Last Resistance (own Kock map since 28 Nov) | In Progress | First version of the Kock map built and loaded in game; buildings procedural until the kit cottages and barn exist; no kit church; not play-tested to the end |
+| 2 | Battle of Westerplatte | 1939 | Westerplatte | In Progress | Best map, but houses are solid, no motor pools, Polish HQ 700 m of open ground from the gate |
+| 3 | Battle of the Bzura | 1939 | Bzura: Across the River | In Progress | 26 buildings, no vehicles, Polish staging 990 m from the bridge with nothing on the way |
+| 4 | Winter War | 1939 | none | Not Started | Needs Finnish and Soviet soldiers, weapons and vehicles first |
+| 5 | Battle of France | 1940 | none | Not Started | French and British content |
+| 6 | Dunkirk | 1940 | none | Not Started | French and British content |
+| 7 | Battles of Narvik | 1940 | none | Not Started | Norwegian, French, British content; Polish Highland Brigade (1940 kit) |
+| 8 | Battle of Britain (airfield defence) | 1940 | none | Not Started | British content, airfield set |
+| 9 | Operation Barbarossa | 1941 | none | Not Started | Soviet content, 1941 German kit |
+| 10 | Siege of Leningrad | 1941 | none | Not Started | Soviet content, winter city set |
+| 11 | Battle of Moscow | 1941 | none | Not Started | Soviet content, winter forest set |
+| 12 | Pearl Harbor (base defence) | 1941 | none | Not Started | US and Japanese content, naval base set |
+| 13 | Battle of Stalingrad | 1942 | none | Not Started | Soviet content, ruined industrial city set |
+| 14 | Second Battle of El Alamein | 1942 | none | Not Started | British, German (tropical), Italian content, desert set |
+| 15 | Battle of Midway (atoll defence) | 1942 | none | Not Started | US and Japanese content, atoll set |
+| 16 | Guadalcanal | 1942 | none | Not Started | US and Japanese content, jungle set |
+| 17 | Battle of Kursk | 1943 | none | Not Started | Soviet content, steppe and field fortifications |
+| 18 | Invasion of Sicily | 1943 | none | Not Started | US, British, Canadian, Italian, German content, Sicilian town set |
+| 19 | Monte Cassino | 1944 | none | Not Started | US, British, French, Polish II Corps (British kit), German content, mountain ruins |
+| 20 | D-Day | 1944 | none | Not Started | US, British, Canadian, German 1944 content, Normandy coast and bocage |
+| 21 | Operation Bagration | 1944 | none | Not Started | Soviet and German 1944 content, Byelorussian forest and villages |
+| 22 | Warsaw Uprising | 1944 | none (the 1939 Warsaw map is not the 1944 city) | Not Started | Home Army kit (mixed, captured German), ruined Warsaw set |
+| 23 | Market Garden | 1944 | none | Not Started | British airborne, US airborne, Polish paratroopers, Dutch town and polder set |
+| 24 | Battle of the Bulge | 1944 | none | Not Started | US and German 1944 winter content, Ardennes set |
+| 25 | Battle of Berlin | 1945 | none | Not Started | Soviet, 1st Polish Army (Soviet-pattern kit), German 1945 content, city ruins |
+| 26 | Iwo Jima | 1945 | none | Not Started | US Marines and Japanese content, volcanic island with bunkers and tunnels |
+| 27 | Okinawa | 1945 | none | Not Started | US and Japanese content, Okinawan villages, ridges and tombs |
+
+The battle library has 27 battles; 3 are playable now (Poland, Westerplatte, Bzura), covered by 5 Infantry Mode maps.
+The other 24 also need nine nations' soldiers, weapons and vehicles, which do not exist yet: today only Polish and
+German infantry, small arms, vehicles and tanks are in the game. **That is the real critical path for battles 4-27, more
+than the terrain.**
+
+## Measured audit of the existing Infantry Mode maps
+
+"Gap" = metres along the line from a main base to the first objective with no building or cover point within about 30 m.
+"Cost" = draw calls and triangles rendered from the first spawn, looking at the first objective (scene at full quality).
+
+| Map | Buildings | Cover points | Vehicles at start | Main-base gap | Cost |
+|---|---|---|---|---|---|
+| Westerplatte | 26 | 377 | 5 | Polish HQ: 700 of 766 m. German base: 150 of 267 m | 1344 calls, 1.92 M tris |
+| The Railway Town | 408 | **0** | **0** | Polish yard: 350 of 605 m. German fields: **425 of 504 m** | 1124 calls, 2.15 M tris |
+| Bzura: Across the River | 26 | 57 | **0** | German village HQ: 200 of 523 m. Polish staging: 992 m to the bridge | 861 calls, 1.42 M tris |
+| Warsaw Barricades | 710 | 715 | 4 | Polish centre: 0 of 952 m (dense, but 952 m is a long walk). German allotments: 0 of 335 m | 1550 calls, 1.75 M tris |
+| Last Resistance | 26 | 57 | 4 | German north: **950 of 982 m**. Polish HQ: 200 of 533 m | 923 calls, 1.45 M tris |
+
+Per spawn point (distance to the first objective, buildings within 60 m, cover points within 40 m, vehicles within 80 m):
+
+- **Westerplatte:** pl_hq 766 m / 3 / 0 / 1; pl_barracks 570 / 1 / 20 / 0; pl_wart2 783 / 1 / 10 / 0; pl_fort 652 / 1 / 52 / 0; pl_wart4 287 / 1 / 11 / 0; pl_wart1 261 / 1 / 9 / 0; de_base 267 / 0 / 0 / 4; de_gate 56 / 0 / 20 / 0; de_wart1 224 / 1 / 32 / 0.
+- **The Railway Town:** pl_yard 605 / 0 / 0 / 0; pl_church 244 / 8 / 0 / 0; pl_west 64 / 8 / 0 / 0; de_fields 504 / 0 / 0 / 0; de_west 95 / 2 / 0 / 0.
+- **Bzura: Across the River:** pl_staging 992 / 0 / 0 / 0; pl_wood 528 / 0 / 0 / 0; pl_bridge 28 / 0 / 10 / 0; de_village 523 / 0 / 0 / 0; de_manor 442 / 1 / 0 / 0.
+- **Warsaw Barricades:** pl_city 952 / 8 / 0 / 2; pl_depot 757 / 8 / 3 / 0; pl_square 472 / 3 / 5 / 0; pl_barricade 40 / 9 / 2 / 0; de_west 335 / 2 / 0 / 2; de_barricade 50 / 8 / 2 / 0; de_square 361 / 8 / 2 / 0.
+- **Last Resistance:** pl_hq 533 / 0 / 0 / 2; pl_village 277 / 9 / 0 / 0; pl_manor 468 / 1 / 0 / 0; pl_bridge 43 / 0 / 10 / 0; de_north 982 / 0 / 0 / 2; de_wood 520 / 0 / 0 / 0; de_bridge 81 / 0 / 0 / 0.
+
+No spawn point on any map has a motor pool in Infantry Mode (`vehicles` on a spawn); the transport choice on the deploy
+screen is the only way to get a vehicle, and it is not offered at forward spawns for anything but bicycles and motorcycles.
+
+## Findings that affect every map
+
+1. **Buildings are solid boxes.** `Builder.house` and `Builder.tenement` are one collision box each with flat dark quads for
+   windows and doors: no interiors, no doors, no window openings, no stairs, no upper floors, no thickness to the walls.
+   Only Westerplatte's concrete blockhouses are hollow. This is the main reason maps read as placeholders. It cannot be fixed
+   map by map: it needs a modular building kit (Blender-modelled walls with real openings, floors, stairs, roofs, damage
+   variants), with collision and navigation that understand interiors and floors.
+2. **No damage states.** Ruins are separate static models; nothing changes when a building is shelled.
+3. **One house shape everywhere.** The same gabled box (and the same tenement) is used in villages, towns and Warsaw.
+4. **No weather.** Every map has a fixed atmosphere preset (sun, fog density). No rain, snow, wet surfaces, wind, dust or
+   cloud changes; snow maps (Winter War, Moscow, Bulge, Leningrad) need a snow terrain and weather system first.
+5. **Infantry:** no prone stance or crawling, no stairs, no doors to open. Vaulting and climbing exist.
+6. **Vehicles leave no tracks** (no track or tyre marks, no mud or snow deformation).
+7. **Performance:** 860-1550 draw calls and 1.4-2.1 million triangles per view on every map, before any detail is added.
+   A browser game should stay under about 500 calls and 1 million triangles for steady frame rates on mid-range PCs.
+   Every new asset needs LODs and instancing; the existing merged-bucket approach does not cull per building.
+   Frame rate on this PC is still unmeasured in a visible browser window (the test pane is throttled in the background).
+8. **Historical accuracy problems already in the game:** Last Resistance (Kock, 2-5 October 1939) is played on the Bzura
+   map; the Railway Town and the countryside are generic, not a named place.
+
+## Quality standard (Phase 2)
+
+Every Infantry Mode map has to meet all of these before it can be called Production Complete. Westerplatte is the
+reference for fortifications and historical identity; it does not yet meet the building, spawn or vehicle rules.
+
+**Spawns.** Every spawn sits inside something with a reason to be there (barracks yard, farm, trench line, depot, ruined
+block, forest camp), with at least 3 structures and 10 cover points within 60 m. Main bases are at most 350 m from the
+first objective they feed, forward spawns at most 150 m. No stretch longer than 100 m on the direct route without
+buildings, cover, a hedge, a ditch or a tree line within 30 m.
+
+**Transport.** Every main base and staging area has a motor pool of 3-6 parked, enterable vehicles of the right nation and
+year, parked off the spawn area on hard standing, not overlapping anything; forward spawns get light vehicles where the
+terrain allows. Every vehicle has working seats, driving and collision.
+
+**Buildings.** Built from the building kit for the region and period. Real window and door openings, wall thickness, roof
+structure, chimneys, eaves. Buildings that matter to an objective are enterable, with at least the ground floor furnished
+and, for two-storey buildings, stairs and firing positions upstairs. Each map uses at least 4 distinct building types, and
+no identical building is visible twice from one spot. Collision and navigation match the visible geometry.
+
+**Routes and cover.** At least 3 routes between consecutive objectives (an exposed fast one, a covered one, a flank). Cover
+is placed where soldiers would put it: fortifications face the approach they defend, rubble and wrecks follow the fighting.
+
+**Environment.** Terrain transitions through scrub, hedges, field edges and tracks; no straight forest walls next to
+towns. Roads connect to something at both ends. Props only where they tell part of the story.
+
+**History.** A reference sheet per map (in this file): place, date, season, units, architecture, vegetation, vehicles and
+weapons, with sources. Nothing on the map that was not there in that place and year.
+
+**Performance.** At full quality, under 700 draw calls and 1.5 M triangles from any spawn, with LODs on every building and
+vehicle. Measured with the in-game FPS counter in a visible window.
+
+**Acceptance test.** The whole playable area walked; every spawn used; every route travelled on foot and by vehicle; every
+enterable building entered; AI watched attacking and defending each objective; one full match played to the debrief.
+
+## Production order
+
+1. **Building kit, Poland 1939** (Blender): Polish village cottage (wood and brick), manor house, small-town house,
+   Warsaw tenement (kamienica) with courtyard gateway, barracks block, railway station, church, barn and outbuildings,
+   with interior, damaged and ruined variants; new collision and navigation for floors and stairs.
+2. **Warsaw Barricades** rebuilt with the kit (barracks, streets, courtyards, routes), then **The Railway Town**,
+   **Bzura**, **Westerplatte** (polish pass), and **Last Resistance** moved to its own map of Kock.
+3. Nation packs (soldiers, weapons, vehicles, tanks) in the order the battles need them: Finland and the Soviet Union
+   (Winter War), then France and Britain (1940), and so on.
+4. Battles 4-27 in historical order, each finished before the next starts.
+
+
+## Historical reference sheets
+
+Written before the environments are finalised (quality standard: "nothing on the map that was not there in that place
+and year"). Sources are standard histories of the September Campaign (e.g. the Polish official history *Polskie Sily
+Zbrojne w drugiej wojnie swiatowej*, vol. I; Steven Zaloga, *Poland 1939*), period photographs of the places, and the
+Westerplatte museum's site plans.
+
+### Westerplatte (1-7 September 1939)
+- **Place:** the Military Transit Depot (Wojskowa Skladnica Tranzytowa) on the Westerplatte peninsula at the mouth of
+  the port canal, Free City of Danzig. Pine and mixed woods with clearings, sandy soil, the canal to the west with the
+  Nowy Port quays opposite, the Baltic shore to the north and east, a brick wall with the railway gate on the land side.
+- **Defenders:** about 210 Polish soldiers (Maj. Henryk Sucharski, Capt. Franciszek Dabrowski). Concrete guardhouses
+  (wartownie), the reinforced-concrete barracks, the power station, field positions and trenches in the woods, the old
+  Prussian fort ruins. Weapons: wz. 29 rifles, rkm wz. 28 and ckm wz. 30 machine guns, a 75 mm field gun wz. 02/26, two
+  37 mm Bofors anti-tank guns, mortars. Transport: almost none (a lorry, bicycles).
+- **Attackers:** the battleship *Schleswig-Holstein* (opened fire at 04:45-04:48 on 1 September), the Kriegsmarine's
+  Marine-Stosstrupp-Kompanie, SS-Heimwehr Danzig and Danzig police; Ju 87 dive bombers on 2 September.
+- **Season and light:** late summer, dawn attack, dry weather.
+- **Known inaccuracies on the map:** the barracks is drawn as a pitched-roof two-storey block; the real one was a
+  reinforced-concrete building. Building proportions are approximate.
+
+### The Railway Town (Invasion of Poland, 1 September 1939)
+- **Place:** fictional small market town near the western border (types found in Greater Poland and Silesia): a
+  cobbled market square (rynek) with a brick church, one- and two-storey plastered houses with tiled roofs, a brick PKP
+  station with a goods yard, strip fields (szachownica pol) round the town, roadside shrines, telegraph lines along the
+  road. Harvest is in: golden stubble, ploughed strips, potatoes still in the ground.
+- **Forces:** Polish infantry company of a border division against a German infantry battalion with light motor
+  transport (Opel Blitz, BMW R 12 sidecar combinations, Horch staff cars) and Ju 87 support.
+- **Season and light:** dawn, clear and dry (the famously dry September of 1939).
+
+### Bzura: Across the River (9-22 September 1939)
+- **Place:** fictional crossing of the Bzura in the flat river valley west of Warsaw: water meadows with willows on the
+  drainage ditches, Mazovian villages of log or brick cottages with thatched or tiled roofs, a manor house (dwor) in its
+  park, barns and haystacks.
+- **Forces:** Polish Armies Poznan and Pomorze counter-attacking into the flank of the German 8th Army (30th Infantry
+  Division); Polish armour on the Bzura was mostly TK/TKS tankettes and some 7TP and Vickers tanks.
+- **Known inaccuracies:** the 7TP light tank battalions served mainly with Army Prusy; their presence at this crossing
+  is plausible but not documented for this (fictional) place.
+
+### Warsaw Barricades (8-28 September 1939)
+- **Place:** fictional streets inspired by the western districts Wola and Ochota: perimeter blocks of four- and
+  five-storey tenements (kamienice) with plastered eclectic facades, courtyards with their shrines, an avenue with tram
+  tracks and overhead wires (red and cream trams), chestnut trees, cast-iron lamps, advertising columns, allotment
+  gardens on the western edge, the railway embankment, a tram depot, an army garrison compound.
+- **Forces:** Polish infantry and the city's defence battalions behind barricades of overturned trams, paving setts
+  and steel obstacles, against the German 4th Panzer Division (attacks of 8-9 September beaten back with tank losses),
+  then infantry divisions; heavy shelling and bombing of the western districts.
+
+### Last Resistance (Kock, 2-5 October 1939)
+- **Place (historical):** around Kock in the Lublin region: gently rolling loess upland cut by gullies, strip fields,
+  street villages of timber cottages, brick churches on rises, forests. The fighting of 2-5 October went on round
+  villages such as Serokomla, Wola Gułowska and Krasnówka. **Since 28 November the battle has its own map** (`kock`):
+  a fictional street village modelled on them, not a reconstruction of one of them.
+- **Village form used:** an ulicówka: cottages gable-end to the street with the door to the yard (south), the barn
+  closing the yard at the back, sweep wells, woodpiles, orchards behind the barns, plots fenced from the road; a brick
+  church on the rise with a walled churchyard and old limes, the parish cemetery beside it (wooden crosses, a few
+  stone headstones, birches), wayside crosses at both ends of the village, a brick shrine at the church lane.
+- **German armour removed (28 Nov):** the mission gave the Germans a Panzer II and a Panzer I. As far as I know the
+  XIV Motorized Corps' divisions at Kock (13th and 29th Motorized) had no tank units of their own, only armoured cars
+  in their reconnaissance battalions, which the game does not have yet. In the AI test the two tanks drove 270 m
+  ahead of their infantry and killed 8 defenders in the first minute. Easy to put back (`extraTanks` in
+  `src/game/campaign.ts`) if wanted.
+- **Forces:** Independent Operational Group "Polesie" (Gen. Franciszek Kleeberg) against the German 13th and 29th
+  Motorized Divisions; the last battle of the campaign.
+
+## Work log, 28 November 2026 (day)
+
+- **The Railway Town rebuilt** (`src/world/maps/railwayTown.ts`): cobbled main street and market square with the church,
+  a street north to the station and goods yard (warehouses, wagons, loading ramp, water tower), side lanes, gardens with
+  fences and fruit trees; Polish defences at the west end (trench line, street barricade, wire, MG nests, foxholes);
+  between the German farmstead and the town hedgerows, a sunken lane, a roadside shrine and abandoned refugee carts give
+  covered routes; telegraph lines. Streets added to the terrain road network; the town's "urban" ground now covers only
+  the built-up area, so strip fields show round it. Buildings come from the Blender kit when loaded (procedural
+  fallback otherwise).
+  - German assembly area moved from the open field (504 m, 425 m of empty ground) to a farmstead **192 m** from the
+    first objective (50 m without cover). Polish base inside the goods yard. Parked, enterable motor pools at both bases.
+  - Cover points on the map: **0 → 399**. Vehicles: **0 → 9**.
+- **Bzura and Last Resistance:** Polish staging (and the German assembly area in Last Resistance) moved from 950 m out
+  to a farm **342 m** north of the bridge; the German headquarters to a farmyard behind the village (**367 m**). Willow
+  lines on the meadow ditches give covered routes; craters on the approaches; the village, barns and manor use the kit
+  when loaded; parked motor pools for both sides.
+- **Warsaw:** a real Polish garrison compound replaces the crate pile (two barracks blocks round a parade ground,
+  perimeter wall with a guarded gate, guardhouse, stores, motor pool); tenements and avenue buildings use the kit
+  kamienica, front to the street, when loaded; courtyards with shrines, pumps, sheds and trees; tram tracks and
+  overhead wires, chestnut trees, cast-iron lamps, advertising columns, a kiosk; rubble in the western streets, craters
+  on the avenue, abandoned carts, a burnt-out German tank in front of the barricade.
+- **Westerplatte:** the garrison's bicycles and lorry parked at the headquarters (the quickest way to the gate, 750 m).
+- **Terrain everywhere:** strip fields with a real September palette (stubble, ploughing, potato and beet rows, clover,
+  grass balks between strips) instead of one washed-out beige.
+- **Performance:** plain-colour map materials are batched by vertex colour (static map content: hundreds of batches →
+  about 5); terrain chunks at least 512 m (Warsaw: about 4 times fewer terrain draw calls); distant soldiers baked to a
+  single material. Draw calls from the first spawn: Westerplatte 1 344 → 891, Railway Town 1 124 → 893, Bzura 861 → 793,
+  Warsaw 1 550 → 1 019, Last Resistance 923 → 817 (measured with more soldiers on screen than in the morning audit).
+
+- **Last Resistance has its own map: Kock** (`src/world/maps/kock.ts`, terrain `kock` in `src/sim/terrain.ts`). It
+  replaces the Bzura valley, which was the wrong landscape.
+  - **North:** German assembly area at the forest edge (tents, field kitchen, fuel drums, mortar pits, map table,
+    parked lorry, car and motorcycle). Two loess gullies (sunken lanes, about 5 m deep, brush on the rims, cover points
+    along both walls) lead down toward the village.
+  - **North farms:** three farms where the lane comes out, one burnt down. Polish machine-gun nest covering the gully
+    mouth, six foxholes in an arc.
+  - **Main line:** a trench across the north end of the village with a cart barricade on the road, wire and a
+    flanking MG. Shell craters on the open slope and round the church.
+  - **Village:** 25 plots along the street (four burnt down to the stove and chimney), a pond with willows, the shop,
+    wayside crosses, a shrine and a telegraph line.
+  - **Church:** the church on its rise inside a brick churchyard wall (cover points behind the north and west walls),
+    the parish cemetery and the presbytery.
+  - **South:** the Polish group headquarters on a farm (baggage-train carts, field kitchen, ammunition, orchard, parked
+    lorries), and willows along the stream.
+  - **Objectives:** North farms, then Church and churchyard, then Village. Spawns: German assembly area (279 m from the
+    farms, mostly down the covered lane), a German forward spawn in the west gully, captured farms; Polish HQ (290 m
+    from the village along the street), village street, behind the church, north farms. **834 cover points.**
+  - Checked in game: loads for both sides, buildings face correctly, spawns and motor pools clear of buildings.
+  - **AI play-test (full 15 minutes, simulation stepped at 30 Hz, the player idle at the German base):** the Germans
+    came down the lane and took the North farms at about 4 min, then fought at the churchyard's north wall but did
+    not take it; the Poles held the church and village to the time limit with 12 of 70 tickets left (Germans 81 of
+    120). No soldiers stuck on the map. (The first run, with the two German tanks, was decided by the tanks.) Buildings are procedural until the kit cottage and barn models exist;
+    the church is the procedural one (no kit church planned yet).
+
+- **Map acceptance check** (`src/game/acceptance.ts`; in the browser `__game.checkAll()` or `__game.check()`): for
+  every infantry battle, spawns and objectives on land and not inside walls, a walking route from every spawn to
+  every objective (and that it reaches the objective), parked vehicles not inside anything or in the water, cover
+  points not inside solid objects, at least 50 cover points; it also reports the walking distance from each main base
+  to the first objective.
+  - First run: Westerplatte, Bzura and Kock passed; the Railway Town had 41 cover points inside objects (a cover line
+    drawn on the wrong side of the goods-yard ramp, fixed) and Warsaw 34 (doorway cover at row ends landing in the
+    building round the block corner). `Builder.finish()` now drops cover points inside solid objects on every map.
+  - **Now: all five battles pass** (Westerplatte 377 cover points, Railway Town 437, Bzura 196, Warsaw 713, Kock 833;
+    every spawn has a walking route to every objective).
+  - Walking distance from the main base to the first objective: Westerplatte German 269 m, Polish HQ 779 m (it has
+    forward spawns at the guardhouses); Railway Town German 207 m, Polish yard 505 m; Bzura German village 388 m;
+    Warsaw German 355 m, Polish city 992 m (the longest; defenders have spawns in the city blocks); Kock German 291 m.
+
+## Work log, 28 November 2026 (afternoon)
+
+- **Kit buildings now in every 1939 map** (all ten exist: town house, wooden and brick cottages, barn, kamienica,
+  barracks, manor, station, church, Westerplatte guardhouse). Several are still being reviewed and revised by the
+  workflow; the maps pick up each new export automatically.
+- **Railway Town market square fixed:** the rows of houses round the square stood back to front (yards to the
+  square) and the old church overlapped a house. The houses now front onto the square and the new brick church
+  stands on its south side with the tower facing the square.
+- **Church at Kock** (inside the walled churchyard, tower to the lane) and **guardhouses at Westerplatte** (Nos. 1-5:
+  reinforced-concrete posts disguised as houses) placed from the kit, with the old procedural ones as fallback.
+- **Spawns inside buildings (bug, fixed):** the Railway Town's church-square spawn ended up inside a new town house;
+  five defenders spawned in its back rooms and could not get out (the 2 m navigation grid cannot route through 0.9 m
+  inner doors). Warsaw had two more. Now every spawn is placed on open ground at battle start, soldiers are never
+  scattered into a building, and the acceptance check fails any spawn inside or crowded by buildings.
+- **Warsaw performance (bug, fixed):** with the kit kamienica in place the city carried 16.2 million triangles of
+  buildings. Tenements now use levels of detail (`src/world/lod.ts`): the authored model is drawn with GPU instancing
+  for buildings within 160 m of the camera, a light procedural stand-in beyond; each building swaps whole. Measured:
+  about 1.2 million triangles near the city centre (50 tenements in full) plus 0.13 million for the stand-ins, page
+  memory 397 MB to 227 MB. Not measured as frame rate (the PC was loaded by the asset agents).
+- **AI play-tests:** Railway Town (12 min, before the time-limit change): the German assault now takes the west end at
+  9.5 minutes (before the spawn fix it stalled outside it for the whole battle). The Battle Mode version now has 20
+  minutes; the story mission keeps 12 (the player defends there).
+- **Acceptance check** (`__game.checkAll()`): all five battles pass with all the kit buildings loaded.
+
+## Tank asset status
+
+| Tank | Model | Status |
+|---|---|---|
+| 7TP | Blender (`tools/blender/tanks/7tp.py`, kit `tank_lib.py`): riveted hull, raised engine deck, drum mantlet with 37 mm wz. 37 and coaxial MG, Vickers bogies with leaf springs, 103 instanced track links per side, 29.7k / 2.2k triangles | **In Progress: independent review says FIX.** Blocker: parts turned along the Y axis (gun barrel, MG sleeve, lamps, silencer) have inverted normals and the gun renders inside-out in the game. Major: front number plate half hidden by the glacis; the gun passes through the engine deck when the turret is reversed and depressed; a quarter of the triangles are on track belts the game never draws. The fix is queued in the workflow. |
+| Vickers E (47 mm) | Blender, Vickers Type B turret, 47 mm, 29.8k triangles | Built and checked by its builder in renders and in game; **not yet independently reviewed**; probably has the same inverted-normal parts (same kit) |
+| TKS tankette | Blender | Built and checked by its builder; not yet independently reviewed; same kit caveat |
+| Panzer I Ausf. B | Blender | Built and checked by its builder; not yet independently reviewed; same kit caveat |
+| Panzer II Ausf. C | Blender | Built and checked by its builder; not yet independently reviewed; same kit caveat |
+| Panzer III Ausf. E | Blender | Built and checked by its builder; not yet independently reviewed; same kit caveat |
+
+In the game (`src/entities/tank.ts`): the authored model replaces the boxes (turret and gun on their pivots, muzzle and MG
+points from the model, camouflage applied to the paint material), wheels, sprockets and idlers turn with the distance the
+hull actually moved (the sides differ when turning), track links run round the track path, low-detail meshes beyond 120 m.
+The procedural model remains the fallback.
+
+Physics and damage already model drive power, slopes, plate armour with angle, normalisation, overmatch and ricochet, module
+and crew damage, ammunition detonation and fire (`src/sim/armor.ts`, unit-tested). Missing: suspension, track and wheel
+loss as separate damage, visible damage on the model, track marks. The Blender pipeline (`tools/blender`, glTF export) works
+on this PC: verified with Blender 5.3 by rebuilding the soldier.

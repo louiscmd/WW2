@@ -15,8 +15,9 @@ import type { Room } from './online/room';
 import type { SupplyCrate } from './entities/crate';
 import { TacticalMap } from './ui/tacticalMap';
 import { account, configured, initAccount } from './online/account';
-import { loadModels, loadVehicleModels } from './world/models';
+import { buildingAsset, loadBuildingModels, loadModels, loadTankModels, loadVehicleModels } from './world/models';
 import { key } from './core/settings';
+import { checkBattle, CheckResult } from './game/acceptance';
 
 type State = 'menu' | 'deploy' | 'playing' | 'paused' | 'ended' | 'crate' | 'map';
 
@@ -115,10 +116,11 @@ class Game {
     window.setTimeout(async () => {
       await loadModels();
       await loadVehicleModels();
+      await Promise.all([loadTankModels(), loadBuildingModels()]);
       this.battle?.dispose();
       this.battle = new Battle(sc, this.renderer, room);
       this.faction = faction;
-      this.renderer.toneMappingExposure = sc.atmosphere.exposure;
+      this.renderer.toneMappingExposure = this.battle.world.atmosphere.exposure; // weather-adjusted
       this.player.reset();
       try {
         audio.init();
@@ -375,4 +377,25 @@ class Game {
 
 const game = new Game();
 // Debug/test hook (used by automated browser checks; harmless for players).
-(window as unknown as { __game: unknown }).__game = { game, SCENARIOS, allScenarios, Faction, audio };
+/** Map acceptance checks (src/game/acceptance.ts): the current battle, or every infantry battle in turn. */
+async function checkAll(ids?: string[]): Promise<CheckResult[]> {
+  const results: CheckResult[] = [];
+  const list = allScenarios().filter((sc) => sc.mode === 'infantry' && (!ids || ids.includes(sc.id)));
+  for (const sc of list) {
+    game.startMission(sc, sc.attacker);
+    const ready = (): boolean => game.state === 'deploy' && game.battle?.scenario.id === sc.id;
+    for (let i = 0; i < 600 && !ready(); i++) await new Promise((r) => setTimeout(r, 100));
+    if (ready() && game.battle) results.push(checkBattle(game.battle));
+    else results.push({ battle: sc.id, ok: false, issues: ['battle did not load within 60 s'], stats: {} });
+  }
+  return results;
+}
+(window as unknown as { __game: unknown }).__game = {
+  game, SCENARIOS, allScenarios, Faction, audio,
+  check: () => (game.battle ? checkBattle(game.battle) : null), checkAll,
+  /** Size and markers of a loaded kit building (for placing it in a map). */
+  kit: (id: string) => {
+    const a = buildingAsset(id);
+    return a && { half: a.half, doors: a.doors.map((d) => [d.x, d.z]), cover: a.cover.length, colliders: a.colliders.length };
+  },
+};

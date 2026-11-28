@@ -1,13 +1,15 @@
 // Builds static map content: every visual box can also register a collider, and static geometry is
 // merged per material so a whole map renders in a few dozen draw calls.
 import {
-  BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, Quaternion, Scene, Vector3,
+  BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Float32BufferAttribute, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Scene, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng } from '../core/math';
 import type { SurfaceMaterial } from '../sim/ballistics';
 import { mat, PALETTE } from './assets';
+import { buildingAsset } from './models';
 import { CollisionWorld } from './collision';
+import { InstancedBuildings, lodMaterial } from './lod';
 import type { TreeData, TreeKind } from './vegetation';
 
 export interface CoverPoint {
@@ -29,12 +31,17 @@ const _e = new Euler();
 
 export class Builder {
   readonly scene: Scene;
-  readonly col: CollisionWorld;
+  col: CollisionWorld;
   readonly rng: Rng;
   readonly cover: CoverPoint[] = [];
   /** Doorways (centre and outward normal) the navigation grid must keep open. */
   readonly doorways: { x: number; z: number; nx: number; nz: number }[] = [];
-  private readonly buckets = new Map<MeshStandardMaterial, BufferGeometry[]>();
+  private buckets = new Map<MeshStandardMaterial, BufferGeometry[]>();
+  /** Kit buildings with a light stand-in for distance (see lod.ts): placements per type, far geometry. */
+  private readonly lodNear = new Map<string, { x: number; z: number; world: Matrix4 }[]>();
+  private readonly lodFar = new Map<MeshStandardMaterial, BufferGeometry[]>();
+  /** Vertex-colour batch materials, shared by all merges of this builder. */
+  private readonly batchMats = new Map<string, MeshStandardMaterial>();
   readonly trees: TreeData[] = [];
   /** Building footprints for the tactical map: [x, z, w, d, yaw]. */
   readonly footprints: [number, number, number, number, number][] = [];
@@ -435,24 +442,250 @@ export class Builder {
     for (const hh of [0.5, 0.95]) this.add(new BoxGeometry(len, 0.08, 0.04), mat(PALETTE.wood), mx, g + hh, mz, yaw);
   }
 
+  /**
+   * Places an authored building (public/models/buildings/<id>.glb, see docs/ASSET_PIPELINE.md) at (x, z)
+   * turned by yaw: its meshes join this map's material batches, its COL_ boxes become colliders, its
+   * doors are kept open in the navigation grid and its window positions become cover points.
+   * The floor sits at the highest terrain point under the footprint, so no ground shows through the floors
+   * on a slope, but at most 0.55 m above the lowest point (the kit's plinth reaches 0.6 m down).
+   * Returns false if the model is not loaded (the caller can fall back to a procedural building).
+   */
+  building(id: string, x: number, z: number, yaw: number, floorY?: number, instanced = false): boolean {
+    const a = buildingAsset(id);
+    if (!a) return false;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const wx = (lx: number, lz: number): number => x + lx * c + lz * s;
+    const wz = (lx: number, lz: number): number => z - lx * s + lz * c;
+    const range = (): [number, number] => {
+      let lo = Infinity, hi = -Infinity;
+      for (let u = -1; u <= 1; u += 0.25) {
+        for (let v = -1; v <= 1; v += 0.25) {
+          const h = this.ground(wx(u * a.half.x, v * a.half.z), wz(u * a.half.x, v * a.half.z));
+          lo = Math.min(lo, h);
+          hi = Math.max(hi, h);
+        }
+      }
+      return [lo, hi];
+    };
+    let [lo, hi] = range();
+    if (floorY === undefined && hi - lo > 0.5) {
+      // On a slope steeper than the kit's 0.6 m plinth can hide, the house stands on a levelled terrace (as
+      // real houses on slopes do): the ground under it is cut and filled to the middle height, blended over
+      // 4 m round it. The floor then meets the ground at every door and no ground shows through the floors.
+      const level = (lo + hi) / 2, r = Math.hypot(a.half.x, a.half.z) + 0.5;
+      this.col.modifyHeight(x, z, r + 4, (old, d) => (d <= r ? level : old + (level - old) * (1 - (d - r) / 4)));
+      [lo, hi] = range();
+    }
+    // the floor sits on the highest ground under the footprint; the plinth reaches 0.6 m down
+    let g = hi + 0.03;
+    if (floorY !== undefined) g = floorY;
+    _q.setFromEuler(_e.set(0, yaw, 0, 'YXZ'));
+    const world = new Matrix4().compose(_p.set(x, g, z), _q, _s.set(1, 1, 1));
+    if (instanced) {
+      let list = this.lodNear.get(id);
+      if (!list) this.lodNear.set(id, (list = []));
+      list.push({ x, z, world });
+    }
+    for (const part of instanced ? [] : a.parts) {
+      const geom = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
+      geom.applyMatrix4(new Matrix4().multiplyMatrices(world, part.matrix));
+      let list = this.buckets.get(part.material);
+      if (!list) this.buckets.set(part.material, (list = []));
+      list.push(geom);
+    }
+    const SURF: SurfaceMaterial[] = ['earth', 'sand', 'sandbag', 'wood', 'brick', 'concrete', 'steel', 'glass'];
+    for (const k of a.colliders) {
+      const surf = SURF.includes(k.surface as SurfaceMaterial) ? (k.surface as SurfaceMaterial) : 'brick';
+      this.col.addBox(wx(k.c.x, k.c.z), g + k.c.y, wz(k.c.x, k.c.z), k.h.x, k.h.y, k.h.z, yaw + k.yaw, surf, true, surf !== 'glass');
+    }
+    const outward = (p: Vector3): [number, number] => {
+      const ax = Math.abs(p.x) / Math.max(0.1, a.half.x) > Math.abs(p.z) / Math.max(0.1, a.half.z);
+      const nlx = ax ? Math.sign(p.x) : 0, nlz = ax ? 0 : Math.sign(p.z);
+      return [nlx * c + nlz * s, -nlx * s + nlz * c];
+    };
+    for (const d of a.doors) {
+      const [nx, nz] = outward(d);
+      this.doorways.push({ x: wx(d.x, d.z), z: wz(d.x, d.z), nx, nz });
+    }
+    // A firing position (COVER_, at floor level inside a window or loophole) faces the side where the
+    // building's own wall is solid at knee height but open at eye height: that is its window. The position
+    // in the footprint is only a fallback (porches and eaves make the footprint misleading).
+    const solidAt = (qx: number, qy: number, qz: number): boolean => a.colliders.some((k) => {
+      const kc = Math.cos(k.yaw), ks = Math.sin(k.yaw), px = qx - k.c.x, pz = qz - k.c.z;
+      return Math.abs(qy - k.c.y) <= k.h.y && Math.abs(px * kc - pz * ks) <= k.h.x && Math.abs(px * ks + pz * kc) <= k.h.z;
+    });
+    const firingSide = (p: Vector3): [number, number] => {
+      let best: [number, number] | null = null, bestT = Infinity;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+        for (let t = 0.1; t <= 2; t += 0.1) {
+          if (!solidAt(p.x + dx * t, p.y + 0.5, p.z + dz * t)) continue;
+          // a wall at knee height: is it open at eye height just here (a window), or solid (a plain wall)?
+          const open = !solidAt(p.x + dx * (t + 0.15), p.y + 1.45, p.z + dz * (t + 0.15));
+          if (open && t < bestT) {
+            bestT = t;
+            best = [dx * c + dz * s, -dx * s + dz * c];
+          }
+          break;
+        }
+      }
+      return best ?? outward(p);
+    };
+    for (const p of a.cover) {
+      const [nx, nz] = firingSide(p);
+      this.cover.push({ x: wx(p.x, p.z), y: g + p.y, z: wz(p.x, p.z), nx, nz, claimedBy: -1 });
+    }
+    this.footprint(x, z, a.half.x * 2, a.half.z * 2, yaw);
+    return true;
+  }
+
+  /**
+   * Drops cover points that ended up inside a solid object at body height (a doorway point at a row's end
+   * that lands in the next building round the corner, a line drawn across a ramp): useless as cover, and
+   * they send soldiers into walls. The map acceptance check (src/game/acceptance.ts) watches for them too.
+   */
+  pruneCover(): void {
+    const col = this.col;
+    let k = 0;
+    for (const cp of this.cover) {
+      let inside = false;
+      col.forEachNear(cp.x - 1, cp.x + 1, cp.z - 1, cp.z + 1, (c) => {
+        if (inside || !c.solid || !c.opaque) return;
+        if (c.cy + c.hy < cp.y + 0.45 || c.cy - c.hy > cp.y + 1.85) return;
+        if (col.pointInBoxXZ(c, cp.x, cp.z, 0.15)) inside = true;
+      });
+      if (!inside) this.cover[k++] = cp;
+    }
+    this.cover.length = k;
+  }
+
+  /**
+   * A kit building drawn in full near the camera and as the procedural stand-in `far` beyond LOD_RADIUS
+   * (lod.ts). Collision, cover, doorways and the footprint come from the kit building only; the stand-in is
+   * drawn by `far` with this builder but adds nothing else. Returns false if the model is not loaded (then
+   * nothing is placed and the caller places its procedural building normally).
+   */
+  buildingLOD(id: string, x: number, z: number, yaw: number, far: () => void): boolean {
+    if (!buildingAsset(id)) return false;
+    const tag = (target: Map<MeshStandardMaterial, BufferGeometry[]>, src: Map<MeshStandardMaterial, BufferGeometry[]>): void => {
+      for (const [m, geoms] of src) {
+        let list = target.get(m);
+        if (!list) target.set(m, (list = []));
+        for (const g of geoms) {
+          const n = g.getAttribute('position').count;
+          const c = new Float32Array(n * 2);
+          for (let i = 0; i < n; i++) {
+            c[i * 2] = x;
+            c[i * 2 + 1] = z;
+          }
+          g.setAttribute('lodCenter', new Float32BufferAttribute(c, 2));
+          list.push(g);
+        }
+      }
+    };
+    const main = this.buckets;
+    // near: the authored model, drawn instanced, with its colliders, cover and doorways
+    this.building(id, x, z, yaw, undefined, true);
+    // far: the stand-in, geometry only (no colliders, cover, doorways, footprints or trees)
+    const realCol = this.col;
+    this.col = Object.create(realCol, { addBox: { value: (): void => undefined } }) as CollisionWorld;
+    const n = [this.cover.length, this.doorways.length, this.footprints.length, this.trees.length];
+    this.buckets = new Map();
+    try {
+      far();
+    } finally {
+      this.col = realCol;
+      this.cover.length = n[0];
+      this.doorways.length = n[1];
+      this.footprints.length = n[2];
+      this.trees.length = n[3];
+    }
+    tag(this.lodFar, this.buckets);
+    this.buckets = main;
+    return true;
+  }
+
   /** Records a building footprint for the tactical map. */
   footprint(x: number, z: number, w: number, d: number, yaw: number): void {
     this.footprints.push([x, z, w, d, yaw]);
   }
 
-  /** Merges all buckets into meshes and builds instanced trees. */
+  /**
+   * Merges all buckets into meshes. Plain colour materials that differ only in colour share one batch
+   * (the colour goes into a vertex attribute), so a map with hundreds of house, roof and prop colours
+   * renders in a handful of draw calls; textured materials (the Blender kit) keep their own batch.
+   */
   finish(): void {
-    for (const [material, geoms] of this.buckets) {
+    this.pruneCover();
+    this.merge(this.buckets, this.scene, null);
+    this.buckets.clear();
+    if (this.lodFar.size) {
+      const far = new Group();
+      far.name = 'lod_far';
+      this.merge(this.lodFar, far, true);
+      this.scene.add(far);
+      this.lodFar.clear();
+    }
+    for (const [id, placements] of this.lodNear) {
+      const a = buildingAsset(id);
+      if (!a) continue;
+      const inst = new InstancedBuildings(a.parts, placements);
+      inst.root.userData.lodInstances = inst;
+      this.scene.add(inst.root);
+    }
+    this.lodNear.clear();
+  }
+
+  /**
+   * Merges buckets of geometry into meshes under parent. lod: null for ordinary content, false for the near
+   * (authored) and true for the far (stand-in) versions of LOD buildings, which get the LOD materials.
+   */
+  private merge(buckets: Map<MeshStandardMaterial, BufferGeometry[]>, parent: Object3D, lod: boolean | null): void {
+    const shared = this.batchMats;
+    const regrouped = new Map<MeshStandardMaterial, BufferGeometry[]>();
+    const keep = lod === null ? ['position', 'normal', 'uv'] : ['position', 'normal', 'uv', 'lodCenter'];
+    for (const [material, geoms] of buckets) {
+      const plain = !material.map && !material.normalMap && !material.roughnessMap && !material.alphaMap && !material.transparent
+        && material.opacity === 1 && !material.vertexColors && material.emissive.getHex() === 0 && !material.userData.custom;
+      if (!plain) {
+        regrouped.set(material, geoms);
+        continue;
+      }
+      const key = `${material.roughness.toFixed(2)}|${material.metalness.toFixed(2)}|${material.side}|${material.flatShading}`;
+      let target = shared.get(key);
+      if (!target) {
+        target = new MeshStandardMaterial({ vertexColors: true, roughness: material.roughness, metalness: material.metalness, side: material.side, flatShading: material.flatShading });
+        target.name = `batch_${key}`;
+        shared.set(key, target);
+      }
+      if (!regrouped.has(target)) regrouped.set(target, []);
+      const out = regrouped.get(target)!;
+      const c = material.color;
+      for (const g of geoms) {
+        const n = g.getAttribute('position').count;
+        if (!g.getAttribute('normal')) g.computeVertexNormals();
+        if (!g.getAttribute('uv')) g.setAttribute('uv', new Float32BufferAttribute(new Float32Array(n * 2), 2));
+        for (const name of Object.keys(g.attributes)) if (!keep.includes(name)) g.deleteAttribute(name);
+        const col = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) {
+          col[i * 3] = c.r;
+          col[i * 3 + 1] = c.g;
+          col[i * 3 + 2] = c.b;
+        }
+        g.setAttribute('color', new Float32BufferAttribute(col, 3));
+        out.push(g);
+      }
+    }
+    for (const [material, geoms] of regrouped) {
       for (let i = 0; i < geoms.length; i += 4000) {
         const merged = mergeGeometries(geoms.slice(i, i + 4000), false);
         if (!merged) continue;
-        const mesh = new Mesh(merged, material);
+        const mesh = new Mesh(merged, lod === null ? material : lodMaterial(material, lod));
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
-        this.scene.add(mesh);
+        // LOD vertices are moved in the shader: the merged bounds stay valid, culling stays correct
+        parent.add(mesh);
       }
     }
-    this.buckets.clear();
   }
 }

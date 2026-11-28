@@ -182,7 +182,7 @@ export class NetSync {
 
   private soldierState(s: Soldier): SoldierState {
     return [this.nidOf(s), s.faction, s.cls, round(s.pos.x), round(s.pos.y), round(s.pos.z), round(s.yaw, 1000), round(s.pitch, 1000),
-      (s.alive ? 1 : 0) | (s.stance === 'crouch' ? 2 : 0) | (s.inVehicle ? 4 : 0), s.weapon.spec.id, round(s.vel.x), round(s.vel.z), Math.round(s.injury.health)];
+      (s.alive ? 1 : 0) | (s.stance === 'crouch' ? 2 : 0) | (s.inVehicle ? 4 : 0) | (s.stance === 'prone' ? 8 : 0), s.weapon.spec.id, round(s.vel.x), round(s.vel.z), Math.round(s.injury.health)];
   }
 
   private playerState(): PlayerState | null {
@@ -347,7 +347,7 @@ export class NetSync {
       s.alive = true;
       s.injury.dead = false;
     }
-    s.setStance(flags & 2 ? 'crouch' : 'stand');
+    s.setStance(flags & 8 ? 'prone' : flags & 2 ? 'crouch' : 'stand');
     if (!isPlayerFlag && flags & 4) {
       s.inVehicle = true;
       s.model.root.visible = false;

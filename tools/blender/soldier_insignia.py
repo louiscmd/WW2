@@ -1,0 +1,287 @@
+"""Insignia for the 1939 soldiers: one small texture drawn here, laid on the clothes and helmets as decals.
+
+Germany (Heer, 1939):
+- Breast eagle above the right breast pocket: machine-woven silver-grey eagle on a dark green backing.
+- Collar tabs (Kragenpatten): two light-grey bars (Litzen), each with a dark green centre stripe.
+- M35 helmet: the national tricolour shield (black, white, red) on the right side, the army eagle on the left
+  (both were still worn in September 1939; the tricolour was ordered off in March 1940).
+- M34 side cap: the eagle on the front of the crown, the black-white-red cockade on the flap.
+The eagles are drawn without the swastika (the real ones hold a wreath with it): a deliberate omission.
+
+Poland (1939):
+- Rogatywka: the crowned eagle cap badge (orzełek) on the front of the band, white metal.
+- (The infantry collar patches are geometry in soldier.py; wz. 31 helmets carried no insignia as a rule.)
+
+All decals share the material 'insignia' (not tinted by the game): close soldiers get one extra draw call.
+The decals are left out of the distant levels of detail (too small to see there).
+"""
+import math
+
+import bmesh
+import bpy
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+SIZE = 256
+
+# sRGB colours
+GREEN_DARK = (0.30, 0.36, 0.31, 1.0)     # backing of the breast eagle
+COLLAR_GREEN = (0.36, 0.42, 0.37, 1.0)   # collar tab cloth (matches the collar)
+THREAD = (0.6, 0.62, 0.58, 1.0)          # machine-woven grey thread (subdued on the field tunic)
+SILVER = (0.86, 0.86, 0.83, 1.0)         # helmet decal, Polish white-metal badge
+BLACK = (0.05, 0.05, 0.05, 1.0)
+WHITE = (0.93, 0.93, 0.9, 1.0)
+RED = (0.74, 0.1, 0.09, 1.0)
+
+# Atlas regions in pixels (x0, y0, x1, y1), image origin bottom-left
+R_BREAST = (0, 192, 128, 256)     # 2:1
+R_LITZEN = (128, 192, 192, 224)   # 2:1
+R_SHIELD = (192, 192, 256, 256)   # 1:1
+R_EAGLE = (0, 128, 128, 192)      # 2:1, no backing
+R_PL_EAGLE = (128, 128, 192, 192)  # 1:1
+R_COCKADE = (192, 128, 224, 160)  # 1:1
+
+
+def _mirror(pts):
+    return [(-x, y) for x, y in reversed(pts)]
+
+
+# German eagle, aspect-correct units: x in [-1, 1], y in [-0.5, 0.5]; it looks to its right (viewer's left)
+_DE_WING = [(0.06, 0.17), (0.35, 0.27), (0.65, 0.33), (0.93, 0.4), (0.9, 0.3), (0.78, 0.29), (0.76, 0.18), (0.62, 0.2),
+            (0.59, 0.07), (0.46, 0.11), (0.43, -0.02), (0.31, 0.03), (0.27, -0.11), (0.14, -0.05), (0.06, -0.08)]
+DE_EAGLE = [
+    ('poly', _DE_WING),
+    ('poly', _mirror(_DE_WING)),
+    ('poly', [(-0.1, 0.16), (0.1, 0.16), (0.12, 0.0), (0.08, -0.22), (-0.08, -0.22), (-0.12, 0.0)]),
+    ('poly', [(-0.07, -0.2), (0.07, -0.2), (0.15, -0.42), (0.05, -0.37), (0.0, -0.45), (-0.05, -0.37), (-0.15, -0.42)]),
+    ('poly', [(-0.08, 0.14), (0.06, 0.14), (0.03, 0.27), (-0.08, 0.27)]),
+    ('circle', (-0.04, 0.25, 0.075)),
+    ('poly', [(-0.09, 0.285), (-0.19, 0.23), (-0.09, 0.2)]),
+]
+
+# Polish crowned eagle (orzeł), x and y in [-1, 1]; wings raised, head to its right
+_PL_WING = [(0.12, 0.25), (0.35, 0.65), (0.62, 0.85), (0.85, 0.82), (0.88, 0.55), (0.72, 0.52), (0.82, 0.3), (0.65, 0.28),
+            (0.7, 0.08), (0.52, 0.06), (0.52, -0.12), (0.35, -0.08), (0.15, -0.15)]
+_PL_LEG = [(0.12, -0.28), (0.22, -0.3), (0.44, -0.6), (0.34, -0.63)]
+PL_EAGLE = [
+    ('poly', _PL_WING),
+    ('poly', _mirror(_PL_WING)),
+    ('poly', _PL_LEG),
+    ('poly', _mirror(_PL_LEG)),
+    ('poly', [(-0.18, 0.3), (0.18, 0.3), (0.22, -0.1), (0.12, -0.45), (-0.12, -0.45), (-0.22, -0.1)]),
+    ('poly', [(-0.12, -0.4), (0.12, -0.4), (0.3, -0.85), (0.1, -0.7), (0.0, -0.9), (-0.1, -0.7), (-0.3, -0.85)]),
+    ('circle', (-0.06, 0.47, 0.14)),
+    ('poly', [(-0.15, 0.5), (-0.32, 0.42), (-0.15, 0.37)]),
+    ('poly', [(-0.21, 0.6), (0.1, 0.6), (0.12, 0.8), (0.04, 0.7), (-0.05, 0.86), (-0.13, 0.7), (-0.22, 0.8)]),
+]
+
+
+def _inside(shape, x, y):
+    kind, g = shape
+    if kind == 'circle':
+        cx, cy, r = g
+        return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+    inside = False
+    j = len(g) - 1
+    for i in range(len(g)):
+        xi, yi = g[i]
+        xj, yj = g[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def _bounds(shape):
+    kind, g = shape
+    if kind == 'circle':
+        cx, cy, r = g
+        return cx - r, cy - r, cx + r, cy + r
+    xs, ys = [p[0] for p in g], [p[1] for p in g]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _paint(px, region, box, layers):
+    """Rasterises layers [(shapes, colour or fn(x, y)), ...] (later on top) into the region, 4x4 supersampled.
+    box: (xmin, ymin, xmax, ymax) of the region in shape units."""
+    x0, y0, x1, y1 = region
+    bx0, by0, bx1, by1 = box
+    sx, sy = (bx1 - bx0) / (x1 - x0), (by1 - by0) / (y1 - y0)
+    flat = [(sh, col, _bounds(sh)) for shapes, col in layers for sh in shapes]
+    S = 4
+    for py in range(y0, y1):
+        for pxl in range(x0, x1):
+            acc = [0.0, 0.0, 0.0, 0.0]
+            for j in range(S):
+                for i in range(S):
+                    x = bx0 + (pxl - x0 + (i + 0.5) / S) * sx
+                    y = by0 + (py - y0 + (j + 0.5) / S) * sy
+                    for sh, col, (ax, ay, cx, cy) in reversed(flat):
+                        if ax <= x <= cx and ay <= y <= cy and _inside(sh, x, y):
+                            c = col(x, y) if callable(col) else col
+                            for k in range(3):
+                                acc[k] += c[k] * c[3]
+                            acc[3] += c[3]
+                            break
+            n = S * S
+            k = (py * SIZE + pxl) * 4
+            if acc[3] > 0:
+                px[k:k + 4] = [acc[0] / acc[3], acc[1] / acc[3], acc[2] / acc[3], acc[3] / n]
+
+
+def atlas():
+    """The insignia texture (256 x 256, alpha)."""
+    img = bpy.data.images.get('insignia_atlas')
+    if img:
+        return img
+    px = [0.0] * (SIZE * SIZE * 4)
+    # breast eagle on its backing (aspect 2:1)
+    backing = [('poly', [(-0.98, 0.47), (0.98, 0.47), (0.92, 0.12), (0.4, -0.2), (0.22, -0.48), (-0.22, -0.48), (-0.4, -0.2), (-0.92, 0.12)])]
+    _paint(px, R_BREAST, (-1, -0.5, 1, 0.5), [(backing, GREEN_DARK), (DE_EAGLE, THREAD)])
+    # helmet and cap eagle, no backing
+    _paint(px, R_EAGLE, (-1, -0.5, 1, 0.5), [(DE_EAGLE, SILVER)])
+    # collar tab: two Litzen with dark green centre stripes on the green cloth
+    tab = [('poly', [(-0.96, 0.46), (0.96, 0.46), (0.96, -0.46), (-0.96, -0.46)])]
+    bars = [('poly', [(-0.8, yc + 0.12), (0.72, yc + 0.12), (0.84, yc), (0.72, yc - 0.12), (-0.8, yc - 0.12)]) for yc in (0.21, -0.21)]
+    stripes = [('poly', [(-0.74, yc + 0.03), (0.7, yc + 0.03), (0.7, yc - 0.03), (-0.74, yc - 0.03)]) for yc in (0.21, -0.21)]
+    _paint(px, R_LITZEN, (-1, -0.5, 1, 0.5), [(tab, COLLAR_GREEN), (bars, THREAD), (stripes, COLLAR_GREEN)])
+    # national tricolour shield: diagonal black, white, red bands
+    shield = [('poly', [(-0.78, 0.86), (0.78, 0.86), (0.78, 0.1), (0.62, -0.42), (0.32, -0.76), (0.0, -0.93), (-0.32, -0.76), (-0.62, -0.42), (-0.78, 0.1)])]
+    edge = [('poly', [(-0.86, 0.94), (0.86, 0.94), (0.86, 0.1), (0.69, -0.46), (0.36, -0.83), (0.0, -1.0), (-0.36, -0.83), (-0.69, -0.46), (-0.86, 0.1)])]
+
+    def tricolour(x, y):
+        s = (x - y) * 0.7071
+        return BLACK if s < -0.3 else WHITE if s < 0.3 else RED
+    _paint(px, R_SHIELD, (-1, -1, 1, 1), [(edge, (0.55, 0.55, 0.53, 1.0)), (shield, tricolour)])
+    # cockade
+    _paint(px, R_COCKADE, (-1, -1, 1, 1), [([('circle', (0, 0, 0.96))], BLACK), ([('circle', (0, 0, 0.68))], WHITE), ([('circle', (0, 0, 0.4))], RED)])
+    # Polish eagle badge
+    _paint(px, R_PL_EAGLE, (-1, -1, 1, 1), [(PL_EAGLE, SILVER)])
+    img = bpy.data.images.new('insignia_atlas', SIZE, SIZE, alpha=True)
+    img.pixels = px
+    img.pack()
+    return img
+
+
+def material():
+    m = bpy.data.materials.get('insignia')
+    if m:
+        return m
+    m = bpy.data.materials.new('insignia')
+    m.use_nodes = True
+    nt = m.node_tree
+    b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    b.inputs['Roughness'].default_value = 0.75
+    t = nt.nodes.new('ShaderNodeTexImage')
+    t.image = atlas()
+    nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+    rnd = nt.nodes.new('ShaderNodeMath')  # alpha clip: the glTF exporter writes alphaMode MASK
+    rnd.operation = 'ROUND'
+    nt.links.new(t.outputs['Alpha'], rnd.inputs[0])
+    nt.links.new(rnd.outputs[0], b.inputs['Alpha'])
+    for attr, val in (('blend_method', 'CLIP'), ('surface_render_method', 'DITHERED')):
+        try:
+            setattr(m, attr, val)
+        except (AttributeError, TypeError):
+            pass
+    return m
+
+
+def _uv(region):
+    x0, y0, x1, y1 = region
+    return x0 / SIZE, y0 / SIZE, x1 / SIZE, y1 / SIZE
+
+
+def decal(name, objs, origin, direction, w, h, region, up=Vector((0, 0, 1)), offset=0.0012, n=6):
+    """A textured patch laid on the surface of objs: a grid in the plane facing `direction` (from the viewer
+    toward the surface) round the ray from `origin`, every vertex projected onto the surface and lifted by
+    `offset` along the surface normal, so it follows the curve of the cloth or helmet."""
+    deps = bpy.context.evaluated_depsgraph_get()
+    trees = []
+    for o in objs:
+        tb = bmesh.new()
+        tb.from_object(o, deps)
+        tb.transform(o.matrix_world)
+        trees.append(BVHTree.FromBMesh(tb))
+        tb.free()
+    d = direction.normalized()
+    right = d.cross(up).normalized()
+    upv = right.cross(d).normalized()
+    u0, v0, u1, v1 = _uv(region)
+
+    def cast(p):
+        best = None
+        for tr in trees:
+            hit = tr.ray_cast(p, d)
+            if hit[0] is not None and (best is None or hit[3] < best[3]):
+                best = hit
+        return best
+    centre = cast(origin)
+    c_dist = centre[3] if centre else 0.1
+    c_nrm = (centre[1] if centre[1].dot(d) < 0 else -centre[1]) if centre else -d
+    verts, uvs = [], []
+    for j in range(n + 1):
+        for i in range(n + 1):
+            s, t = i / n * 2 - 1, j / n * 2 - 1
+            p = origin + right * (s * w / 2) + upv * (t * h / 2)
+            best = cast(p)
+            if best is None or abs(best[3] - c_dist) > 0.02:
+                v = p + d * c_dist + c_nrm * offset  # off the edge of the part: stay in the centre's plane
+            else:
+                nrm = best[1] if best[1].dot(d) < 0 else -best[1]
+                v = best[0] + nrm * offset
+            verts.append(v)
+            uvs.append((u0 + (s + 1) / 2 * (u1 - u0), v0 + (t + 1) / 2 * (v1 - v0)))
+    faces = []
+    for j in range(n):
+        for i in range(n):
+            a = j * (n + 1) + i
+            faces.append((a, a + 1, a + n + 2, a + n + 1))
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(v) for v in verts], [], faces)
+    uvl = me.uv_layers.new(name='UVMap')
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            uvl.data[li].uv = uvs[me.loops[li].vertex_index]
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    for p in me.polygons:
+        p.use_smooth = True
+    me.materials.append(material())
+    return ob
+
+
+def uniform_insignia(tunic, collar, J):
+    """German breast eagle and collar tabs; returns [(object, 'skin')]."""
+    parts = []
+    cz = J['chest'].z
+    eagle = decal('de_breast_eagle', [tunic], Vector((-0.085, J['chest'].y - 0.4, cz + 0.188)), Vector((0, 1, 0)), 0.092, 0.046, R_BREAST)
+    parts.append((eagle, 'skin'))
+    neck_z = J['neck'].z - 0.03
+    for x in (-1, 1):
+        d = Vector((-x * 0.5, 1, 0))
+        o = Vector((x * 0.04, J['neck'].y - 0.08, neck_z + 0.022)) - d.normalized() * 0.3
+        tab = decal(f'de_collar_tab{x}', [collar], o, d, 0.046, 0.023, R_LITZEN, offset=0.0009)
+        parts.append((tab, 'skin'))
+    return parts
+
+
+def helmet_decals(hel, hy):
+    """Tricolour shield (right side) and eagle (left side) on the M35; returns [(object, 'head')]."""
+    shell = next(o for o, _ in hel if o.name == 'helmet_m35')
+    z, y = 1.716, hy - 0.012
+    shield = decal('helmet_m35_shield', [shell], Vector((-0.35, y, z)), Vector((1, 0, 0)), 0.04, 0.042, R_SHIELD)
+    eagle = decal('helmet_m35_eagle', [shell], Vector((0.35, y, z)), Vector((-1, 0, 0)), 0.066, 0.033, R_EAGLE)
+    return [(shield, 'head'), (eagle, 'head')]
+
+
+def cap_badges(cp, hy, band_z, rb_z):
+    """M34: eagle on the crown front, cockade on the flap. Rogatywka: the eagle on the band. [(object, 'head')]"""
+    m34 = next(o for o, _ in cp if o.name == 'cap_de')
+    flap = next(o for o, _ in cp if o.name == 'cap_de_flap')
+    rog = next(o for o, _ in cp if o.name == 'cap_pl')
+    out = []
+    out.append((decal('cap_de_eagle', [m34], Vector((0, hy - 0.4, band_z + 0.042)), Vector((0, 1, 0)), 0.05, 0.025, R_EAGLE, offset=0.001), 'head'))
+    out.append((decal('cap_de_cockade', [flap], Vector((0, hy - 0.4, band_z + 0.011)), Vector((0, 1, 0)), 0.014, 0.014, R_COCKADE, offset=0.001, n=3), 'head'))
+    out.append((decal('cap_pl_eagle', [rog], Vector((0, hy - 0.4, rb_z + 0.018)), Vector((0, 1, 0)), 0.032, 0.032, R_PL_EAGLE, offset=0.0015), 'head'))
+    return out

@@ -492,6 +492,7 @@ export class Hud {
     if (inj.legWound) status.push('LEG WOUND');
     if (inj.armWound) status.push('ARM WOUND');
     if (s.stance === 'crouch') status.push('CROUCHED');
+    if (s.stance === 'prone') status.push('PRONE');
     if (s.busy > 0) status.push(`${s.busyLabel.toUpperCase()}...`);
     this.text(status.join('   '), 24, H - 54, 12, inj.bleedPerSecond > 0 ? RED : DIM, 'left', true);
     this.inventory(b, pc, s);

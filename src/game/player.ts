@@ -96,7 +96,7 @@ export class PlayerController {
       // Recoil climbs the muzzle; some of it stays (the player must pull down).
       const w = s.weapon;
       if (w.sinceShot < this.lastSinceShot) {
-        const r = w.spec.recoilPitchDeg * DEG * (s.stance === 'crouch' ? 0.75 : 1) * (s.aiming ? 0.8 : 1);
+        const r = w.spec.recoilPitchDeg * DEG * (s.stance === 'prone' ? 0.55 : s.stance === 'crouch' ? 0.75 : 1) * (s.aiming ? 0.8 : 1);
         s.pitch += r * 0.55;
         s.yaw += (Math.random() - 0.5) * w.spec.recoilYawDeg * DEG;
         this.kick = r * 0.6;
@@ -106,11 +106,14 @@ export class PlayerController {
       const cAlias = input.wasPressed('KeyC') && !ACTION_GROUPS[0].actions.some((a) => key(a) === 'KeyC');
       if (settings.crouchToggle) {
         if (input.wasPressed(key('crouch')) || cAlias) s.setStance(s.stance === 'crouch' ? 'stand' : 'crouch', b);
-      } else {
+      } else if (s.stance !== 'prone') {
         const want = input.isDown(key('crouch')) ? 'crouch' : 'stand';
         if (want !== s.stance) s.setStance(want, b);
       }
       if (input.wasPressed(key('jump')) && s.stance === 'crouch') s.setStance('stand', b);
+      // Prone: toggles lying down; crouch or jump gets up from it.
+      if (input.wasPressed(key('prone'))) s.setStance(s.stance === 'prone' ? 'crouch' : 'prone', b);
+      else if (s.stance === 'prone' && input.wasPressed(key('jump'))) s.setStance('crouch', b);
       // Inventory slots: number keys select, the wheel cycles through what is carried.
       for (let n = 1; n <= 6; n++) if (input.wasPressed(key(`slot${n}` as Action))) s.selectSlot(n);
       if (input.wheel !== 0) {

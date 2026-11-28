@@ -1,14 +1,21 @@
 """Builds the rigged, animated infantry soldier and exports public/models/soldier.glb.
 
-Run: /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python tools/blender/soldier.py
+Run: blender -b --factory-startup --python tools/blender/soldier.py
 
-- Body: a joint graph turned into a smooth mesh by Blender's Skin modifier and subdivision (torso, limbs,
-  hands with four fingers and a thumb), then the head is shaped (jaw, chin, nose, brow, eye sockets) and
-  ears added. Material zones: skin, uniform, legwear (puttees or boot shafts), boots.
-- Skeleton: 20 bones, automatic (heat) weights. Helmets, webbing, pouches and kit are rigid parts
-  parented to bones; the game shows the set that matches the country.
-- Animations (in place, no root motion): idle, walk, run, sprint, crouch_idle, crouch_walk, death. The
-  stride of each locomotion cycle is printed so the game can play it at the speed the soldier moves.
+- Body: Blender Studio's CC0 realistic male base mesh (soldier_body.py), 1.75 m, hands closed in a grip.
+  Only visible skin is kept (head, neck, hands); short hair and eyes with irises.
+- Uniforms (soldier_clothes.py): cut from the body surface, draped and given clearance. Germany 1939: M36
+  field tunic (dark green collar, five buttons, four pleated pockets with scalloped flaps, shoulder straps),
+  trousers, marching boots. Poland 1939: wz. 36 tunic (stand-and-fall collar with branch patches, four
+  pockets), trousers bloused over puttees, ankle boots.
+- Kit fitted to the garment surfaces. Germany: black belt and buckle, Y-straps, 2x3 K98k pouches, fluted
+  gas-mask canister, bread bag, canteen, spade and bayonet. Poland: brown belt, two large pouches, gas-mask
+  bag, bread bag, canteen, spade. M35 and wz. 31 helmets; packs.
+- Skeleton: the same 23 bones as before, fitted to the new joints; automatic weights on the body, copied
+  to the garments. Animations unchanged in kind: idle, walk, run, sprint, crouch_idle, crouch_walk, death.
+- Mesh groups the game switches per country: body, de_kit, pl_kit, pack, breadbag, helmet_m35,
+  helmet_wz31, fp_arms. Material names are the ones the game tints (uniform, legwear, boots, skin, helmet,
+  leather, canvas, metal, metal_paint).
 Character faces -Y (Blender front); left = +X.
 """
 import math
@@ -18,153 +25,850 @@ import sys
 sys.path.append(os.path.dirname(__file__))
 import bmesh  # noqa: E402
 import bpy  # noqa: E402
-from mathutils import Euler, Vector  # noqa: E402
+from mathutils import Euler, Matrix, Vector  # noqa: E402
+from mathutils.bvhtree import BVHTree  # noqa: E402
+import soldier_bake as SBK  # noqa: E402
+import soldier_body as SB  # noqa: E402
+import soldier_clothes as SC  # noqa: E402
+import soldier_insignia as INS  # noqa: E402
 import wlib as W  # noqa: E402
 
-OUT = os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'models', 'soldier.glb')
+OUT = os.environ.get('SOLDIER_OUT') or os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'models', 'soldier.glb')
 FPS = 30
+J = {}
+HANDLE = {}
+
 
 # ------------------------------------------------------------------------------------------------
-# Joints (A-pose, arms 45 degrees down), metres
+# Helpers: placing parts on a garment surface
 # ------------------------------------------------------------------------------------------------
-J = {
-    'pelvis': (0, 0.0, 0.93), 'waist': (0, 0.0, 1.07), 'chest': (0, 0.0, 1.27), 'uchest': (0, 0.005, 1.42),
-    'neck': (0, 0.005, 1.53), 'headb': (0, 0.0, 1.60), 'head': (0, -0.005, 1.68), 'crown': (0, 0.005, 1.775),
-}
-for s, x in (('L', 1), ('R', -1)):
-    J[f'shoulder.{s}'] = (x * 0.185, 0.0, 1.425)
-    J[f'elbow.{s}'] = (x * 0.39, 0.01, 1.215)
-    J[f'wrist.{s}'] = (x * 0.575, 0.0, 1.03)
-    J[f'palm.{s}'] = (x * 0.625, -0.005, 0.975)
-    J[f'hip.{s}'] = (x * 0.095, 0.0, 0.89)
-    J[f'knee.{s}'] = (x * 0.105, -0.01, 0.50)
-    J[f'ankle.{s}'] = (x * 0.11, 0.02, 0.095)
-    J[f'ball.{s}'] = (x * 0.114, -0.075, 0.042)
-    J[f'toe.{s}'] = (x * 0.116, -0.140, 0.040)
-    J[f'heel.{s}'] = (x * 0.110, 0.055, 0.045)
-
-# Skin radii (side-to-side, front-to-back)
-R = {
-    'pelvis': (0.165, 0.115), 'waist': (0.145, 0.102), 'chest': (0.172, 0.112), 'uchest': (0.182, 0.106),
-    'neck': (0.056, 0.058), 'headb': (0.072, 0.08), 'head': (0.093, 0.104), 'crown': (0.068, 0.074),
-}
-for s in 'LR':
-    R.update({f'shoulder.{s}': (0.066, 0.062), f'elbow.{s}': (0.046, 0.046), f'wrist.{s}': (0.031, 0.024),
-              f'palm.{s}': (0.043, 0.017), f'hip.{s}': (0.096, 0.100), f'knee.{s}': (0.066, 0.068),
-              f'ankle.{s}': (0.046, 0.050), f'ball.{s}': (0.050, 0.040), f'toe.{s}': (0.044, 0.030), f'heel.{s}': (0.042, 0.040)})
+def bvh_of(objs):
+    bm = bmesh.new()
+    for o in objs:
+        tmp = bmesh.new()
+        tmp.from_mesh(o.data)
+        tmp.transform(o.matrix_world)
+        me = bpy.data.meshes.new('tmp')
+        tmp.to_mesh(me)
+        bm.from_mesh(me)
+        bpy.data.meshes.remove(me)
+        tmp.free()
+    t = BVHTree.FromBMesh(bm)
+    bm.free()
+    return t
 
 
-def body_mesh():
-    names = list(J)
-    idx = {n: i for i, n in enumerate(names)}
-    verts = [J[n] for n in names]
-    edges = [('pelvis', 'waist'), ('waist', 'chest'), ('chest', 'uchest'), ('uchest', 'neck'), ('neck', 'headb'),
-             ('headb', 'head'), ('head', 'crown')]
-    for s in 'LR':
-        edges += [('uchest', f'shoulder.{s}'), (f'shoulder.{s}', f'elbow.{s}'), (f'elbow.{s}', f'wrist.{s}'),
-                  (f'wrist.{s}', f'palm.{s}'), ('pelvis', f'hip.{s}'), (f'hip.{s}', f'knee.{s}'),
-                  (f'knee.{s}', f'ankle.{s}'), (f'ankle.{s}', f'ball.{s}'), (f'ball.{s}', f'toe.{s}'), (f'ankle.{s}', f'heel.{s}')]
-    radii = [R[n] for n in names]
-    # Fingers curled into a grip around a ~35 mm handle (a rifle wrist, a fore-end, a pistol grip):
-    # each finger has three phalanges bending toward the palm (n), the thumb wraps from the front.
-    # d: wrist -> knuckles, n: palm normal (toward the body in this A-pose), w: across the knuckles.
-    for s, x in (('L', 1), ('R', -1)):
-        palm = Vector(J[f'palm.{s}'])
-        wrist = Vector(J[f'wrist.{s}'])
-        d = (palm - wrist).normalized()
-        n = Vector((-x * abs(d.z), 0, -abs(d.x))).normalized()
-        n = (n - d * n.dot(d)).normalized()
-        w = d.cross(n).normalized()
-        bend = lambda deg: (d * math.cos(math.radians(deg)) + n * math.sin(math.radians(deg))).normalized()
-        for k, off in enumerate((-0.026, -0.009, 0.008, 0.024)):
-            ln = (0.085, 0.092, 0.087, 0.07)[k]
-            base = palm + d * 0.03 + w * off * x
-            p1 = base + bend(48) * ln * 0.45
-            p2 = p1 + bend(118) * ln * 0.31
-            tip = p2 + bend(170) * ln * 0.24
-            i0 = len(verts)
-            verts += [tuple(base), tuple(p1), tuple(p2), tuple(tip)]
-            radii += [(0.0105, 0.0098), (0.0098, 0.009), (0.0088, 0.0082), (0.0076, 0.007)]
-            edges += [(idx[f'palm.{s}'], i0), (i0, i0 + 1), (i0 + 1, i0 + 2), (i0 + 2, i0 + 3)]
-        front = -w * x  # the thumb side of the hand
-        t0 = wrist + d * 0.025 + front * 0.024 + n * 0.006
-        t1 = t0 + d * 0.028 + front * 0.012 + n * 0.014
-        t2 = t1 + d * 0.022 + n * 0.022 - front * 0.004
-        t3 = t2 + d * 0.012 + n * 0.016 - front * 0.008
-        i0 = len(verts)
-        verts += [tuple(t0), tuple(t1), tuple(t2), tuple(t3)]
-        radii += [(0.0135, 0.0125), (0.0115, 0.0105), (0.0095, 0.009), (0.008, 0.0075)]
-        edges += [(idx[f'wrist.{s}'], i0), (i0, i0 + 1), (i0 + 1, i0 + 2), (i0 + 2, i0 + 3)]
-    e_idx = [(idx[a], idx[b]) if isinstance(a, str) else (a, b) for a, b in edges]
-    me = bpy.data.meshes.new('body')
-    me.from_pydata(verts, e_idx, [])
-    ob = W.new_obj('body', me)
-    sk = ob.modifiers.new('skin', 'SKIN')
-    sk.branch_smoothing = 0.6
-    sk.use_smooth_shade = True
-    for i, r in enumerate(radii):
-        me.skin_vertices[0].data[i].radius = r
-    me.skin_vertices[0].data[idx['pelvis']].use_root = True
-    sub = ob.modifiers.new('sub', 'SUBSURF')
-    sub.levels = 2
+def on_surface(bvh, x, z, front=True, depth_from=None):
+    """Point and normal where a ray along +y (front) or -y (back) at (x, z) meets the surface."""
+    o = Vector((x, -1.0 if front else 1.0, z))
+    d = Vector((0, 1, 0)) if front else Vector((0, -1, 0))
+    hit, nrm, _, _ = bvh.ray_cast(o, d)
+    return hit, nrm
+
+
+def patch(name, bvh, cx, cz, w, h, offset, front=True, nx=6, nz=6, point=0.0, thick=0.004):
+    """A thin piece of cloth or leather lying on a surface: a grid projected onto it (pockets, flaps,
+    patches). `point` drops the middle of the bottom edge into a point (a scalloped flap)."""
+    verts, faces = [], []
+    for j in range(nz + 1):
+        for i in range(nx + 1):
+            u, v = i / nx, j / nz
+            x = cx + (u - 0.5) * w
+            z = cz + (0.5 - v) * h
+            if j == nz and point:
+                z -= point * (1 - abs(u - 0.5) * 2)
+            hit, n = on_surface(bvh, x, z, front)
+            if hit is None:
+                hit, n = Vector((x, -0.15 if front else 0.15, z)), Vector((0, -1 if front else 1, 0))
+            verts.append(hit + n * offset)
+    for j in range(nz):
+        for i in range(nx):
+            a = j * (nx + 1) + i
+            faces.append((a, a + 1, a + nx + 2, a + nx + 1) if front else (a, a + nx + 1, a + nx + 2, a + 1))
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([tuple(v) for v in verts], [], faces)
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    sol = ob.modifiers.new('sol', 'SOLIDIFY')
+    sol.thickness = thick
+    sol.offset = 1.0
     W.apply_mods(ob)
+    W.shade_smooth(ob, 40)
     return ob
 
 
-def shape_head(ob):
-    """Gaussian pushes on the head vertices: jaw, chin, nose, brow, eye sockets, cheekbones."""
-    def g(p, c, r):
-        return math.exp(-((p - Vector(c)).length / r) ** 2)
-    for v in ob.data.vertices:
-        p = v.co
-        if p.z < 1.54 or abs(p.x) > 0.13:
-            continue
-        # Narrow jaw and neck below the cheekbones
-        if p.z < 1.665:
-            k = max(0.0, (1.665 - p.z) / 0.1)
-            p.x *= 1 - 0.18 * k
-        p.y -= 0.016 * g(p, (0, -0.095, 1.668), 0.016)  # nose bridge and tip
-        p.y -= 0.010 * g(p, (0, -0.098, 1.652), 0.012)
-        p.y -= 0.008 * g(p, (0, -0.09, 1.712), 0.03)    # brow ridge
-        for x in (-0.034, 0.034):
-            p.y += 0.009 * g(p, (x, -0.095, 1.69), 0.016)  # eye sockets
-            p.y -= 0.004 * g(p, (x * 1.5, -0.085, 1.665), 0.02)  # cheekbones
-        p.y -= 0.010 * g(p, (0, -0.088, 1.605), 0.02)   # chin
-        p.y += 0.004 * g(p, (0, -0.1, 1.632), 0.012)    # mouth line
-    ob.data.update()
+def ring_outline(objs, z, clearance, cy, segs=40):
+    """Closed outline (list of points) round the given meshes at height z, `clearance` outside them."""
+    P = []
+    for o in objs:
+        P += [o.matrix_world @ v.co for v in o.data.vertices if abs((o.matrix_world @ v.co).z - z) < 0.015]
+    P = [p for p in P if abs(p.x) < 0.26]
+    rad = [0.0] * segs
+    for p in P:
+        a = math.atan2(p.y - cy, p.x)
+        i = int((a + math.pi) / (2 * math.pi) * segs) % segs
+        rad[i] = max(rad[i], math.hypot(p.x, p.y - cy))
+    for _ in range(segs):
+        for i in range(segs):
+            if rad[i] == 0:
+                rad[i] = max(rad[i - 1], rad[(i + 1) % segs])
+    for _ in range(3):
+        rad = [max(rad[i], (rad[i - 1] + rad[i] + rad[(i + 1) % segs]) / 3) for i in range(segs)]
+    out = []
+    for i in range(segs):
+        a = -math.pi + (i + 0.5) / segs * 2 * math.pi
+        r = rad[i] + clearance
+        out.append(Vector((math.cos(a) * r, cy + math.sin(a) * r, z)))
+    return out
 
 
-def assign_zones(ob, mats):
-    """Material index by position: 0 skin (head, neck, hands), 1 uniform, 2 legwear, 3 boots."""
-    ob.data.materials.clear()
-    for m in mats:
-        ob.data.materials.append(m)
-    for p in ob.data.polygons:
-        c = p.center
-        if c.z > 1.525 or abs(c.x) > 0.565:
-            p.material_index = 0
-        elif c.z < 0.115:
-            p.material_index = 3
-        elif c.z < 0.40:
-            p.material_index = 2
-        else:
-            p.material_index = 1
+def band(name, objs, z, height, clearance, thick, cy):
+    """A belt-like band round the body at height z."""
+    top = ring_outline(objs, z + height / 2, clearance, cy)
+    bot = ring_outline(objs, z - height / 2, clearance, cy)
+    n = len(top)
+    verts = [tuple(p) for p in top] + [tuple(p) for p in bot]
+    faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    sol = ob.modifiers.new('sol', 'SOLIDIFY')
+    sol.thickness = thick
+    sol.offset = -1
+    W.apply_mods(ob)
+    W.shade_smooth(ob, 50)
+    return ob, top
+
+
+def strap_along(name, pts, normals, width, thick, offset):
+    """A flat strap along a polyline lying on a surface (normals = surface normals at the points)."""
+    verts, faces = [], []
+    # average the surface normals along the strap so it does not twist over edges
+    normals = [(normals[max(i - 1, 0)] + normals[i] * 2 + normals[min(i + 1, len(normals) - 1)]).normalized() for i in range(len(normals))]
+    for i, (p, n) in enumerate(zip(pts, normals)):
+        t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+        side = t.cross(n).normalized()
+        c = p + n * offset
+        verts += [tuple(c - side * width / 2), tuple(c + side * width / 2)]
+    for i in range(len(pts) - 1):
+        a = 2 * i
+        faces.append((a, a + 1, a + 3, a + 2))
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    sol = ob.modifiers.new('sol', 'SOLIDIFY')
+    sol.thickness = thick
+    W.apply_mods(ob)
+    W.shade_smooth(ob, 40)
+    return ob
+
+
+def place(ob, loc, rot=(0, 0, 0)):
+    ob.location = loc
+    ob.rotation_euler = rot
+    W.select_only(ob)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    return ob
 
 
 # ------------------------------------------------------------------------------------------------
-# Skeleton
+# Head details: hair and eyes
+# ------------------------------------------------------------------------------------------------
+def hair(body, mats):
+    """Short 1930s military haircut: the scalp above the hairline, lifted 3-6 mm, sides cut close."""
+    head_y = J['head'].y
+    brow_z = J['head'].z + 0.035
+    ear_z = J['head'].z - 0.005
+
+    def keep(c, f):
+        if c.z < ear_z - 0.02:
+            return False
+        if c.y < head_y - 0.055 and c.z < brow_z + 0.035:
+            return False  # forehead and face
+        part, t, s = SC.classify(c, J)
+        if part != 'head':
+            return False
+        # behind and above the ears, nape down to the base of the skull
+        if c.z < ear_z + 0.03 and abs(c.x) > 0.06 and c.y < head_y + 0.02:
+            return False  # in front of and around the ears
+        return True
+    h = SC._extract(body, keep, 'hair')
+    # clean hairline: along a plane low at the nape and high at the temples, and above the forehead
+    SC.cut(h, Vector((0, head_y, ear_z + 0.012)), Vector((0, -0.45, -1.0)).normalized())
+    SC.cut(h, Vector((0, head_y - 0.05, brow_z + 0.03)), Vector((0, -1.0, -0.35)).normalized())
+    for v in h.data.vertices:
+        lift = 0.0035 + 0.003 * max(0.0, min(1.0, (v.co.z - ear_z) / 0.08))
+        n = v.normal.copy()
+        v.co += n * lift
+    W.assign(h, mats['hair'])
+    W.shade_smooth(h, 60)
+    return h
+
+
+def eyes(eye_objs, mats):
+    out = []
+    for e in eye_objs:
+        e.data.materials.clear()
+        e.data.materials.append(mats['eye'])
+        e.data.materials.append(mats['iris'])
+        c = sum((v.co for v in e.data.vertices), Vector()) / len(e.data.vertices)
+        for p in e.data.polygons:
+            d = (p.center - c).normalized()
+            p.material_index = 1 if d.y < -0.82 else 0
+        W.decimate(e, 0.3)
+        W.shade_smooth(e, 80)
+        out.append(e)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------
+# Uniform details and kit
+# ------------------------------------------------------------------------------------------------
+def helmet_shell(name, centre, rx, ry, rz, rim, flare, visor=0.0, segs=36, dome_rows=11, skirt_rows=5, thick=0.0035):
+    """Steel helmet shell fitted to the head: an elliptic dome down to its equator, then a skirt that runs
+    down to a rim whose height depends on the direction (`rim(a)`, a = 0 at the front), flaring outward by
+    `flare` per metre of drop. `visor` pushes the front of the rim forward."""
+    verts, faces = [], []
+    cz = centre.z
+    for r in range(dome_rows + skirt_rows + 1):
+        for i in range(segs):
+            a = i / segs * 2 * math.pi
+            ux, uy = math.sin(a), -math.cos(a)
+            if r <= dome_rows:
+                phi = (r / dome_rows) * math.pi / 2
+                x, y, z = rx * ux * math.sin(phi), ry * uy * math.sin(phi), cz + rz * math.cos(phi)
+            else:
+                t = (r - dome_rows) / skirt_rows
+                z = cz - (cz - rim(a)) * t
+                k = 1 + flare * (cz - z)
+                front = max(0.0, -uy) ** 2 * visor * t
+                x, y = rx * ux * k, ry * uy * k - front
+            verts.append((centre.x + x, centre.y + y, z))
+    for r in range(dome_rows + skirt_rows):
+        for i in range(segs):
+            a0, a1 = r * segs + i, r * segs + (i + 1) % segs
+            faces.append((a0, a1, a1 + segs, a0 + segs))
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    sol = ob.modifiers.new('sol', 'SOLIDIFY')
+    sol.thickness = thick
+    sol.offset = -1
+    W.apply_mods(ob)
+    W.shade_smooth(ob, 70)
+    return ob
+
+
+def chin_strap(name, skin, side_pts, width=0.014):
+    """A leather strap from one side of the helmet, along the jaw and under the chin to the other side,
+    lying on the skin (points projected onto the face from outside)."""
+    bv = bvh_of([skin])
+    centre = Vector((0, J['head'].y + 0.01, J['head'].z - 0.04))
+    pts, nrms = [], []
+    a0, a1 = side_pts
+    for k in range(21):
+        t = k / 20
+        ang = math.pi * t  # from the left side, under the chin, to the right side
+        d = Vector((math.cos(ang), -0.55 * math.sin(ang), -1.05 * math.sin(ang))).normalized()
+        p0 = a0.lerp(a1, t)
+        o = centre + d * 0.3
+        hit, nn, _, _ = bv.ray_cast(o, -d)
+        if hit is None:
+            continue
+        if k in (0, 20):
+            hit = p0
+        pts.append(hit)
+        nrms.append(nn)
+    return strap_along(name, pts, nrms, width, 0.003, 0.0025)
+
+
+def helmets(mats, skin):
+    """M35 Stahlhelm and Polish wz. 31, fitted to this head (measured: brow 1.665 m, eye tops 1.648 m,
+    head 0.162 m wide and 0.205 m long). Liner clearance about 2.5-3 cm."""
+    parts = []
+    hy = J['head'].y + 0.005
+    side = (lambda a: abs(math.sin(a)))
+    fr = (lambda a: max(0.0, math.cos(a)) ** 1.6)
+    bk = (lambda a: max(0.0, -math.cos(a)) ** 1.6)
+    # M35: deep skirt over the ears and neck, short visor; rim 1.69 at the front, 1.625 at the sides, 1.605 behind
+    m35_rim = lambda a: 1.625 + (1.692 - 1.625) * fr(a) + (1.603 - 1.625) * bk(a)
+    m35 = helmet_shell('helmet_m35', Vector((0, hy, 1.70)), 0.106, 0.124, 0.084, m35_rim, flare=2.4, visor=0.012)
+    W.assign(m35, mats['helmet'])
+    parts.append((m35, 'head'))
+    for x in (-1, 1):  # ventilation lugs
+        lug = W.cyl(f'helmet_m35_lug{x}', 0.0065, 0.006, (x * 0.104, hy - 0.005, 1.672), axis='X', segs=10, bevel=0.0015)
+        W.assign(lug, mats['helmet'])
+        parts.append((lug, 'head'))
+    st = chin_strap('helmet_m35_strap', skin, (Vector((0.098, hy - 0.01, 1.632)), Vector((-0.098, hy - 0.01, 1.632))))
+    W.assign(st, mats['leather'])
+    parts.append((st, 'head'))
+    # wz. 31: rounder dome, narrow brim all round; rim 1.688 front, 1.648 sides, 1.640 behind
+    wz_rim = lambda a: 1.648 + (1.688 - 1.648) * fr(a) + (1.640 - 1.648) * bk(a)
+    wz = helmet_shell('helmet_wz31', Vector((0, hy, 1.695)), 0.108, 0.126, 0.09, wz_rim, flare=3.2, visor=0.008)
+    W.assign(wz, mats['helmet'])
+    parts.append((wz, 'head'))
+    st = chin_strap('helmet_wz31_strap', skin, (Vector((0.1, hy - 0.01, 1.652)), Vector((-0.1, hy - 0.01, 1.652))))
+    W.assign(st, mats['leather'])
+    parts.append((st, 'head'))
+    return parts
+
+
+def catmull(ctrl, n):
+    """Points along a Catmull-Rom spline through the control points, n per segment."""
+    P = [ctrl[0]] + list(ctrl) + [ctrl[-1]]
+    out = []
+    for i in range(1, len(P) - 2):
+        p0, p1, p2, p3 = P[i - 1], P[i], P[i + 1], P[i + 2]
+        for k in range(n):
+            t = k / n
+            out.append(0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t ** 3))
+    out.append(ctrl[-1].copy())
+    return out
+
+
+def surface_path(bv, ctrl, n=8, iters=4):
+    """A smooth path through the control points lying on the surface: projected onto the nearest surface
+    point, smoothed, projected again (no kinks where the surface has edges). Returns points and normals."""
+    pts = catmull([Vector(c) for c in ctrl], n)
+    for it in range(iters):
+        pts = [bv.find_nearest(p)[0] for p in pts]
+        if it < iters - 1:
+            pts = [pts[0]] + [(pts[i - 1] + pts[i] * 2 + pts[i + 1]) / 4 for i in range(1, len(pts) - 1)] + [pts[-1]]
+    return pts, [bv.find_nearest(p)[1] for p in pts]
+
+
+def seat_rigid(ob, bv, offset=0.001):
+    """Rests a rigid object (pouch, bag, can, buckle) flat against a surface without bending it: turned so
+    its thin side faces the surface (normal averaged over the contact area, the object kept upright), then
+    moved along the normal until its closest point is `offset` from the surface."""
+    W.select_only(ob)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    me = ob.data
+    V = [v.co.copy() for v in me.vertices]
+    c = sum(V, Vector()) / len(V)
+    dx = max(v.x for v in V) - min(v.x for v in V)
+    dy = max(v.y for v in V) - min(v.y for v in V)
+    q, n0, _, _ = bv.find_nearest(c)
+    acc = Vector()
+    side0 = Vector((-n0.y, n0.x, 0)).normalized() if Vector((n0.x, n0.y, 0)).length > 1e-4 else Vector((1, 0, 0))
+    for a in (-0.03, 0.0, 0.03):
+        for b in (-0.03, 0.0, 0.03):
+            r = bv.find_nearest(q + side0 * a + Vector((0, 0, b)))
+            if r[1] is not None:
+                acc += r[1]
+    n = acc.normalized()
+    h = Vector((n.x, n.y, 0))
+    if h.length > 1e-4:
+        h.normalize()
+        thin = (1.0, 0.0) if dx < dy else (0.0, 1.0)
+        yaw = math.atan2(h.y, h.x) - math.atan2(thin[1], thin[0])
+        while yaw > math.pi / 2:
+            yaw -= math.pi
+        while yaw < -math.pi / 2:
+            yaw += math.pi
+        R = Matrix.Rotation(yaw, 4, 'Z')
+        side = Vector((-h.y, h.x, 0))
+        tilt = math.asin(max(-0.5, min(0.5, n.z)))
+        R = Matrix.Rotation(tilt, 4, side) @ R
+        for v in me.vertices:
+            v.co = c + (R @ (v.co - c))
+    dmin = 1e9
+    for v in me.vertices:
+        loc, nn, _, _ = bv.find_nearest(v.co)
+        dmin = min(dmin, (v.co - loc).dot(nn))
+    for v in me.vertices:
+        v.co += n * (offset - dmin)
+    me.update()
+    return ob
+
+
+def seat(ob, bv, offset=0.0015, follow=0.015):
+    """Rests an object against a surface: moved along the surface normal until its nearest point touches,
+    then its back (the vertices within `follow` of the surface) laid onto the surface, so it follows the
+    curve of the body instead of touching at one corner."""
+    W.select_only(ob)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    me = ob.data
+    ds = []
+    for v in me.vertices:
+        loc, n, _, _ = bv.find_nearest(v.co)
+        ds.append(((v.co - loc).dot(n), n))
+    i = min(range(len(ds)), key=lambda k: ds[k][0])
+    shift = ds[i][1] * (offset - ds[i][0])
+    for v in me.vertices:
+        v.co += shift
+    for v in me.vertices:
+        loc, n, _, _ = bv.find_nearest(v.co)
+        d = (v.co - loc).dot(n)
+        if d < offset + follow:
+            k = max(0.0, min(1.0, (d - offset) / follow))
+            v.co = (loc + n * offset).lerp(v.co, k * k)
+    me.update()
+    return ob
+
+
+def trunk_of(tunic):
+    """A copy of the tunic without its sleeves: the surface things rest on (a bag at the hip must not be
+    pulled onto the arm hanging beside it)."""
+    t = tunic.copy()
+    t.data = tunic.data.copy()
+    bpy.context.scene.collection.objects.link(t)
+    bm = bmesh.new()
+    bm.from_mesh(t.data)
+    kill = [f for f in bm.faces if SC.classify(f.calc_center_median(), J)[0] in ('uarm', 'farm', 'hand')]
+    bmesh.ops.delete(bm, geom=kill, context='FACES')
+    bm.to_mesh(t.data)
+    bm.free()
+    return t
+
+
+def rounded_box(name, size, loc, bevel=0.008, rot=(0, 0, 0), subsurf=1):
+    b = W.box(name, size, loc, bevel=bevel, rot=rot)
+    if subsurf:
+        W.add_mods(b, subsurf=subsurf)
+    W.apply_mods(b)
+    W.select_only(b)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    W.shade_smooth(b, 45)
+    return b
+
+
+def collar_from(tunic, height, tilt_in, name):
+    """The collar grown from the tunic's own neck opening: its lower edge IS the tunic's neck edge (same
+    points), so there is no gap; it rises `height` and leans in by `tilt_in` toward the neck."""
+    bm = bmesh.new()
+    bm.from_mesh(tunic.data)
+    nz = J['neck'].z - 0.03
+    edges = [e for e in bm.edges if e.is_boundary and all(abs(v.co.z - nz) < 0.06 and abs(v.co.x) < 0.14 for v in e.verts)]
+    adj = {}
+    for e in edges:
+        a, b = e.verts
+        adj.setdefault(a, []).append(b)
+        adj.setdefault(b, []).append(a)
+    start = max(adj, key=lambda v: v.co.y)  # start at the back
+    loop, prev, cur = [start], None, start
+    while True:
+        nxt = [u for u in adj[cur] if u is not prev]
+        if not nxt:
+            break
+        prev, cur = cur, nxt[0]
+        if cur is start:
+            break
+        loop.append(cur)
+    pts = [v.co.copy() for v in loop]
+    bm.free()
+    c = sum(pts, Vector()) / len(pts)
+    n = len(pts)
+    top = []
+    for p in pts:
+        q = p + Vector((0, 0, height))
+        r = Vector((q.x - c.x, q.y - c.y, 0))
+        top.append(Vector((c.x, c.y, q.z)) + r * (1 - tilt_in))
+    verts = [tuple(p) for p in pts] + [tuple(p) for p in top]
+    faces = [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    sol = ob.modifiers.new('sol', 'SOLIDIFY')
+    sol.thickness = 0.005
+    sol.offset = 1
+    W.apply_mods(ob)
+    W.shade_smooth(ob, 50)
+    print('COLLAR', name, 'loop points', n)
+    return ob, top
+
+
+def surface_button(name, src, x, z, lift, mat, r=0.0085):
+    hit, nn = on_surface(src, x, z)
+    if hit is None:
+        return None
+    b = W.cyl(name, r, 0.0045, (0, 0, 0), axis='Y', segs=14, bevel=0.0018)
+    b.matrix_world = Matrix.Translation(hit + nn * lift) @ nn.to_track_quat('Y', 'Z').to_matrix().to_4x4()
+    W.select_only(b)
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    W.assign(b, mat)
+    return b
+
+
+def caps(mats):
+    """Field caps. Germany: M34 Feldmuetze, a low boat-shaped side cap with a turned-up flap all round.
+    Poland: rogatywka wz. 35, a stiff band, a crown flaring to a square top with its corners to the front,
+    back and sides, and a black peak. Both in the uniform material (tinted by the game)."""
+    parts = []
+    hy = J['head'].y + 0.005
+    # M34: band from the brow line up, then a soft low crown
+    band_z = 1.672
+    m34 = helmet_shell('cap_de', Vector((0, hy, band_z + 0.035)), 0.09, 0.114, 0.115,
+                       lambda a: band_z - 0.004 * abs(math.cos(a)), flare=0.0, segs=32, dome_rows=10, skirt_rows=3, thick=0.003)
+    # the side cap's ridge: above the skull the crown narrows side to side into a fold along the top
+    top = J['crown'].z + 0.008
+    for v in m34.data.vertices:
+        if v.co.z > top:
+            k = min(1.0, (v.co.z - top) / (band_z + 0.15 - top))
+            v.co.x *= 1.0 - 0.8 * k
+    for v in m34.data.vertices:  # flatten the very top into a ridge line
+        v.co.z = min(v.co.z, J['crown'].z + 0.04)
+    flap = helmet_shell('cap_de_flap', Vector((0, hy, band_z + 0.004)), 0.0935, 0.1175, 0.001,
+                        lambda a: band_z - 0.006, flare=0.0, segs=32, dome_rows=1, skirt_rows=2, thick=0.003)
+    # keep only the flap ring (drop its tiny dome) and raise it front and back like the real cap
+    bm = bmesh.new()
+    bm.from_mesh(flap.data)
+    kill = [f for f in bm.faces if f.calc_center_median().z > band_z + 0.0035]
+    bmesh.ops.delete(bm, geom=kill, context='FACES')
+    for v in bm.verts:
+        a = math.atan2(v.co.x, -(v.co.y - hy))
+        v.co.z += 0.018 * abs(math.cos(a)) ** 3 * (1 if v.co.z > band_z - 0.003 else 0.5)
+    bm.to_mesh(flap.data)
+    bm.free()
+    for o in (m34, flap):
+        W.assign(o, mats['uniform'])
+        parts.append((o, 'head'))
+    # Rogatywka: band, flared four-cornered crown, peak
+    rb_z = 1.69
+    verts, faces = [], []
+    segs = 32
+    rows = [(rb_z - 0.004, 0.0), (rb_z + 0.035, 0.0), (rb_z + 0.07, 1.0), (rb_z + 0.082, 1.0)]
+    for z, k in rows:
+        for i in range(segs):
+            a = i / segs * 2 * math.pi
+            ux, uy = math.sin(a), -math.cos(a)
+            r0x, r0y = 0.09, 0.112
+            # square top: a superellipse rotated 45 degrees, corners to the front, back and sides
+            sq = (abs(math.cos(a) * 0.7071 - math.sin(a) * 0.7071) ** 4 + abs(math.cos(a) * 0.7071 + math.sin(a) * 0.7071) ** 4) ** -0.25
+            r = 1.0 + k * (0.42 * sq - 0.12)
+            x, y = r0x * ux * r, r0y * uy * r
+            verts.append((x, hy + y, z if z < rb_z + 0.08 else z))
+    for r in range(len(rows) - 1):
+        for i in range(segs):
+            a0, a1 = r * segs + i, r * segs + (i + 1) % segs
+            faces.append((a0, a1, a1 + segs, a0 + segs))
+    # flat top
+    top0 = (len(rows) - 1) * segs
+    verts.append((0, hy, rb_z + 0.082))
+    c = len(verts) - 1
+    for i in range(segs):
+        faces.append((top0 + i, top0 + (i + 1) % segs, c))
+    me = bpy.data.meshes.new('cap_pl')
+    me.from_pydata(verts, [], faces)
+    rog = bpy.data.objects.new('cap_pl', me)
+    bpy.context.scene.collection.objects.link(rog)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    rog.modifiers.new('sol', 'SOLIDIFY').thickness = 0.003
+    W.apply_mods(rog)
+    W.shade_smooth(rog, 40)
+    W.assign(rog, mats['uniform'])
+    parts.append((rog, 'head'))
+    # peak: a curved half-disc at the front of the band, angled down
+    pv, pf = [], []
+    for i in range(13):
+        a = math.radians(-70 + i * (140 / 12))
+        for rr in (1.0, 1.55):
+            x = math.sin(a) * 0.092 * rr
+            y = hy - math.cos(a) * 0.114 * rr
+            z = rb_z - (rr - 1.0) * 0.06
+            pv.append((x, y, z))
+    for i in range(12):
+        pf.append((2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1))
+    me = bpy.data.meshes.new('cap_pl_peak')
+    me.from_pydata(pv, [], pf)
+    peak = bpy.data.objects.new('cap_pl_peak', me)
+    bpy.context.scene.collection.objects.link(peak)
+    peak.modifiers.new('sol', 'SOLIDIFY').thickness = 0.003
+    W.apply_mods(peak)
+    W.shade_smooth(peak, 40)
+    W.assign(peak, mats['visor'])
+    parts.append((peak, 'head'))
+    return parts
+
+
+def uniform_details(nation, g, mats):
+    """Collar, placket, buttons, pockets with flaps and shoulder straps, all built onto the tunic surface."""
+    pre = f'{nation}_'
+    parts = []
+    tunic, skirt = g['tunic'], g['skirt']
+    bv = bvh_of([tunic, skirt])
+    bvs = bvh_of([skirt])
+    cz = J['chest'].z
+    btn = mats['metal'] if nation == 'pl' else mats['metal_paint']
+    col, col_top = collar_from(tunic, 0.042 if nation == 'de' else 0.048, 0.1, pre + 'collar')
+    W.assign(col, mats['collar_de'] if nation == 'de' else mats['uniform'])
+    parts.append((col, 'skin'))
+    neck_z = J['neck'].z - 0.03
+    if nation == 'pl':
+        # branch-of-service patches (lapki) on the collar fronts, laid on the collar
+        bvc = bvh_of([col])
+        for x in (-1, 1):
+            p = rounded_box(pre + f'lapka{x}', (0.03, 0.0025, 0.022), (x * 0.038, J['neck'].y - 0.08, neck_z + 0.024), bevel=0.001, subsurf=0)
+            seat_rigid(p, bvc, 0.0005)
+            W.assign(p, mats['patch_pl'])
+            parts.append((p, 'skin'))
+    # Placket and buttons down the front
+    top_z, bot_z = neck_z - 0.015, J['waist'].z - 0.1
+    plk = patch(pre + 'placket', bv, 0.0, (top_z + bot_z) / 2 - 0.02, 0.036, top_z - bot_z + 0.06, 0.0012, nx=2, nz=12, thick=0.0025)
+    W.assign(plk, mats['uniform'])
+    parts.append((plk, 'skin'))
+    nb = 5 if nation == 'de' else 4
+    for i in range(nb):
+        z = top_z - 0.01 - (top_z - 0.01 - bot_z) * i / (nb - 1)
+        b = surface_button(pre + f'button{i}', bv, 0.0, z, 0.0045, btn)
+        if b:
+            parts.append((b, 'skin'))
+    # Pockets: a patch with real thickness (pleat) and a flap standing slightly proud, with a button
+    for x in (-1, 1):
+        bp = patch(pre + f'pocket_b{x}', bv, x * 0.085, cz + 0.07, 0.115, 0.13, 0.0012, nx=5, nz=6, thick=0.007)
+        fl = patch(pre + f'flap_b{x}', bv, x * 0.085, cz + 0.128, 0.126, 0.048, 0.0085, nx=6, nz=2, point=0.018 if nation == 'de' else 0.006, thick=0.004)
+        sp = patch(pre + f'pocket_s{x}', bvs, x * 0.1, J['hip.L'].z + 0.03, 0.16, 0.17, 0.0012, nx=5, nz=6, thick=0.007)
+        sf = patch(pre + f'flap_s{x}', bvs, x * 0.1, J['hip.L'].z + 0.118, 0.172, 0.052, 0.0085, nx=6, nz=2, point=0.02 if nation == 'de' else 0.006, thick=0.004)
+        for o in (bp, fl, sp, sf):
+            W.assign(o, mats['uniform'])
+            parts.append((o, 'skin'))
+        for k, (px, pz, src) in enumerate(((x * 0.085, cz + 0.118, bv), (x * 0.1, J['hip.L'].z + 0.105, bvs))):
+            b = surface_button(pre + f'pbutton{x}{k}', src, px, pz, 0.0145, btn, r=0.0075)
+            if b:
+                parts.append((b, 'skin'))
+    # Shoulder straps: from beside the collar to the shoulder seam, lying on the shoulder
+    bvt = bvh_of([tunic])
+    for s, x in (('L', 1), ('R', -1)):
+        sh = J[f'shoulder.{s}']
+        a = bvt.ray_cast(Vector((x * 0.075, J['neck'].y + 0.005, 2.0)), Vector((0, 0, -1)))[0]
+        b = bvt.ray_cast(Vector((x * (abs(sh.x) + 0.02), sh.y, 2.0)), Vector((0, 0, -1)))[0]
+        if a is None or b is None:
+            continue
+        pts, nrms = surface_path(bvt, [a, a.lerp(b, 0.5), b], n=6)
+        st = strap_along(pre + f'shoulderstrap{s}', pts, nrms, 0.046, 0.0035, 0.0012)
+        W.assign(st, mats['uniform'] if nation == 'pl' else mats['collar_de'])
+        parts.append((st, 'skin'))
+        nn = nrms[2]
+        bb = W.cyl(pre + f'sbutton{s}', 0.0065, 0.004, (0, 0, 0), axis='Y', segs=12, bevel=0.0012)
+        bb.matrix_world = Matrix.Translation(pts[2] + nn * 0.0065) @ nn.to_track_quat('Y', 'Z').to_matrix().to_4x4()
+        W.select_only(bb)
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        W.assign(bb, btn)
+        parts.append((bb, 'skin'))
+    return parts
+
+
+def kit(nation, g, mats):
+    """Belt and everything on it, built against the uniform: nothing floats."""
+    pre = f'{nation}_'
+    parts = []
+    tunic, skirt = g['tunic'], g['skirt']
+    cy = J['pelvis'].y
+    belt_z = J['waist'].z - 0.005
+    bvb = bvh_of([tunic, skirt])
+    # Belt: its outline projected onto the tunic, 2 mm off the cloth
+    top = ring_outline([tunic, skirt], belt_z + 0.0225, 0.003, cy, segs=48)
+    bot = ring_outline([tunic, skirt], belt_z - 0.0225, 0.003, cy, segs=48)
+    n = len(top)
+    me = bpy.data.meshes.new(pre + 'belt')
+    me.from_pydata([tuple(p) for p in top] + [tuple(p) for p in bot], [], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)])
+    belt = bpy.data.objects.new(pre + 'belt', me)
+    bpy.context.scene.collection.objects.link(belt)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    belt.modifiers.new('sol', 'SOLIDIFY').thickness = 0.0045
+    W.apply_mods(belt)
+    W.shade_smooth(belt, 50)
+    W.assign(belt, mats['leather'])
+    parts.append((belt, 'skin'))
+    trunk = trunk_of(tunic)
+    bv_belt = bvh_of([belt, skirt, trunk])
+    front = min(top, key=lambda p: p.y)
+    bk = rounded_box(pre + 'buckle', (0.056 if nation == 'de' else 0.05, 0.006, 0.044), (0, front.y - 0.01, belt_z), bevel=0.003, subsurf=0)
+    seat_rigid(bk, bvh_of([belt]), 0.0005)
+    W.assign(bk, mats['metal_paint'] if nation == 'de' else mats['metal'])
+    parts.append((bk, 'skin'))
+
+    def belt_point(x, back=False):
+        cands = [p for p in top if (p.y - cy) * (1 if back else -1) > 0]
+        return min(cands, key=lambda p: abs(p.x - x))
+
+    def hang(ob, x, back=False, drop=0.0, surf=None):
+        """Puts an object's top edge at the top of the belt at x and rests it against the body below."""
+        p = belt_point(x, back)
+        W.select_only(ob)
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        zmax = max(v.co.z for v in ob.data.vertices)
+        c = sum((v.co for v in ob.data.vertices), Vector()) / len(ob.data.vertices)
+        shift = Vector((p.x - c.x, p.y - c.y + (0.03 if back else -0.03), p.z + 0.012 - drop - zmax))
+        for v in ob.data.vertices:
+            v.co += shift
+        seat_rigid(ob, surf or bv_belt, 0.001)
+        return ob
+
+    def loop_over_belt(name, x, width, back=False):
+        """The leather loop by which a pouch or bag hangs: over the top of the belt and down behind it."""
+        p = belt_point(x, back)
+        nn = bvb.find_nearest(p)[1]
+        ctrl = [p + Vector((0, 0, -0.035)) + nn * 0.012, p + Vector((0, 0, 0.026)) + nn * 0.008, p + Vector((0, 0, 0.03)) - nn * 0.002]
+        pts, nrms = surface_path(bvh_of([belt]), ctrl, n=4, iters=2)
+        st = strap_along(name, pts, nrms, width, 0.003, 0.0015)
+        W.assign(st, mats['leather'])
+        return st
+
+    if nation == 'de':
+        # K98k pouches: three pockets on one back plate each side of the buckle, hung on the belt
+        for x in (-1, 1):
+            pieces = []
+            for k in range(3):
+                pieces.append(rounded_box(pre + f'pouchc{x}{k}', (0.043, 0.032, 0.07), (k * 0.045 * x, 0, 0), bevel=0.007))
+                pieces.append(rounded_box(pre + f'pouchl{x}{k}', (0.046, 0.036, 0.018), (k * 0.045 * x, -0.002, 0.03), bevel=0.005))
+            pieces.append(rounded_box(pre + f'pouchp{x}', (0.14, 0.006, 0.075), (x * 0.045, 0.018, 0.0), bevel=0.003, subsurf=0))
+            pouch = W.join(pre + f'pouch{x}', pieces)
+            hang(pouch, x * 0.105)
+            W.assign(pouch, mats['leather'])
+            parts.append((pouch, 'skin'))
+            for k in range(2):
+                parts.append((loop_over_belt(pre + f'ploop{x}{k}', x * (0.075 + k * 0.06), 0.02), 'skin'))
+        # Y-straps: hooks on the belt front, over the shoulders, a D-ring in the middle of the back,
+        # one strap down to the belt behind.
+        bvt = bvh_of([tunic])
+        bvtb = bvh_of([tunic, belt])
+        ring_pt = on_surface(bvt, 0.0, J['chest'].z + 0.02, front=False)[0]
+        for s, x in (('L', 1), ('R', -1)):
+            f0 = belt_point(x * 0.1)
+            f1 = on_surface(bvt, x * 0.1, J['chest'].z, True)[0]
+            f2 = on_surface(bvt, x * 0.098, J['uchest'].z + 0.02, True)[0]
+            sh = bvt.ray_cast(Vector((x * 0.1, J['neck'].y + 0.01, 2.0)), Vector((0, 0, -1)))[0]
+            b1 = on_surface(bvt, x * 0.095, J['uchest'].z + 0.02, False)[0]
+            b2 = on_surface(bvt, x * 0.05, J['chest'].z + 0.07, False)[0]
+            ctrl = [p for p in (f0 + Vector((0, 0, 0.02)), f1, f2, sh, b1, b2, ring_pt) if p is not None]
+            pts, nrms = surface_path(bvtb, ctrl, n=8)
+            st = strap_along(pre + f'ystrap{s}', pts, nrms, 0.03, 0.0035, 0.0025)
+            W.assign(st, mats['leather'])
+            parts.append((st, 'skin'))
+            hook = rounded_box(pre + f'yhook{s}', (0.022, 0.006, 0.03), (f0.x, f0.y - 0.008, f0.z + 0.01), bevel=0.002, subsurf=0)
+            seat_rigid(hook, bvh_of([belt]), 0.0005)
+            W.assign(hook, mats['metal_paint'])
+            parts.append((hook, 'skin'))
+        rb = belt_point(0.0, back=True)
+        pts, nrms = surface_path(bvtb, [ring_pt, ring_pt.lerp(rb, 0.5), rb + Vector((0, 0, 0.015))], n=6)
+        st = strap_along(pre + 'ystrap_back', pts, nrms, 0.034, 0.0035, 0.0025)
+        W.assign(st, mats['leather'])
+        parts.append((st, 'skin'))
+        ring = W.torus_arc(pre + 'dring', 0.016, 0.003, 0, 2 * math.pi, (0, 0, 0))
+        nn = bvt.find_nearest(ring_pt)[1]
+        ring.matrix_world = Matrix.Translation(ring_pt + nn * 0.006) @ nn.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+        W.select_only(ring)
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        W.assign(ring, mats['metal_paint'])
+        parts.append((ring, 'skin'))
+        # Gas-mask canister: fluted can across the back on the right, against the body
+        can = W.lathe(pre + 'gascan', [(0, 0), (0, 0.052), (0.012, 0.056), (0.235, 0.056), (0.25, 0.048), (0.255, 0)], segs=24)
+        can.rotation_euler = (0, math.radians(90), math.radians(-10))
+        W.select_only(can)
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        hang(can, -0.1, back=True, drop=0.07, surf=bv_belt)
+        W.assign(can, mats['metal_paint'])
+        parts.append((can, 'skin'))
+        # Bayonet in its frog on the left hip
+        bay = rounded_box(pre + 'bayonet', (0.024, 0.014, 0.3), (0, 0, 0), bevel=0.004)
+        hang(bay, 0.19, back=False, drop=0.02)
+        W.assign(bay, mats['metal_paint'])
+        parts.append((bay, 'skin'))
+        parts.append((loop_over_belt(pre + 'bayloop', 0.19, 0.022), 'skin'))
+    else:
+        # Polish pouches: two large leather pouches either side of the buckle, on belt loops
+        for x in (-1, 1):
+            body_ = rounded_box(pre + f'pouchb{x}', (0.088, 0.036, 0.078), (0, 0, 0), bevel=0.01)
+            lid = rounded_box(pre + f'pouchl{x}', (0.092, 0.04, 0.022), (0, -0.002, 0.033), bevel=0.006)
+            pouch = W.join(pre + f'pouch{x}', [body_, lid])
+            hang(pouch, x * 0.1)
+            W.assign(pouch, mats['leather'])
+            parts.append((pouch, 'skin'))
+            parts.append((loop_over_belt(pre + f'ploop{x}', x * 0.1, 0.024), 'skin'))
+        # Gas-mask bag on the left hip, on a sling over the right shoulder
+        gb = rounded_box(pre + 'gasbag', (0.075, 0.17, 0.2), (0, 0, 0), bevel=0.03)
+        hang(gb, 0.2, back=False, drop=0.05)
+        W.assign(gb, mats['canvas'])
+        parts.append((gb, 'skin'))
+        bvt = bvh_of([tunic])
+        top_bag = max(gb.data.vertices, key=lambda v: v.co.z).co.copy()
+        sh = bvt.ray_cast(Vector((-0.11, J['neck'].y + 0.01, 2.0)), Vector((0, 0, -1)))[0]
+        ctrl = [top_bag + Vector((0, 0, -0.01)), on_surface(bvt, 0.1, J['chest'].z - 0.05, True)[0],
+                on_surface(bvt, -0.02, J['uchest'].z, True)[0], sh, on_surface(bvt, -0.02, J['uchest'].z, False)[0],
+                on_surface(bvt, 0.12, J['chest'].z - 0.05, False)[0], top_bag + Vector((0, 0.03, -0.01))]
+        pts, nrms = surface_path(bvh_of([tunic, belt, gb]), [p for p in ctrl if p is not None], n=8)
+        sl = strap_along(pre + 'gassling', pts, nrms, 0.025, 0.003, 0.0035)
+        W.assign(sl, mats['canvas'])
+        parts.append((sl, 'skin'))
+    # Spade on the left hip behind, hung on the belt
+    sp = rounded_box(pre + 'spade', (0.032, 0.15, 0.21), (0, 0, 0), bevel=0.012)
+    hang(sp, 0.15, back=True, drop=0.02)
+    W.assign(sp, mats['leather'])
+    parts.append((sp, 'skin'))
+    parts.append((loop_over_belt(pre + 'sploop', 0.15, 0.022, back=True), 'skin'))
+    bpy.data.objects.remove(trunk)
+    return parts
+
+
+def optional_kit(mats, g):
+    """Bread bag with canteen (right hip, behind) and pack (on the back): shown or hidden per soldier."""
+    parts = []
+    tunic, skirt = g['tunic'], g['skirt']
+    trunk = trunk_of(tunic)
+    bv = bvh_of([trunk, skirt])
+    belt_z = J['waist'].z - 0.005
+    cy = J['pelvis'].y
+    bag = rounded_box('breadbag', (0.07, 0.21, 0.18), (-0.17, cy + 0.09, belt_z - 0.1), bevel=0.025)
+    seat_rigid(bag, bv, 0.001)
+    W.assign(bag, mats['canvas'])
+    parts.append((bag, 'skin'))
+    cant = W.sphere('breadbag_canteen', 0.065, (0, 0, 0), segs=16)
+    cant.scale = (0.5, 0.95, 1.3)
+    xmin = min(v.co.x for v in bag.data.vertices)
+    place(cant, (xmin - 0.03, cy + 0.11, belt_z - 0.12))
+    seat_rigid(cant, bvh_of([bag]), 0.001)
+    W.assign(cant, mats['metal_paint'])
+    parts.append((cant, 'skin'))
+    pack = rounded_box('pack', (0.32, 0.12, 0.3), (0, J['chest'].y + 0.22, J['chest'].z + 0.08), bevel=0.025)
+    seat_rigid(pack, bvh_of([trunk]), 0.002)
+    bpy.data.objects.remove(trunk)
+    W.assign(pack, mats['canvas'])
+    parts.append((pack, 'skin'))
+    return parts
+
+
+# ------------------------------------------------------------------------------------------------
+# Skeleton (same bones as before, new joints)
 # ------------------------------------------------------------------------------------------------
 BONES = [
-    # name, head joint, tail joint, parent
     ('hips', 'pelvis', 'waist', None), ('spine', 'waist', 'chest', 'hips'), ('chest', 'chest', 'uchest', 'spine'),
     ('neck', 'neck', 'headb', 'chest'), ('head', 'headb', 'crown', 'neck'),
 ]
-for s in 'LR':
+for _s in 'LR':
     BONES += [
-        (f'shoulder.{s}', 'uchest', f'shoulder.{s}', 'chest'), (f'upperarm.{s}', f'shoulder.{s}', f'elbow.{s}', f'shoulder.{s}'),
-        (f'forearm.{s}', f'elbow.{s}', f'wrist.{s}', f'upperarm.{s}'), (f'hand.{s}', f'wrist.{s}', None, f'forearm.{s}'),
-        (f'thigh.{s}', f'hip.{s}', f'knee.{s}', 'hips'), (f'shin.{s}', f'knee.{s}', f'ankle.{s}', f'thigh.{s}'),
-        (f'foot.{s}', f'ankle.{s}', f'toe.{s}', f'shin.{s}'),
+        (f'shoulder.{_s}', 'uchest', f'shoulder.{_s}', 'chest'), (f'upperarm.{_s}', f'shoulder.{_s}', f'elbow.{_s}', f'shoulder.{_s}'),
+        (f'forearm.{_s}', f'elbow.{_s}', f'wrist.{_s}', f'upperarm.{_s}'), (f'hand.{_s}', f'wrist.{_s}', None, f'forearm.{_s}'),
+        (f'thigh.{_s}', f'hip.{_s}', f'knee.{_s}', 'hips'), (f'shin.{_s}', f'knee.{_s}', f'ankle.{_s}', f'thigh.{_s}'),
+        (f'foot.{_s}', f'ankle.{_s}', f'toe.{_s}', f'shin.{_s}'),
     ]
 
 
@@ -176,14 +880,12 @@ def skeleton():
     eb = arm.edit_bones
     for name, h, t, parent in BONES:
         b = eb.new(name)
-        b.head = Vector(J[h]) if h != 'uchest' else Vector((0, 0, 1.44))
-        if t is None:  # hand: along the forearm for 0.16 m
+        b.head = J[h].copy()
+        if t is None:
             s = name[-1]
-            d = (Vector(J[f'palm.{s}']) - Vector(J[f'wrist.{s}'])).normalized()
-            b.tail = b.head + d * 0.16
+            b.tail = b.head + SB.HAND_FRAMES[s][0] * 0.16
         else:
-            b.tail = Vector(J[t])
-        # Local Z forward (-Y): a positive rotation about local X then swings the bone forward.
+            b.tail = J[t].copy()
         b.align_roll(Vector((0, -1, 0)))
         if parent:
             b.parent = eb[parent]
@@ -201,194 +903,84 @@ def bind(body, rig):
     bpy.ops.object.parent_set(type='ARMATURE_AUTO')
 
 
-def attach(ob, rig, bone):
-    """Rigid part following one bone: a vertex group named after the bone with full weight, so the part is
-    skinned (it can later be merged with other parts into one skinned mesh)."""
+ARM_BONES = tuple(f'{b}.{s}' for b in ('upperarm', 'forearm', 'hand') for s in 'LR')
+
+
+def skin_like(ob, src, rig, arms='none', skirt=False):
+    """Weights copied from the skinned body (nearest surface point).
+
+    arms: 'all' keeps arm weights everywhere (hands, skin), 'sleeves' only where the garment is a sleeve,
+    'none' removes them (skirt, trousers, kit: at rest the hands hang beside the hips, and without this the
+    skirt would follow the hands). A vertex left with no weight goes to the trunk bone at its height.
+    skirt: the tunic skirt follows the thighs only halfway (the rest from the hips), so it swings instead of
+    splitting with each leg."""
+    for g in src.vertex_groups:
+        if g.name not in ob.vertex_groups:
+            ob.vertex_groups.new(name=g.name)
+    dt = ob.modifiers.new('wt', 'DATA_TRANSFER')
+    dt.object = src
+    dt.use_vert_data = True
+    dt.data_types_verts = {'VGROUP_WEIGHTS'}
+    dt.vert_mapping = 'POLYINTERP_NEAREST'
+    W.select_only(ob)
+    bpy.ops.object.modifier_apply(modifier='wt')
+    if arms == 'all' and not skirt:
+        return
+    vg = ob.vertex_groups
+    idx = {g.index: g.name for g in vg}
+    arm_idx = {vg[n].index for n in ARM_BONES if n in vg}
+    thigh_idx = {vg[n].index for n in ('thigh.L', 'thigh.R') if n in vg}
+    for v in ob.data.vertices:
+        keep_arms = arms == 'all' or (arms == 'sleeves' and SC.classify(v.co, J)[0] in ('uarm', 'farm', 'hand'))
+        ws = {g.group: g.weight for g in v.groups}
+        if not keep_arms:
+            for gi in arm_idx:
+                if gi in ws:
+                    vg[idx[gi]].remove([v.index])
+                    ws.pop(gi)
+        if skirt:
+            moved = 0.0
+            for gi in thigh_idx:
+                if gi in ws:
+                    half = ws[gi] * 0.5
+                    vg[idx[gi]].add([v.index], half, 'REPLACE')
+                    moved += half
+            if moved:
+                vg['hips'].add([v.index], ws.get(vg['hips'].index, 0.0) + moved, 'REPLACE')
+        if sum(ws.values()) < 1e-3:
+            z = v.co.z
+            bone = 'chest' if z > J['chest'].z - 0.05 else 'spine' if z > J['waist'].z else 'hips'
+            vg[bone].add([v.index], 1.0, 'REPLACE')
+
+
+def attach(ob, bone):
     vg = ob.vertex_groups.new(name=bone)
     vg.add(list(range(len(ob.data.vertices))), 1.0, 'REPLACE')
-    ob['bone'] = bone
-
-
-# Which parts merge into which exported mesh (the game shows the meshes a country uses).
-GROUPS = {
-    'body': ('belt', 'buckle', 'collar', 'tunic_skirt', 'pocket_', 'ear_', 'canteen', 'shovel'),
-    'de_kit': ('de_',),
-    'pl_kit': ('pl_',),
-    'pack': ('pack',),
-    'breadbag': ('breadbag',),
-    'helmet_m35': ('helmet_m35',),
-    'helmet_wz31': ('helmet_wz31',),
-}
-
-
-def merge_groups(body, parts, rig):
-    """Joins parts into skinned meshes per group; returns the exported mesh objects."""
-    out = []
-    # Decide membership before joining (joining removes the merged objects).
-    groups = {g: [p for p in parts if p.name.startswith(pre)] for g, pre in GROUPS.items()}
-    groups['body'] = [body] + groups['body']
-    for gname, members in groups.items():
-        if not members:
-            continue
-        W.select_only(members[0])
-        for m in members[1:]:
-            m.select_set(True)
-        bpy.context.view_layer.objects.active = members[0]
-        if len(members) > 1:
-            bpy.ops.object.join()
-        ob = bpy.context.view_layer.objects.active
-        ob.name = gname
-        ob.data.name = gname
-        if gname != 'body':
-            ob.parent = rig
-            mod = ob.modifiers.new('rig', 'ARMATURE')
-            mod.object = rig
-        out.append(ob)
-    return out
-
-
-def fp_arms(body):
-    """First-person arms: a copy of the skinned body keeping only the arms from below the shoulder."""
-    arms = body.copy()
-    arms.data = body.data.copy()
-    arms.name = 'fp_arms'
-    arms.data.name = 'fp_arms'
-    bpy.context.scene.collection.objects.link(arms)
-    bm = bmesh.new()
-    bm.from_mesh(arms.data)
-    kill = [v for v in bm.verts if not (abs(v.co.x) > 0.20 and v.co.z > 0.78 and v.co.z < 1.46)]
-    bmesh.ops.delete(bm, geom=kill, context='VERTS')
-    bm.to_mesh(arms.data)
-    bm.free()
-    return arms
 
 
 # ------------------------------------------------------------------------------------------------
-# Kit: helmets, webbing, pouches, bags
-# ------------------------------------------------------------------------------------------------
-def kit(rig, mats):
-    parts = []
-
-    def part(ob, bone, mat, name):
-        W.apply_mods(ob)
-        W.select_only(ob)
-        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-        ob.name = name
-        W.assign(ob, mat)
-        W.shade_smooth(ob, 50)
-        attach(ob, rig, bone)
-        parts.append(ob)
-        return ob
-
-    hz = 1.752  # helmet seat height: the brim sits just above the eyebrows
-    # German M35 Stahlhelm: deep dome, flared skirt and short visor
-    m35 = W.lathe('m35', [(hz + 0.135, 0.0), (hz + 0.13, 0.04), (hz + 0.11, 0.085), (hz + 0.07, 0.112), (hz + 0.02, 0.122),
-                          (hz - 0.02, 0.124), (hz - 0.05, 0.132), (hz - 0.075, 0.145), (hz - 0.08, 0.148)], segs=36, axis='Z', closed=False)
-    m35.scale = (1.0, 1.12, 1.0)
-    m35.location.y = 0.006
-    sol = m35.modifiers.new('sol', 'SOLIDIFY')
-    sol.thickness = 0.004
-    part(m35, 'head', mats['helmet'], 'helmet_m35')
-    # Polish wz. 31: rounder dome with a narrow, even brim
-    wz31 = W.lathe('wz31', [(hz + 0.14, 0.0), (hz + 0.135, 0.045), (hz + 0.11, 0.092), (hz + 0.06, 0.118), (hz + 0.0, 0.126),
-                            (hz - 0.03, 0.128), (hz - 0.035, 0.150), (hz - 0.04, 0.152)], segs=36, axis='Z', closed=False)
-    wz31.scale = (1.0, 1.1, 1.0)
-    wz31.location.y = 0.004
-    sol = wz31.modifiers.new('sol', 'SOLIDIFY')
-    sol.thickness = 0.004
-    part(wz31, 'head', mats['helmet'], 'helmet_wz31')
-    # Belt with buckle
-    bl = W.lathe('belt2', [(0.985, 0.0), (0.985, 1.0), (1.03, 1.0), (1.03, 0.0)], segs=40, axis='Z', closed=False)
-    bl.scale = (0.158, 0.118, 1.0)
-    part(bl, 'hips', mats['leather'], 'belt')
-    buckle = W.box('buckle', (0.05, 0.008, 0.038), (0, -0.122, 1.008), bevel=0.003)
-    part(buckle, 'hips', mats['metal'], 'buckle')
-    # Ammunition pouches: German 3+3, Polish 2 (country set chosen in game by name prefix)
-    for side in (-1, 1):
-        for k in range(3):
-            p = W.box(f'pouch_de{side}{k}', (0.038, 0.03, 0.06), (side * (0.045 + k * 0.042), -0.13, 0.975), bevel=0.008)
-            W.add_mods(p, subsurf=1)
-            part(p, 'hips', mats['leather'], f'de_pouch_{side}_{k}')
-        p = W.box(f'pouch_pl{side}', (0.07, 0.034, 0.065), (side * 0.075, -0.13, 0.975), bevel=0.01)
-        W.add_mods(p, subsurf=1)
-        part(p, 'hips', mats['leather'], f'pl_pouch_{side}')
-    # Y-straps / braces over the shoulders
-    for side in (-1, 1):
-        st = W.box(f'strap{side}', (0.03, 0.012, 0.42), (side * 0.085, -0.108, 1.24), bevel=0.003, rot=(math.radians(-6), math.radians(side * -8), 0))
-        part(st, 'chest', mats['leather'], f'de_strap_{side}')
-        st2 = W.box(f'strapb{side}', (0.03, 0.012, 0.42), (side * 0.09, 0.11, 1.24), bevel=0.003, rot=(math.radians(6), math.radians(side * 8), 0))
-        part(st2, 'chest', mats['leather'], f'de_strapb_{side}')
-    # Bread bag (left hip) and canteen, entrenching tool (right hip)
-    bag = W.box('bread', (0.05, 0.2, 0.17), (0.17, 0.02, 0.92), bevel=0.02)
-    W.add_mods(bag, subsurf=1)
-    part(bag, 'hips', mats['canvas'], 'breadbag')
-    cant = W.sphere('canteen', 0.06, (0.2, 0.08, 0.90), segs=16)
-    cant.scale = (0.6, 1.0, 1.35)
-    part(cant, 'hips', mats['canvas'], 'canteen')
-    shovel = W.box('shovel', (0.03, 0.15, 0.2), (-0.17, 0.05, 0.9), bevel=0.012)
-    part(shovel, 'hips', mats['leather'], 'shovel')
-    # German gas mask canister (fluted cylinder) on the back; Polish gas mask bag at the side
-    can = W.lathe('gascan', [(0, 0), (0, 0.055), (0.03, 0.058), (0.24, 0.058), (0.26, 0.05), (0.26, 0)], segs=24)
-    can.location = (0.07, 0.15, 1.0)
-    can.rotation_euler = (0, math.radians(-90), 0)
-    part(can, 'spine', mats['metal_paint'], 'de_gasmask')
-    gb = W.box('gasbag', (0.06, 0.16, 0.18), (-0.18, -0.02, 0.92), bevel=0.02)
-    W.add_mods(gb, subsurf=1)
-    part(gb, 'hips', mats['canvas'], 'pl_gasmask')
-    # Backpack (Polish tornister) / German A-frame bundle
-    pack = W.box('pack', (0.3, 0.12, 0.32), (0, 0.17, 1.26), bevel=0.02)
-    W.add_mods(pack, subsurf=1)
-    part(pack, 'chest', mats['canvas'], 'pack')
-    # Collar of the tunic
-    col = W.lathe('collar', [(1.505, 0.075), (1.505, 0.078), (1.555, 0.066), (1.555, 0.063)], segs=28, axis='Z', closed=False)
-    col.scale = (1.0, 1.08, 1.0)
-    sol = col.modifiers.new('sol', 'SOLIDIFY')
-    sol.thickness = 0.008
-    part(col, 'chest', mats['uniform'], 'collar')
-    # Tunic skirt below the belt (flared) and the four pockets of the field tunic
-    skirt = W.lathe('skirt', [(0.99, 1.0), (0.93, 1.06), (0.86, 1.12), (0.80, 1.15)], segs=36, axis='Z', closed=False)
-    skirt.scale = (0.165, 0.118, 1.0)
-    sol = skirt.modifiers.new('sol', 'SOLIDIFY')
-    sol.thickness = 0.006
-    part(skirt, 'hips', mats['uniform'], 'tunic_skirt')
-    for x in (-1, 1):
-        pk = W.box(f'pocket{x}', (0.075, 0.012, 0.085), (x * 0.075, -0.112, 1.31), bevel=0.006)
-        part(pk, 'chest', mats['uniform'], f'pocket_chest_{x}')
-        fl = W.box(f'flap{x}', (0.08, 0.014, 0.03), (x * 0.075, -0.118, 1.355), bevel=0.006)
-        part(fl, 'chest', mats['uniform'], f'pocket_flap_{x}')
-        lp = W.box(f'lpocket{x}', (0.09, 0.012, 0.10), (x * 0.09, -0.132, 0.90), bevel=0.008, rot=(math.radians(-8), 0, 0))
-        part(lp, 'hips', mats['uniform'], f'pocket_skirt_{x}')
-    # Ears
-    for x in (-1, 1):
-        e = W.sphere(f'ear{x}', 0.028, (x * 0.094, 0.005, 1.668), segs=12)
-        e.scale = (0.35, 0.7, 1.0)
-        part(e, 'head', mats['skin'], f'ear_{x}')
-    return parts
-
-
-# ------------------------------------------------------------------------------------------------
-# Animation
+# Animation (procedural, unchanged in kind)
 # ------------------------------------------------------------------------------------------------
 def key_pose(rig, frame, rot, hips_z=0.0, hips_y=0.0):
     for pb in rig.pose.bones:
         pb.rotation_euler = Euler(rot.get(pb.name, (0, 0, 0)), 'XYZ')
         pb.keyframe_insert('rotation_euler', frame=frame)
     hb = rig.pose.bones['hips']
-    hb.location = (0, hips_y, hips_z)
+    # Pose-bone location is in the bone's own axes: Y runs up the spine (vertical), Z was rolled to point
+    # forward (-Y in Blender). hips_z is the vertical drop, hips_y a shift backward.
+    hb.location = (0, hips_z, -hips_y)
     hb.keyframe_insert('location', frame=frame)
 
 
 def gait(t, thigh_f, thigh_b, knee_swing, knee_stance, lean, bob, twist):
-    """One frame of a locomotion cycle (t in 0..1). Left leg leads at t=0. Returns (rotations, hips_z)."""
     rot = {}
     for s, ph in (('L', 0.0), ('R', 0.5)):
         a = 2 * math.pi * (t + ph)
         sw = math.sin(a)
         thigh = (thigh_f if sw > 0 else thigh_b) * sw
-        # The knee bends most while the leg swings forward (thigh moving forward: cos > 0).
         swing = max(0.0, math.cos(a - 0.6))
         knee = -(knee_stance + knee_swing * swing ** 1.4)
-        foot = -0.5 * (thigh + knee) * 0.6 + (0.25 if math.cos(a) < -0.6 else 0.0) * 0.0
+        foot = -0.5 * (thigh + knee) * 0.6
         rot[f'thigh.{s}'] = (thigh, 0, 0)
         rot[f'shin.{s}'] = (knee, 0, 0)
         rot[f'foot.{s}'] = (foot, 0, 0)
@@ -402,9 +994,8 @@ def gait(t, thigh_f, thigh_b, knee_swing, knee_stance, lean, bob, twist):
 
 
 ARMS_READY = {
-    # Arms relaxed toward a low ready; the game places the hands on the real weapon with IK.
-    'upperarm.L': (math.radians(20), 0, math.radians(-30)), 'forearm.L': (math.radians(45), 0, 0),
-    'upperarm.R': (math.radians(10), 0, math.radians(30)), 'forearm.R': (math.radians(50), 0, 0),
+    'upperarm.L': (math.radians(20), 0, math.radians(-15)), 'forearm.L': (math.radians(45), 0, 0),
+    'upperarm.R': (math.radians(10), 0, math.radians(15)), 'forearm.R': (math.radians(50), 0, 0),
 }
 
 
@@ -428,12 +1019,12 @@ def action(rig, name, frames, fn, loop=True):
 
 def animations(rig):
     stride = {}
-    leg = 0.83
+    leg = J['hip.L'].z - J['ankle.L'].z
+    crouch_drop = 0.37 * leg / 0.83
 
     def loco(name, secs, thigh_f, thigh_b, knee_swing, knee_stance, lean, bob, twist):
         frames = int(round(secs * FPS))
         action(rig, name, frames, lambda t: (*gait(t, thigh_f, thigh_b, knee_swing, knee_stance, lean, bob, twist), 0.0))
-        # Distance covered by the stance foot per cycle (two steps) -> natural speed
         step = leg * (math.sin(thigh_f) + math.sin(thigh_b))
         stride[name] = (2 * step) / secs
 
@@ -454,7 +1045,7 @@ def animations(rig):
         r.update(extra)
         return r
 
-    action(rig, 'crouch_idle', 60, lambda t: (crouch_rot({'chest': (math.radians(6 + 1.5 * math.sin(2 * math.pi * t)), 0, 0)}), -0.37, 0.05))
+    action(rig, 'crouch_idle', 60, lambda t: (crouch_rot({'chest': (math.radians(6 + 1.5 * math.sin(2 * math.pi * t)), 0, 0)}), -crouch_drop, 0.05))
 
     def crouch_walk(t):
         rot, _ = gait(t, math.radians(28), math.radians(22), math.radians(45), math.radians(0), 0, 0, math.radians(4))
@@ -462,10 +1053,39 @@ def animations(rig):
         for s in 'LR':
             base[f'thigh.{s}'] = (base[f'thigh.{s}'][0] + rot[f'thigh.{s}'][0] * 0.7, 0, base[f'thigh.{s}'][2])
             base[f'shin.{s}'] = (base[f'shin.{s}'][0] + rot[f'shin.{s}'][0] * 0.5 + math.radians(10), 0, 0)
-        return base, -0.36 + 0.015 * math.cos(4 * math.pi * t), 0.05
+        return base, -crouch_drop + 0.01 + 0.015 * math.cos(4 * math.pi * t), 0.05
 
     action(rig, 'crouch_walk', int(1.15 * FPS), crouch_walk)
     stride['crouch_walk'] = 2 * leg * (math.sin(math.radians(28 * 0.7)) + math.sin(math.radians(22 * 0.7))) / 1.15
+
+    # Prone: the trunk turned face down about the hips, the hips lowered to the ground and moved back so
+    # the body lies centred on the soldier's position; chest and head raised to look and aim.
+    prone_drop = J['pelvis'].z - 0.14
+
+    def prone_rot(extra):
+        r = {'hips': (math.radians(88), 0, 0), 'spine': (math.radians(-6), 0, 0), 'chest': (math.radians(-20), 0, 0),
+             'neck': (math.radians(-48), 0, 0), 'head': (math.radians(-10), 0, 0)}
+        for s, sx in (('L', 1), ('R', -1)):
+            r[f'thigh.{s}'] = (math.radians(-3), 0, math.radians(-7 * sx))
+            r[f'shin.{s}'] = (math.radians(-4), 0, 0)
+            r[f'foot.{s}'] = (math.radians(35), 0, 0)
+        r.update(extra)
+        return r
+
+    action(rig, 'prone_idle', 60, lambda t: (prone_rot({'chest': (math.radians(-20 + 1.2 * math.sin(2 * math.pi * t)), 0, 0)}), -prone_drop, 0.5))
+
+    def crawl(t):
+        r = prone_rot({})
+        for s, ph, sx in (('L', 0.0, 1), ('R', 0.5, -1)):
+            a = 2 * math.pi * (t + ph)
+            k = 0.5 + 0.5 * math.sin(a)  # 1 = knee drawn up
+            r[f'thigh.{s}'] = (math.radians(-3 + 28 * k), 0, math.radians(-(7 + 22 * k) * sx))
+            r[f'shin.{s}'] = (math.radians(-4 - 70 * k), 0, 0)
+        r['spine'] = (math.radians(-6), 0, math.radians(5 * math.sin(2 * math.pi * t)))
+        return r, -prone_drop + 0.02 * abs(math.sin(2 * math.pi * t)), 0.5
+
+    action(rig, 'prone_crawl', int(1.4 * FPS), crawl)
+    stride['prone_crawl'] = 0.62 / 1.4
 
     def death(t):
         k = min(1.0, t * 1.6)
@@ -481,40 +1101,293 @@ def animations(rig):
 
 
 # ------------------------------------------------------------------------------------------------
-def main():
-    W.reset()
-    mats = {
-        'skin': W.plain_material('skin', (0.62, 0.36, 0.24), rough=0.55),
-        'uniform': W.plain_material('uniform', (0.5, 0.5, 0.5), rough=0.92),
-        'legwear': W.plain_material('legwear', (0.5, 0.5, 0.5), rough=0.9),
-        'boots': W.plain_material('boots', (0.03, 0.025, 0.02), rough=0.45),
-        'helmet': W.plain_material('helmet', (0.5, 0.5, 0.5), rough=0.75, metal=0.2),
-        'leather': W.plain_material('leather', (0.5, 0.5, 0.5), rough=0.55),
-        'canvas': W.plain_material('canvas', (0.5, 0.5, 0.5), rough=0.95),
-        'metal': W.plain_material('metal', (0.45, 0.45, 0.43), rough=0.35, metal=1.0),
-        'metal_paint': W.plain_material('metal_paint', (0.5, 0.5, 0.5), rough=0.7, metal=0.3),
+def materials():
+    pm = W.plain_material
+    return {
+        'skin': pm('skin', (0.62, 0.42, 0.32), rough=0.55),
+        'hair': pm('hair', (0.06, 0.045, 0.03), rough=0.8),
+        'eye': pm('eye', (0.8, 0.78, 0.74), rough=0.2),
+        'iris': pm('iris', (0.12, 0.1, 0.08), rough=0.2),
+        'uniform': pm('uniform', (0.5, 0.5, 0.5), rough=0.95),
+        'collar_de': pm('collar', (0.13, 0.17, 0.14), rough=0.95),
+        'patch_pl': pm('patch', (0.06, 0.08, 0.2), rough=0.9),
+        'visor': pm('visor', (0.015, 0.013, 0.012), rough=0.35),
+        'legwear': pm('legwear', (0.5, 0.5, 0.5), rough=0.95),
+        'boots': pm('boots', (0.03, 0.025, 0.02), rough=0.45),
+        'helmet': pm('helmet', (0.5, 0.5, 0.5), rough=0.75, metal=0.2),
+        'leather': pm('leather', (0.5, 0.5, 0.5), rough=0.55),
+        'canvas': pm('canvas', (0.5, 0.5, 0.5), rough=0.95),
+        'metal': pm('metal', (0.55, 0.5, 0.35), rough=0.35, metal=1.0),
+        'metal_paint': pm('metal_paint', (0.5, 0.5, 0.5), rough=0.7, metal=0.3),
     }
-    body = body_mesh()
-    shape_head(body)
-    assign_zones(body, [mats['skin'], mats['uniform'], mats['legwear'], mats['boots']])
+
+
+def face_shapes(ob):
+    """Shape keys for face variety; the game mixes them per soldier (positive and negative). Smooth
+    displacement fields round landmarks measured on this mesh (nose tip, chin), applied to everything in the
+    head group (skin, hair, eyes) so the parts stay together. The cranium under the helmet does not move."""
+    head, neck = J['head'], J['neck']
+    vs = ob.data.vertices
+    mid = [v.co.copy() for v in vs if neck.z - 0.02 < v.co.z < head.z + 0.06 and abs(v.co.x) < 0.012 and v.co.y < head.y - 0.03]
+    nose = min(mid, key=lambda c: c.y)
+    chin = min((c for c in mid if c.z < nose.z - 0.045), key=lambda c: c.y)
+    print('FACE landmarks nose', tuple(round(a, 3) for a in nose), 'chin', tuple(round(a, 3) for a in chin))
+
+    def sm(a, b, x):
+        t = max(0.0, min(1.0, (x - a) / (b - a)))
+        return t * t * (3 - 2 * t)
+
+    brow_z = nose.z + 0.064  # brow ridge (measured: eye tops 1.648 m, brow 1.665 m)
+
+    def jaw_wide(c):
+        w = sm(head.y + 0.06, head.y - 0.02, c.y) * sm(nose.z, chin.z + 0.012, c.z) * sm(chin.z - 0.035, chin.z - 0.004, c.z)
+        return Vector((c.x * 0.15 * w, 0, 0))
+
+    def face_long(c):
+        w = sm(head.y + 0.03, nose.y + 0.05, c.y) * sm(nose.z + 0.005, chin.z + 0.02, c.z) * sm(chin.z - 0.045, chin.z - 0.005, c.z)
+        return Vector((0, -0.002 * w, -0.013 * w))
+
+    def nose_big(c):
+        w = sm(0.032, 0.0, (c - nose).length) * sm(head.y - 0.03, nose.y + 0.03, c.y)
+        return Vector((c.x * 0.2 * w, -0.005 * w, -0.002 * w))
+
+    def brow_heavy(c):
+        w = sm(0.026, 0.0, math.hypot(abs(c.x) - 0.033, c.z - brow_z)) * sm(nose.y + 0.07, nose.y + 0.035, c.y) * sm(brow_z - 0.017, brow_z - 0.006, c.z)
+        return Vector((0, -0.0045 * w, -0.0015 * w))
+
+    def cheeks_full(c):
+        w = sm(0.045, 0.0, math.hypot(abs(c.x) - 0.047, c.z - (nose.z - 0.004), (c.y - (nose.y + 0.05)) * 0.7))
+        return Vector((math.copysign(0.008 * w, c.x), -0.0035 * w, 0))
+
+    def ears_out(c):
+        w = sm(0.062, 0.074, abs(c.x)) * sm(0.045, 0.02, abs(c.z - (nose.z + 0.03))) * sm(0.05, 0.02, abs(c.y - head.y - 0.005))
+        return Vector((math.copysign(0.007 * w, c.x), 0.002 * w, 0))
+
+    ob.shape_key_add(name='Basis', from_mix=False)
+    for name, fn in (('jaw_wide', jaw_wide), ('face_long', face_long), ('nose_big', nose_big),
+                     ('brow_heavy', brow_heavy), ('cheeks_full', cheeks_full), ('ears_out', ears_out)):
+        k = ob.shape_key_add(name=name, from_mix=False)
+        k.slider_min, k.slider_max = -1.0, 1.0
+        n = 0
+        for i, v in enumerate(vs):
+            d = fn(v.co)
+            if d.length > 1e-6:
+                k.data[i].co = v.co + d
+                n += 1
+        print('FACE key', name, 'moves', n, 'vertices')
+
+
+def join_group(name, objs, rig):
+    # every part needs the same UV layer before joining, or parts that have one (the insignia decals)
+    # lose their UVs when the first object has none
+    for o in objs:
+        if not o.data.uv_layers:
+            # one constant point: a default layout (a square per face) would split every vertex on export
+            uvl = o.data.uv_layers.new(name='UVMap')
+            for d in uvl.data:
+                d.uv = (0.0, 0.0)
+        elif o.data.uv_layers[0].name != 'UVMap' and 'UVMap' not in o.data.uv_layers:
+            o.data.uv_layers[0].name = 'UVMap'
+    W.select_only(objs[0])
+    for o in objs[1:]:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = objs[0]
+    if len(objs) > 1:
+        bpy.ops.object.join()
+    ob = bpy.context.view_layer.objects.active
+    ob.name = ob.data.name = name
+    ob.parent = rig
+    if not any(m.type == 'ARMATURE' for m in ob.modifiers):
+        m = ob.modifiers.new('rig', 'ARMATURE')
+        m.object = rig
+    return ob
+
+
+def texture_uniform(nation, g, parts, mats, full):
+    """Packs the garments' UVs, bakes folds (normal map) and contact shadows (detail map) with the kit in
+    place, and gives the garments and the cloth details on them the nation's textured materials."""
+    if os.environ.get('SOLDIER_NO_BAKE'):
+        return
+    SBK.cylinder_uvs(g['skirt'], J['pelvis'].y)
+    order = ['tunic', 'skirt', 'trousers', 'boots', 'puttees', 'shoes']
+    lows = [g[k] for k in order if k in g]
+    kinds = [k for k in order if k in g]
+    SBK.pack(lows)
+    occ = [o for o, _ in parts] + [full]
+    nimg, dimg = SBK.bake_nation(lows, kinds, occ, J, nation)
+    mu = SBK.textured_material(f'uniform.{nation}', 'uniform', nimg, dimg, rough=0.95)
+    lg = SBK.textured_material(f'legwear.{nation}', 'legwear', nimg, dimg, rough=0.95)
+    bt = SBK.textured_material(f'boots.{nation}', 'boots', nimg, dimg, rough=0.5, normal_strength=0.6)
+    for k, ob in g.items():
+        ob.data.materials.clear()
+        ob.data.materials.append(bt if k in ('boots', 'shoes') else lg if k == 'puttees' else mu)
+    # cloth details (pockets, flaps, placket, Polish collar and shoulder straps) take the same material and
+    # the UVs of the garment under them, so they carry its folds and shadows
+    # Cloth details on top (pockets, flaps, placket, Polish collar and shoulder straps) take the same
+    # material, mapped to an unbaked corner of the atlas (plain cloth, flat normal): the garment's own
+    # texture under them holds the shadow they cast, which must not show on them.
+    for ob, _ in parts:
+        if ob.data.materials and ob.data.materials[0] == mats['uniform']:
+            if not ob.data.uv_layers:
+                ob.data.uv_layers.new(name='UVMap')
+            for d in ob.data.uv_layers.active.data:
+                d.uv = (0.9995, 0.9995)
+            ob.data.materials[0] = mu
+
+
+def build():
+    W.reset()
+    mats = materials()
+    body, hi, eye_objs = SB.load_base(hi_level=1)
+    J.update(SB.mirror(SB.find_joints(body)))
+    SB.compute_hand_frames(body, J)
+    HANDLE.update(SB.grip([body, hi], J))
+    hi.hide_render = True  # kept for the skin normal bake
+    # Full skinned body (weights source for every garment), then the visible skin copy
+    rig = skeleton()
+    full = body.copy()
+    full.data = body.data.copy()
+    full.name = 'weights_src'
+    bpy.context.scene.collection.objects.link(full)
+    bind(full, rig)
+    groups = {}
+    for nation in ('de', 'pl'):
+        g = SC.garments(full, J, nation)
+        items = []
+        mat_of = {'tunic': 'uniform', 'skirt': 'uniform', 'trousers': 'uniform', 'boots': 'boots', 'shoes': 'boots', 'puttees': 'legwear'}
+        for name, ob in g.items():
+            ob.data.materials.clear()
+            ob.data.materials.append(mats[mat_of[name]])
+            skin_like(ob, full, rig, arms='sleeves' if name == 'tunic' else 'none', skirt=name == 'skirt')
+            items.append(ob)
+        parts = uniform_details(nation, g, mats) + kit(nation, g, mats)
+        texture_uniform(nation, g, parts, mats, full)
+        if nation == 'de':  # breast eagle and collar tabs, after the bake so they cast no baked shadow
+            parts += INS.uniform_insignia(g['tunic'], next(o for o, _ in parts if o.name == 'de_collar'), J)
+        for ob, bone in parts:
+            if os.environ.get('SOLDIER_DEBUG'):
+                vs = [v.co for v in ob.data.vertices]
+                lo = Vector((min(v.x for v in vs), min(v.y for v in vs), min(v.z for v in vs)))
+                hi_ = Vector((max(v.x for v in vs), max(v.y for v in vs), max(v.z for v in vs)))
+                print('PART', ob.name, 'size', tuple(round(a, 3) for a in hi_ - lo), 'at', tuple(round(a, 3) for a in (lo + hi_) / 2))
+            skin_like(ob, full, rig) if bone == 'skin' else attach(ob, bone)
+            items.append(ob)
+        groups[f'{nation}_kit'] = (items, g)
+    # Optional kit uses the German tunic as the reference surface (same shape for both nations)
+    opt = optional_kit(mats, groups['de_kit'][1])
+    hel = helmets(mats, full)
+    hel += INS.helmet_decals(hel, J['head'].y + 0.005)
+    # Visible skin: head, neck, hands; hair; eyes
+    SC.trim_body(body, J)
+    body.data.materials.clear()
+    if os.environ.get('SOLDIER_NO_BAKE'):
+        body.data.materials.append(mats['skin'])
+    else:
+        SC.trim_body(hi, J)
+        hi.hide_render = False
+        snimg, sdimg = SBK.bake_skin(body, hi, J, eye_objs)
+        body.data.materials.append(SBK.textured_material('skin', 'skin', snimg, sdimg, rough=0.55, normal_strength=1.0))
+    bpy.data.objects.remove(hi)
     for p in body.data.polygons:
         p.use_smooth = True
-    rig = skeleton()
-    bind(body, rig)
-    arms = fp_arms(body)
-    parts = kit(rig, mats)
-    meshes = merge_groups(body, parts, rig)
+    hr = hair(full, mats)
+    ey = eyes(eye_objs, mats)
+    skin_like(body, full, rig, arms='all')
+    skin_like(hr, full, rig)
+    for e in ey:
+        attach(e, 'head')
+    # First-person arms: sleeves of the German tunic and the hands
+    fp_src = [body.copy(), groups['de_kit'][1]['tunic'].copy()]
+    for o in fp_src:
+        o.data = o.data.copy()
+        bpy.context.scene.collection.objects.link(o)
+    for o in fp_src:
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        kill = [v for v in bm.verts if not (abs(v.co.x) > 0.2 and 0.6 < v.co.z < J['shoulder.L'].z + 0.02)]
+        bmesh.ops.delete(bm, geom=kill, context='VERTS')
+        bm.to_mesh(o.data)
+        bm.free()
+    meshes = [join_group('body', [body, hr] + ey, rig)]
+    face_shapes(meshes[0])
+    for gname, (items, g) in groups.items():
+        meshes.append(join_group(gname, items, rig))
+    for ob, bone in opt:
+        skin_like(ob, full, rig)
+    bb_parts = [o for o, _ in opt if o.name.startswith('breadbag')]
+    pk_parts = [o for o, _ in opt if o.name.startswith('pack')]
+    meshes.append(join_group('breadbag', bb_parts, rig))
+    meshes.append(join_group('pack', pk_parts, rig))
+    for ob, bone in hel:
+        attach(ob, bone)
+    cp = caps(mats)
+    cp += INS.cap_badges(cp, J['head'].y + 0.005, 1.672, 1.69)
+    for ob, bone in cp:
+        attach(ob, bone)
+    c_de = [o for o, _ in cp if o.name.startswith('cap_de')]
+    c_pl = [o for o, _ in cp if o.name.startswith('cap_pl')]
+    meshes.append(join_group('cap_de', c_de, rig))
+    meshes.append(join_group('cap_pl', c_pl, rig))
+    h_m35 = [o for o, _ in hel if o.name.startswith('helmet_m35')]
+    h_wz = [o for o, _ in hel if o.name.startswith('helmet_wz31')]
+    meshes.append(join_group('helmet_m35', h_m35, rig))
+    meshes.append(join_group('helmet_wz31', h_wz, rig))
+    meshes.append(join_group('fp_arms', fp_src, rig))
+    bpy.data.objects.remove(full)
+    # Levels of detail: body + uniform + kit of each nation merged and decimated (helmets, pack and bread bag
+    # stay separate so the game can still switch them per soldier).
+    byname = {m.name: m for m in meshes}
+    for nat in ('de', 'pl'):
+        for level, ratio in ((1, 0.28), (2, 0.07)):
+            cps = []
+            for src in (byname['body'], byname[f'{nat}_kit']):
+                c = src.copy()
+                c.data = src.data.copy()
+                bpy.context.scene.collection.objects.link(c)
+                if c.data.shape_keys:  # distant copies: no face shapes (and decimation needs none)
+                    c.shape_key_clear()
+                cps.append(c)
+            lod = join_group(f'lod{level}_{nat}', cps, rig)
+            # insignia are too small to see at these distances: drop them before decimating
+            ins = {i for i, m in enumerate(lod.data.materials) if m and m.name.startswith('insignia')}
+            if ins:
+                bm = bmesh.new()
+                bm.from_mesh(lod.data)
+                bmesh.ops.delete(bm, geom=[f for f in bm.faces if f.material_index in ins], context='FACES')
+                bm.to_mesh(lod.data)
+                bm.free()
+            dec = lod.modifiers.new('dec', 'DECIMATE')
+            dec.ratio = ratio
+            W.select_only(lod)
+            bpy.ops.object.modifier_move_to_index(modifier='dec', index=0)
+            bpy.ops.object.modifier_apply(modifier='dec')
+            if not os.environ.get('SOLDIER_NO_BAKE'):
+                SBK.bake_lod_atlas(lod, nat, size=512 if level == 1 else 256)
+            meshes.append(lod)
     animations(rig)
-    objs = [rig] + meshes + [arms]
+    for s in 'LR':
+        d, n, w, c = SB.HAND_FRAMES[s]
+        kn, hc = HANDLE[s]
+        wr = J[f'wrist.{s}']
+        print('HAND', s, 'd', tuple(round(a, 4) for a in d), 'n', tuple(round(a, 4) for a in n),
+              'handleD', round((hc - wr).dot(d), 4), 'handleN', round((hc - wr).dot(n), 4))
+    print('JOINTS', {k: tuple(round(a, 3) for a in v) for k, v in J.items() if k in ('wrist.L', 'palm.L', 'shoulder.L', 'head', 'crown', 'neck')})
+    return rig, meshes
+
+
+def main():
+    rig, meshes = build()
     for o in bpy.context.scene.objects:
         o.select_set(False)
-    for o in objs:
+    for o in [rig] + meshes:
         o.select_set(True)
     bpy.context.view_layer.objects.active = rig
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', use_selection=True, export_animation_mode='NLA_TRACKS',
-                              export_yup=True, export_apply=False, export_skins=True)
+                              export_yup=True, export_apply=False, export_skins=True,
+                              export_image_format='JPEG', export_jpeg_quality=90)
     print('EXPORTED soldier', [(m.name, len(m.data.polygons), len(m.data.materials)) for m in meshes])
 
 
-main()
+if __name__ == '__main__':
+    main()

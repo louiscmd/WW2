@@ -6,7 +6,7 @@
 //   weapon follows the chest and the aim pitch.
 // - Country: uniform, legwear, leather, helmet and kit meshes are chosen and tinted per soldier.
 import {
-  AnimationAction, AnimationClip, AnimationMixer, Bone, CylinderGeometry, Group, LoopOnce, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
+  AnimationAction, AnimationClip, AnimationMixer, Bone, Group, LoopOnce, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
   Skeleton, SkinnedMesh, Vector3,
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -18,7 +18,7 @@ import { PALETTE } from '../world/assets';
 import { soldierAsset, weaponModel, WeaponModel } from '../world/models';
 
 /** Metres travelled per second by each clip at its natural rate (printed by the Blender script). */
-const NATURAL: Record<string, number> = { walk: 1.132, run: 2.626, sprint: 3.686, crouch_walk: 0.868 };
+const NATURAL: Record<string, number> = { walk: 1.009, run: 2.343, sprint: 3.288, crouch_walk: 0.774, prone_crawl: 0.443 };
 
 const matCache = new Map<string, MeshStandardMaterial>();
 function tinted(src: MeshStandardMaterial, hex: number): MeshStandardMaterial {
@@ -50,9 +50,10 @@ function aimBone(bone: Object3D, child: Object3D, target: Vector3): void {
 }
 
 // ---- Hands -----------------------------------------------------------------------------------
-// The model's hands are fists curled round a ~35 mm handle. In its rest pose (Blender joints in
-// tools/blender/soldier.py) d runs from the wrist to the knuckles and n is the palm normal. Holding
-// something means: wrist behind the handle, palm against it, knuckle line along it.
+// The model's hands are closed round a ~35 mm handle in the rest pose (tools/blender/soldier_body.py,
+// grip()). d runs from the wrist toward the fingertips and n is the palm normal, both measured on the
+// mesh by the build script (it prints them as HAND ... d ... n). Holding something means: wrist behind
+// the handle, palm against it, knuckle line along it.
 interface HandFrame { d: Vector3; n: Vector3 }
 let handFrames: Record<'L' | 'R', HandFrame> | null = null;
 
@@ -68,9 +69,9 @@ function computeHandFrames(inner: Object3D): Record<'L' | 'R', HandFrame> | null
   const out = {} as Record<'L' | 'R', HandFrame>;
   for (const side of ['L', 'R'] as const) {
     const x = side === 'L' ? 1 : -1;
-    // Blender rest joints: wrist (x*0.575, 0, 1.03), palm (x*0.625, -0.005, 0.975); glTF = (x, z, -y)
-    const dBl = new Vector3(x * 0.05, -0.005, -0.055).normalize();
-    const nBl = new Vector3(-x * Math.abs(dBl.z), 0, -Math.abs(dBl.x));
+    // Hand frame in Blender coordinates (printed by tools/blender/soldier.py); glTF = (x, z, -y)
+    const dBl = new Vector3(x * 0.3903, -0.2818, -0.8765).normalize();
+    const nBl = new Vector3(-x * 0.8947, 0.1086, -0.4333);
     nBl.addScaledVector(dBl, -nBl.dot(dBl)).normalize();
     const toGl = (v: Vector3): Vector3 => new Vector3(v.x, v.z, -v.y);
     const i = sm.skeleton.bones.findIndex((b) => b.name === `hand${side}`);
@@ -106,7 +107,7 @@ const HOLD = {
   pistolL: { d: new Vector3(0.2, -0.3, -0.93), n: new Vector3(1, 0.3, 0) }, // cupping the shooting hand
 };
 /** Handle centre relative to the wrist, along d and n (from the fist's shape). */
-const HANDLE_D = 0.1, HANDLE_N = 0.026;
+const HANDLE_D = 0.085, HANDLE_N = 0.03;
 /** How far the hand's knuckle direction leans toward the forearm (0 = ideal grip, 1 = straight wrist). */
 const WRIST_STRAIGHT = 0.5;
 
@@ -129,6 +130,14 @@ function twoBoneIK(upper: Bone, lower: Bone, hand: Bone, target: Vector3, pole: 
   aimBone(lower, hand, hand2);
 }
 
+/** Hand motions on top of holding the weapon. */
+export type HandAction = 'none' | 'reload' | 'bolt' | 'throw';
+
+const smooth01 = (x: number): number => {
+  const c = clamp(x, 0, 1);
+  return c * c * (3 - 2 * c);
+};
+
 export class RiggedSoldier {
   readonly root = new Group();
   /** Holds the weapon; positioned from the chest each frame. */
@@ -143,6 +152,8 @@ export class RiggedSoldier {
   private dead = false;
   /** Set by the owner: false skips IK (distant soldiers). */
   ik = true;
+  /** What the hands are doing besides holding the weapon (third person), and how far through it (0..1). */
+  private act: { kind: HandAction; t: number; bolt: boolean } = { kind: 'none', t: 0, bolt: false };
 
   /** fp: first-person arms only (the viewmodel). */
   constructor(faction: Faction, look: SoldierLook, private readonly fp = false) {
@@ -183,13 +194,41 @@ export class RiggedSoldier {
       this.actions[clip.name] = a;
     }
     this.dress(inner, faction, look);
+    if (!fp) {
+      // Every man a little different: a mix of the face shape keys (tools/blender/soldier.py face_shapes)
+      // and +-2 % in height (within the head hit sphere, so aiming is unaffected).
+      const r = (a: number, b: number): number => a + Math.random() * (b - a);
+      const face: Record<string, number> = {
+        jaw_wide: r(-0.7, 1), face_long: r(-0.7, 1), nose_big: r(-0.6, 1), brow_heavy: r(0, 1), cheeks_full: r(-0.8, 1), ears_out: r(0, 1),
+      };
+      inner.traverse((o) => {
+        const m = o as SkinnedMesh;
+        if (!m.morphTargetDictionary || !m.morphTargetInfluences) return;
+        for (const [k, i] of Object.entries(m.morphTargetDictionary)) m.morphTargetInfluences[i] = face[k] ?? 0;
+      });
+      this.root.scale.setScalar(r(0.98, 1.02));
+    }
     if (fp) {
       this.actions.idle?.setEffectiveWeight(1);
       this.mixer.update(0);
+      // A rifleman stands bladed: chest turned so the left shoulder leads, left shoulder pushed forward.
+      // Without it the fore-end is 0.70 m from the left shoulder and the arm (0.54 m to the wrist) falls
+      // short, leaving the hand beside the rifle. With it the support hand closes round the fore-end.
+      this.turnAboutUp(this.bones.chest, -0.45);
+      this.turnAboutUp(this.bones.shoulderL, -0.4);
     }
   }
 
-  /** First person: hands onto the weapon (or the item) at these world points. */
+  /** Turns a bone about the soldier's vertical axis (in its parent's frame). */
+  private turnAboutUp(bone: Bone | undefined, angle: number): void {
+    if (!bone?.parent) return;
+    this.root.updateMatrixWorld(true);
+    const inv = bone.parent.getWorldQuaternion(new Quaternion()).invert();
+    const up = new Vector3(0, 1, 0).applyQuaternion(this.root.getWorldQuaternion(new Quaternion())).applyQuaternion(inv);
+    bone.quaternion.premultiply(new Quaternion().setFromAxisAngle(up, angle));
+    bone.updateMatrixWorld(true);
+  }
+
   /**
    * First-person arms: hands to the given handle points. With `gunQuat` (the weapon's world rotation)
    * the hands close round the grip and fore-end; without it (items) only the wrists are placed.
@@ -247,7 +286,9 @@ export class RiggedSoldier {
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       const out = mats.map((mm) => {
         const std = mm as MeshStandardMaterial;
-        return colours[std.name] !== undefined ? tinted(std, colours[std.name]) : std;
+        // 'uniform.de', 'uniform.pl': per-nation textured variants of the same tintable material
+        const base = std.name.split('.')[0];
+        return colours[base] !== undefined ? tinted(std, colours[base]) : std;
       });
       m.material = Array.isArray(m.material) ? out : out[0];
       const n = m.name;
@@ -256,20 +297,39 @@ export class RiggedSoldier {
         m.castShadow = false;
         return;
       }
+      const nat = pl ? 'pl' : 'de';
       if (n.startsWith('fp_arms')) m.visible = false;
-      else if (n.startsWith('de_kit')) m.visible = !pl;
-      else if (n.startsWith('pl_kit')) m.visible = pl;
+      else if (n.startsWith('lod1_') || n.startsWith('lod2_')) {
+        m.visible = false;
+        if (n.startsWith(`lod1_${nat}`)) this.detail[1].push(m);
+        else if (n.startsWith(`lod2_${nat}`)) this.detail[2].push(m);
+      } else if (n.startsWith('de_kit')) {
+        m.visible = !pl;
+        if (!pl) this.detail[0].push(m);
+      } else if (n.startsWith('pl_kit')) {
+        m.visible = pl;
+        if (pl) this.detail[0].push(m);
+      } else if (n.startsWith('body')) this.detail[0].push(m);
       else if (n.startsWith('pack')) m.visible = look.equipment.pack;
       else if (n.startsWith('breadbag')) m.visible = look.equipment.breadBag;
       else if (n.startsWith('helmet_m35')) m.visible = !pl && hg.kind === 'helmetDE';
       else if (n.startsWith('helmet_wz31')) m.visible = pl && hg.kind === 'helmetPL';
+      else if (n.startsWith('cap_de')) m.visible = !pl && hg.kind === 'capDE';
+      else if (n.startsWith('cap_pl')) m.visible = pl && hg.kind === 'capPL';
     });
-    // Field caps (not part of the authored kit yet): a simple cap on the head bone.
-    if (hg.kind === 'capPL' || hg.kind === 'capDE') {
-      const cap = new Mesh(new CylinderGeometry(0.095, 0.1, 0.07, 16), tinted(new MeshStandardMaterial({ name: 'cap', roughness: 0.9 }), uni));
-      cap.position.set(0, 0.16, 0.0);
-      this.bones.head?.add(cap);
-    }
+  }
+
+  /** Meshes of each level of detail: 0 full (body and the nation's uniform and kit), 1 and 2 simplified. */
+  private readonly detail: Mesh[][] = [[], [], []];
+  private level = 0;
+
+  /** Switches the level of detail (0 near, 1 middle distance, 2 far). Helmets and packs stay as they are. */
+  setDetail(level: number): void {
+    if (this.fp || level === this.level || !this.detail[1].length) return;
+    this.level = level;
+    this.detail.forEach((list, i) => {
+      for (const m of list) m.visible = i === level;
+    });
   }
 
   setWeapon(id: string, _len: number): void {
@@ -283,7 +343,7 @@ export class RiggedSoldier {
     this.animate(0.016, 0, 'stand', -0.35, true, 0, false);
   }
 
-  animate(dt: number, speed: number, stance: 'stand' | 'crouch', aimPitch: number, alive: boolean, _deathT: number, sprint: boolean): void {
+  animate(dt: number, speed: number, stance: 'stand' | 'crouch' | 'prone', aimPitch: number, alive: boolean, _deathT: number, sprint: boolean): void {
     const A = this.actions;
     const set = (name: string, w: number): void => {
       const a = A[name];
@@ -304,17 +364,21 @@ export class RiggedSoldier {
     this.dead = false;
     const s = speed;
     const crouch = stance === 'crouch';
-    const w: Record<string, number> = { idle: 0, walk: 0, run: 0, sprint: 0, crouch_idle: 0, crouch_walk: 0 };
-    if (crouch) {
+    const w: Record<string, number> = { idle: 0, walk: 0, run: 0, sprint: 0, crouch_idle: 0, crouch_walk: 0, prone_idle: 0, prone_crawl: 0 };
+    if (stance === 'prone' && A.prone_idle) {
+      w.prone_idle = clamp(1 - s / 0.15, 0, 1);
+      w.prone_crawl = 1 - w.prone_idle;
+    } else if (crouch) {
       w.crouch_idle = clamp(1 - s / 0.4, 0, 1);
       w.crouch_walk = 1 - w.crouch_idle;
     } else {
       w.idle = clamp(1 - s / 0.6, 0, 1);
       const mv = 1 - w.idle;
       const tri = (x: number, a: number, b: number, c: number): number => (x <= a || x >= c ? 0 : x < b ? (x - a) / (b - a) : (c - x) / (c - b));
-      let walk = s < 1.132 ? 1 : tri(s, 0, 1.132, 2.626);
-      let run = tri(s, 1.132, 2.626, 3.686);
-      let spr = s >= 3.686 || sprint ? 1 : clamp((s - 2.626) / (3.686 - 2.626), 0, 1);
+      const N = NATURAL;
+      let walk = s < N.walk ? 1 : tri(s, 0, N.walk, N.run);
+      let run = tri(s, N.walk, N.run, N.sprint);
+      let spr = s >= N.sprint || sprint ? 1 : clamp((s - N.run) / (N.sprint - N.run), 0, 1);
       if (sprint) {
         walk = 0;
         run *= 0.3;
@@ -326,7 +390,7 @@ export class RiggedSoldier {
     }
     // Phase-synchronised locomotion: one cycle per distance the blended clips cover.
     let dist = 0, wsum = 0;
-    for (const k of ['walk', 'run', 'sprint', 'crouch_walk']) {
+    for (const k of ['walk', 'run', 'sprint', 'crouch_walk', 'prone_crawl']) {
       const a = A[k];
       if (!a || w[k] <= 0) continue;
       dist += w[k] * NATURAL[k] * a.getClip().duration;
@@ -344,6 +408,13 @@ export class RiggedSoldier {
     set('death', 0);
     this.mixer.update(0);
     this.placeWeapon(aimPitch, sprint, false);
+  }
+
+  /** Reloading, working the bolt or throwing a grenade: set each frame by the owner before animate(). */
+  setAction(kind: HandAction, t: number, bolt: boolean): void {
+    this.act.kind = kind;
+    this.act.t = clamp(t, 0, 1);
+    this.act.bolt = bolt;
   }
 
   /** Weapon in front of the chest, pitched with the aim; hands on it by IK. */
@@ -367,11 +438,53 @@ export class RiggedSoldier {
       this.gun.position.set(p.x + 0.11, p.y + 0.05 + Math.sin(aimPitch) * 0.1, p.z - (pistol ? 0.38 : 0.22));
       this.gun.rotation.set(aimPitch, 0, 0);
     }
+    const act: HandAction = sprint ? 'none' : this.act.kind, t = this.act.t;
+    // The weapon comes down and cants while the right hand reloads; it drops to the left hand for a throw.
+    const env = act === 'reload' ? smooth01(Math.min(t, 1 - t) / 0.12) : act === 'throw' ? smooth01(Math.min(t, 1 - t) / 0.15) : 0;
+    if (env > 0) {
+      const down = act === 'throw' ? 0.9 : 0.4;
+      this.gun.rotation.set(aimPitch * (1 - env) - down * env, act === 'throw' ? -0.3 * env : 0.2 * env, act === 'throw' ? 0 : -0.5 * env);
+      this.gun.position.y -= (act === 'throw' ? 0.12 : 0.07) * env;
+      this.gun.position.z += 0.06 * env;
+    }
     if (!this.ik) return;
     this.gun.updateMatrixWorld(true);
     const grip = this.gun.localToWorld(wm.points.grip.clone());
     const support = this.gun.localToWorld(pistol ? wm.points.grip.clone().add(new Vector3(-0.03, -0.01, 0.0)) : wm.points.support.clone());
     const side = (x: number): Vector3 => this.root.localToWorld(new Vector3(x, p.y - 0.45, p.z + 0.05));
-    this.hold(grip, support, this.gun.getWorldQuaternion(new Quaternion()), pistol, side(0.6), side(-0.6));
+    const right = act === 'none' ? grip : this.handPath(act, t, grip, p, pistol);
+    this.hold(right, support, this.gun.getWorldQuaternion(new Quaternion()), pistol, side(0.6), side(-0.6));
+  }
+
+  /**
+   * Where the right hand is during a reload, a bolt cycle or a throw (world space). Key points on the weapon
+   * (bolt, magazine well, the top of the receiver) and on the body (the pouches on the belt, behind the
+   * head), joined with eased moves. Bolt-action reload: open the bolt, fetch a stripper clip from the
+   * pouch, press the rounds in, close the bolt. Magazine weapons: out with the empty, a fresh one from the
+   * pouch, in, cock. After each bolt-action shot: up, back, forward, down.
+   */
+  private handPath(act: HandAction, t: number, grip: Vector3, chest: Vector3, pistol: boolean): Vector3 {
+    const ej = this.weapon!.points.ejection;
+    const onGun = (x: number, y: number, z: number): Vector3 => this.gun.localToWorld(ej.clone().add(new Vector3(x, y, z)));
+    const onBody = (x: number, y: number, z: number): Vector3 => this.root.localToWorld(new Vector3(chest.x + x, chest.y + y, chest.z + z));
+    let keys: [number, Vector3][];
+    if (act === 'bolt') {
+      const b0 = onGun(0.05, 0.015, 0.02), b1 = onGun(0.05, 0.03, 0.12);
+      keys = [[0, grip], [0.2, b0], [0.45, b1], [0.7, b0], [0.9, grip], [1, grip]];
+    } else if (act === 'throw') {
+      keys = [[0, grip], [0.3, onBody(0.24, 0.38, 0.22)], [0.55, onBody(0.16, 0.42, -0.45)], [0.78, onBody(0.12, -0.05, -0.32)], [1, grip]];
+    } else if (this.act.bolt && !pistol) {
+      const b0 = onGun(0.05, 0.015, 0.02), b1 = onGun(0.05, 0.03, 0.12);
+      const pouch = onBody(0.14, -0.2, -0.19), clip = onGun(0, 0.1, 0.03), press = onGun(0, 0.045, 0.03);
+      keys = [[0, grip], [0.1, b0], [0.18, b1], [0.36, pouch], [0.5, clip], [0.6, press], [0.66, clip], [0.72, press], [0.8, b1], [0.86, b0], [0.95, grip], [1, grip]];
+    } else {
+      const well = onGun(0, -0.09, 0.06), pouch = onBody(0.13, -0.2, -0.19), cock = onGun(-0.04, 0.03, 0.06);
+      keys = [[0, grip], [0.15, well], [0.22, onGun(0.05, -0.25, 0.1)], [0.42, pouch], [0.62, well], [0.7, onGun(0, -0.06, 0.06)], [0.82, cock], [0.95, grip], [1, grip]];
+    }
+    for (let i = 0; i + 1 < keys.length; i++) {
+      const [t0, a] = keys[i], [t1, b] = keys[i + 1];
+      if (t <= t1) return a.clone().lerp(b, smooth01((t - t0) / Math.max(1e-6, t1 - t0)));
+    }
+    return grip;
   }
 }

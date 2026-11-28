@@ -10,7 +10,8 @@ import { quality } from '../core/quality';
 import { surfaceWeights, TerrainDef } from '../sim/terrain';
 import type { CollisionWorld } from './collision';
 
-const CELLS = 64; // cells per chunk side at LOD0
+/** Cells per chunk side at LOD0: at least 64, and chunks at least 512 m across (fewer draw calls on fine-grid maps). */
+const cellsFor = (cell: number): number => Math.max(64, Math.ceil(512 / cell / 8) * 8);
 const LOD_STEPS = [1, 2, 4, 8];
 
 /** Per-vertex render weights precomputed on the collision grid (8 channels, 0..255). */
@@ -60,11 +61,24 @@ vec3 stripFields(vec2 p){
   float along = dot(p, d);
   float strip = floor(along / w);
   float h = tHash(vec2(strip, cell.x * 17.0 + cell.y * 3.0));
-  vec3 c = h < 0.22 ? srgb(0.58,0.53,0.34) : h < 0.40 ? srgb(0.46,0.39,0.29) : h < 0.58 ? srgb(0.45,0.48,0.28) : h < 0.74 ? srgb(0.61,0.56,0.37) : h < 0.88 ? srgb(0.40,0.44,0.25) : srgb(0.52,0.46,0.32);
-  c = mix(c, srgb(0.50,0.48,0.31), 0.35);
-  float edge = smoothstep(0.0, 0.6, fract(along / w) * w) * smoothstep(0.0, 0.6, (1.0 - fract(along / w)) * w);
-  float furrow = 0.96 + 0.04 * sin(dot(p, vec2(-d.y, d.x)) * 2.6);
-  return c * furrow * mix(0.9, 1.0, edge);
+  // September in interwar Poland: harvested grain (golden stubble), fresh ploughing (dark), harrowed
+  // ground, potato and beet rows still green, clover, fallow.
+  float rows = 0.0;
+  vec3 c;
+  if (h < 0.26) c = srgb(0.62,0.55,0.32);                       // stubble
+  else if (h < 0.42) { c = srgb(0.31,0.25,0.18); rows = 0.16; }  // ploughed
+  else if (h < 0.52) c = srgb(0.43,0.35,0.25);                  // harrowed
+  else if (h < 0.66) { c = srgb(0.30,0.38,0.18); rows = 0.22; }  // potatoes / beet in rows
+  else if (h < 0.78) c = srgb(0.36,0.44,0.21);                  // clover
+  else if (h < 0.90) c = srgb(0.55,0.50,0.30);                  // late stubble, greening
+  else c = srgb(0.45,0.45,0.27);                                // fallow
+  c = mix(c, srgb(0.50,0.48,0.31), 0.1);
+  float across = fract(along / w) * w;
+  // grass balk (miedza) between strips
+  float balk = 1.0 - smoothstep(0.35, 0.9, min(across, w - across));
+  float furrow = 1.0 - rows * (0.5 + 0.5 * sin(dot(p, vec2(-d.y, d.x)) * 9.0));
+  float soft = 0.97 + 0.03 * sin(dot(p, vec2(-d.y, d.x)) * 2.6);
+  return mix(c * furrow * soft, srgb(0.38,0.44,0.22), balk * 0.85);
 }
 `;
 
@@ -123,6 +137,7 @@ export class TerrainRenderer {
   readonly material = createSplatMaterial();
   private readonly chunks = new Map<number, Chunk>();
   private readonly chunkSize: number;
+  private readonly cells: number;
   private readonly x0: number;
   private readonly z0: number;
   private readonly nx: number;
@@ -139,7 +154,8 @@ export class TerrainRenderer {
     /** Chunks beyond this distance are not drawn (fog hides them; the horizon ring takes over). */
     private readonly viewDistance = Infinity,
   ) {
-    this.chunkSize = CELLS * t.cell;
+    this.cells = cellsFor(t.cell);
+    this.chunkSize = this.cells * t.cell;
     // Align chunk origins with the collision grid.
     this.x0 = t.minX - Math.ceil(t.margin / this.chunkSize) * this.chunkSize;
     this.z0 = t.minZ - Math.ceil(t.margin / this.chunkSize) * this.chunkSize;
@@ -164,7 +180,7 @@ export class TerrainRenderer {
   private buildChunk(ix: number, iz: number, lod: number): BufferGeometry {
     this.builds++;
     const step = LOD_STEPS[lod];
-    const n = CELLS / step;
+    const n = this.cells / step;
     const cell = this.t.cell * step;
     const ox = this.x0 + ix * this.chunkSize, oz = this.z0 + iz * this.chunkSize;
     const vRow = n + 1;

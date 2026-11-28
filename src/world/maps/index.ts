@@ -1,0 +1,8 @@
+// Map content: one file per map. Layout coordinates come from src/sim/terrain.ts so AI, objectives
+// and tests agree with the visuals.
+export type { MapLayout } from './common';
+export { buildWesterplatte } from './westerplatte';
+export { buildBzura } from './bzura';
+export { buildCountryside } from './countryside';
+export { buildWarsaw } from './warsaw';
+export { buildKock } from './kock';

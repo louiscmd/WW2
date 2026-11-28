@@ -112,6 +112,7 @@ function windMaterial(): MeshStandardMaterial {
 
 export class Vegetation {
   private readonly tiles = new Map<number, TreeData[]>();
+  private readonly extras = new Map<number, TreeData[]>();
   private readonly near: InstancedMesh[] = [];
   private readonly far: InstancedMesh[] = [];
   private readonly mat = windMaterial();
@@ -128,9 +129,17 @@ export class Vegetation {
     private readonly terrain: TerrainDef,
     private readonly heightAt: (x: number, z: number) => number,
     trees: TreeData[] | null,
+    /** Hand-placed trees (hedgerows, orchards) added to the procedural forest tiles. */
+    extra: TreeData[] = [],
   ) {
     this.procedural = trees === null;
     if (trees) for (const t of trees) this.tileOf(t.x, t.z).push(t);
+    for (const t of extra) {
+      const k = this.key(Math.floor(t.x / TILE), Math.floor(t.z / TILE));
+      let l = this.extras.get(k);
+      if (!l) this.extras.set(k, (l = []));
+      l.push(t);
+    }
     const nearMax = 9000, farMax = this.procedural ? 60000 : 30000;
     for (let k = 0 as TreeKind; k <= 2; k = (k + 1) as TreeKind) {
       const n = new InstancedMesh(treeGeometry(k, true), this.mat, nearMax);
@@ -197,7 +206,7 @@ export class Vegetation {
         const k = this.key(tx, tz);
         let list = this.tiles.get(k);
         if (!list && this.procedural) {
-          list = this.generate(tx, tz);
+          list = this.generate(tx, tz).concat(this.extras.get(k) ?? []);
           this.tiles.set(k, list);
           this.lru.push(k);
           if (this.lru.length > 6000) this.tiles.delete(this.lru.shift()!);

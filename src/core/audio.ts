@@ -486,6 +486,28 @@ export class AudioSystem {
     };
   }
 
+  private rainGain: GainNode | null = null;
+
+  /** Steady rain (0 = none, 1 = heavy): filtered noise, louder in the open than under a roof. */
+  setRain(level: number): void {
+    if (!this.ctx) return;
+    if (!this.rainGain && level > 0) {
+      const ctx = this.ctx;
+      const n = this.noiseSource();
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 900;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 7000;
+      this.rainGain = ctx.createGain();
+      this.rainGain.gain.value = 0;
+      n.connect(hp).connect(lp).connect(this.rainGain).connect(this.master);
+      n.start();
+    }
+    if (this.rainGain && this.ctx) this.rainGain.gain.setTargetAtTime(0.07 * level, this.ctx.currentTime, 1.5);
+  }
+
   /** Wind bed and occasional distant artillery rumbles. */
   startAmbience(intensity = 1): void {
     if (!this.ctx || this.ambienceStarted) return;

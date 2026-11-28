@@ -6,7 +6,7 @@ import type { Vec2 } from '../sim/terrain';
 import type { ScriptedEvent } from './events';
 
 export type BattleMode = 'infantry' | 'aircraft' | 'tank';
-export type MapId = 'westerplatte' | 'bzura' | 'countryside' | 'warsaw';
+export type MapId = 'westerplatte' | 'bzura' | 'countryside' | 'warsaw' | 'kock';
 
 export type SpawnKind = 'base' | 'fob' | 'position' | 'village' | 'airfield' | 'staging';
 
@@ -69,14 +69,19 @@ export interface ScenarioDef {
 const DAWN: Atmosphere = {
   sunAzimuth: 82, sunElevation: 9, sunColor: 0xffc58a, sunIntensity: 2.6, fogColor: 0xa9aaa2, fogDensity: 0.0019,
   turbidity: 9, rayleigh: 2.2, exposure: 0.55, shadowRange: 70,
+  // September 1939 was dry and sunny; dawn by the sea or the rivers often brought mist.
+  weather: ['clear', 'clear', 'mist'],
 };
 const MORNING: Atmosphere = {
   sunAzimuth: 120, sunElevation: 26, sunColor: 0xfff0dc, sunIntensity: 2.8, fogColor: 0xa7b3bb, fogDensity: 0.0008,
   turbidity: 6, rayleigh: 1.6, exposure: 0.5, shadowRange: 90,
+  weather: ['clear', 'clear', 'clear', 'overcast', 'mist'],
 };
 export const OVERCAST: Atmosphere = {
   sunAzimuth: 200, sunElevation: 18, sunColor: 0xe6e2da, sunIntensity: 1.7, fogColor: 0x9a9e9f, fogDensity: 0.0012,
   turbidity: 10, rayleigh: 3, exposure: 0.55, shadowRange: 80,
+  // Late September and October: the weather broke; cloud, drizzle and rain.
+  weather: ['clear', 'clear', 'rain'],
 };
 /** A burning city: low sun through smoke. */
 export const SMOKE: Atmosphere = {
@@ -99,6 +104,19 @@ export const SCENARIOS: ScenarioDef[] = [
     date: '1 September 1939, 04:45',
     mode: 'infantry',
     map: 'westerplatte',
+    // Parked transport. The depot had one lorry and its soldiers' bicycles (the quickest way from the
+    // headquarters to the gate, 750 m); the German assault group came with lorries and motorcycles.
+    motorPool: [
+      { faction: Faction.Poland, id: 'pf621', x: WESTERPLATTE.polishBase.x + 14, z: WESTERPLATTE.polishBase.z + 10, yaw: 0.4 },
+      { faction: Faction.Poland, id: 'rower_pl', x: WESTERPLATTE.polishBase.x - 8, z: WESTERPLATTE.polishBase.z + 14, yaw: Math.PI },
+      { faction: Faction.Poland, id: 'rower_pl', x: WESTERPLATTE.polishBase.x - 9.2, z: WESTERPLATTE.polishBase.z + 14, yaw: Math.PI },
+      { faction: Faction.Poland, id: 'rower_pl', x: WESTERPLATTE.polishBase.x - 10.4, z: WESTERPLATTE.polishBase.z + 14, yaw: Math.PI },
+      { faction: Faction.Poland, id: 'rower_pl', x: WESTERPLATTE.polishBase.x - 11.6, z: WESTERPLATTE.polishBase.z + 14, yaw: Math.PI },
+      { faction: Faction.Germany, id: 'opelblitz', x: WESTERPLATTE.germanBase.x - 15, z: WESTERPLATTE.germanBase.z + 12, yaw: Math.PI / 2 + 0.2 },
+      { faction: Faction.Germany, id: 'opelblitz', x: WESTERPLATTE.germanBase.x + 8, z: WESTERPLATTE.germanBase.z + 16, yaw: Math.PI / 2 - 0.1 },
+      { faction: Faction.Germany, id: 'bmwr12', x: WESTERPLATTE.germanBase.x - 14, z: WESTERPLATTE.germanBase.z - 10, yaw: Math.PI / 2 },
+      { faction: Faction.Germany, id: 'horch901', x: WESTERPLATTE.germanBase.x + 18, z: WESTERPLATTE.germanBase.z + 8, yaw: Math.PI / 2 },
+    ],
     attacker: Faction.Germany,
     playable: [Faction.Poland, Faction.Germany],
     briefing: {
@@ -161,7 +179,7 @@ export const SCENARIOS: ScenarioDef[] = [
     ],
     spawns: [
       { id: 'pl_staging', name: 'North bank staging area', kind: 'staging', faction: Faction.Poland, x: BZURA.polishBase.x, z: BZURA.polishBase.z, crate: true, vehicles: ['7tp', 'vickers_e', 'tks'] },
-      { id: 'pl_wood', name: 'Forest edge (forward)', kind: 'fob', faction: Faction.Poland, x: -260, z: -420, crate: true, classes: [0, 2, 5, 1] },
+      { id: 'pl_wood', name: 'Willows by the meadow ditch (forward)', kind: 'fob', faction: Faction.Poland, x: -150, z: -150, crate: true, classes: [0, 2, 5, 1] },
       { id: 'pl_bridge', name: 'Bridgehead', kind: 'position', faction: Faction.Poland, zone: 'bridge', x: 20, z: 60, crate: false, vehicles: ['7tp', 'tks'] },
       { id: 'de_village', name: 'Village HQ', kind: 'base', faction: Faction.Germany, x: BZURA.germanBase.x, z: BZURA.germanBase.z, crate: true, vehicles: ['pz2c', 'pz1b', 'pz3e'] },
       { id: 'de_manor', name: 'Manor', kind: 'position', faction: Faction.Germany, zone: 'village', x: BZURA.manor.x + 30, z: BZURA.manor.z - 20, crate: true, classes: [0, 1, 2, 5] },

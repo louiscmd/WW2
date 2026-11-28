@@ -1,0 +1,186 @@
+// Westerplatte: the Military Transit Depot, 1 September 1939.
+import { BoxGeometry, CylinderGeometry, Vector3 } from 'three';
+import { Faction } from '../../sim/ballistics';
+import { Vec2, WESTERPLATTE } from '../../sim/terrain';
+import { mat, PALETTE } from '../assets';
+import { Builder } from '../builder';
+import { World } from '../world';
+import { MapLayout, railway, flagPole, crates } from './common';
+
+
+// ============================================================================================
+export function buildWesterplatte(w: World): MapLayout {
+  const W = WESTERPLATTE;
+  const b = new Builder(w.scene, w.col, 1939);
+  const south = { x: 300, z: 800 };
+
+  // Flatten pads for the main buildings.
+  for (const [p, r] of [[W.barracks, 26], [W.guardhouse1, 12], [W.guardhouse2, 11], [W.guardhouse5, 11], [W.powerPlant, 16], [W.ferryPost, 8], [W.fort, 16]] as [Vec2, number][]) {
+    const h = w.col.heightAt(p.x, p.z);
+    w.col.modifyHeight(p.x, p.z, r + 8, (old, d) => (d < r ? h : old + (h - old) * (1 - (d - r) / 8)));
+  }
+
+  // Quays: Nowy Port across the canal and the depot's canal edge.
+  b.box(-722, -6, 0, 6, 8.7, 1600, 0, PALETTE.concreteDark, 'concrete');
+  for (let z = -300; z < 760; z += 60) {
+    const x = -560 + 10 * Math.sin((z + 30) / 90);
+    b.box(x - 1, -5, z + 30, 3, 6.5, 61, 0, PALETTE.concreteDark, 'concrete');
+  }
+  // Warehouses on the Nowy Port side
+  for (let i = 0; i < 7; i++) b.house(-790, -380 + i * 150, Math.PI / 2, 60, 20, 9, PALETTE.brickDark, 0x3b3a38);
+
+  // The battleship Schleswig-Holstein, moored in the canal (placeholder silhouette).
+  const s = W.battleship;
+  b.box(s.x, -5, s.z, 22, 11.5, 127, 0, PALETTE.shipGrey, 'steel');
+  b.box(s.x, 6.5, s.z - 46, 12, 1.2, 25, 0, PALETTE.shipGrey, 'steel');
+  b.box(s.x, 6.5, s.z + 2, 14, 7, 30, 0, PALETTE.shipGrey, 'steel');
+  b.box(s.x, 13.5, s.z - 4, 8, 6, 10, 0, PALETTE.shipGrey, 'steel');
+  b.cylinder(s.x, 13, s.z + 6, 2.2, 2.4, 11, 0x5c6366, null, 12);
+  b.cylinder(s.x, 13, s.z + 14, 2.2, 2.4, 10, 0x5c6366, null, 12);
+  b.cylinder(s.x, 19, s.z - 6, 0.4, 0.5, 18, 0x5c6366, null, 6);
+  for (const tz of [-38, 42]) {
+    b.box(s.x, 6.5, s.z + tz, 8, 3, 9, 0, 0x6c7477, 'steel');
+    for (const gx of [-1.3, 1.3]) b.add(new CylinderGeometry(0.35, 0.4, 12, 8), mat(0x50575a), s.x + gx, 8.2, s.z + tz + (tz < 0 ? 9 : -9), 0, Math.PI / 2, 0);
+  }
+
+  // Brick wall along the land boundary with the railway gate.
+  const gateT = W.gate.x - W.wallFromX;
+  b.wall(W.wallFromX, W.wallZ, W.wallToX, W.wallZ, 2.4, 0.45, PALETTE.brick, 'brick', [[gateT - W.gateHalfWidth, gateT + W.gateHalfWidth], [140 - W.wallFromX, 150 - W.wallFromX]]);
+  for (const gx of [W.gate.x - W.gateHalfWidth - 0.5, W.gate.x + W.gateHalfWidth + 0.5]) b.box(gx, b.ground(gx, W.wallZ) - 0.2, W.wallZ, 1.1, 3.4, 1.1, 0, PALETTE.brickDark, 'brick');
+  railway(b, W.railway);
+
+  // Guardhouses (Wartownie): reinforced-concrete posts disguised as houses (the Blender kit's pl_wartownia,
+  // door on its front), or the procedural concrete blockhouse if the model is not loaded.
+  const wartownia = (x: number, z: number, yaw: number, ww: number, dd: number, door: 'n' | 's' | 'e' | 'w'): void => {
+    const turn = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 }[door];
+    if (!b.building('pl_wartownia', x, z, yaw + turn)) b.blockhouse(x, z, yaw, ww, dd, door);
+  };
+  wartownia(W.guardhouse1.x, W.guardhouse1.z, 0.3, 9, 8, 'n');
+  wartownia(W.guardhouse2.x, W.guardhouse2.z, -0.2, 8, 7, 'n');
+  wartownia(W.guardhouse5.x, W.guardhouse5.z, 0.1, 8, 7, 'n');
+  b.blockhouse(W.ferryPost.x, W.ferryPost.z, 0, 7, 6, 'e', PALETTE.concreteDark);
+
+  // Barracks (Koszary): long two-storey building with sandbagged windows and a blockhouse wing.
+  const B = W.barracks;
+  const bg = b.ground(B.x, B.z) - 0.2;
+  b.box(B.x, bg, B.z, 34, 8.5, 13, 0, PALETTE.plaster, 'brick');
+  for (let i = -5; i <= 5; i++) {
+    for (const fl of [1.4, 4.9]) {
+      b.add(new BoxGeometry(1.2, 1.5, 0.1), mat(PALETTE.glass), B.x + i * 3, bg + fl + 0.75, B.z + 6.52);
+      b.add(new BoxGeometry(1.2, 1.5, 0.1), mat(PALETTE.glass), B.x + i * 3, bg + fl + 0.75, B.z - 6.52);
+    }
+  }
+  b.box(B.x, bg + 8.5, B.z, 35, 0.6, 14, 0, 0x5e5a52, 'concrete');
+  b.blockhouse(B.x + 22, B.z + 2, 0, 9, 9, 's'); // door away from the barracks wall (0.5 m off its west side)
+  b.sandbags(B.x - 17, B.z + 9, B.x + 17, B.z + 9, south);
+  b.sandbags(B.x - 20, B.z - 6, B.x - 20, B.z + 8, { x: B.x - 60, z: B.z });
+  crates(b, B.x - 10, B.z - 12, 8);
+
+  // Power plant with chimney.
+  const P = W.powerPlant;
+  b.box(P.x, b.ground(P.x, P.z) - 0.3, P.z, 22, 9, 14, 0.15, PALETTE.brick, 'brick');
+  b.cylinder(P.x + 9, b.ground(P.x, P.z), P.z - 9, 1.2, 1.9, 32, PALETTE.brickDark, 'brick', 12);
+
+  // The Fort: earthwork ring with a bunker on the north shore.
+  const F = W.fort;
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 6) {
+    const a2 = a + Math.PI / 6;
+    if (a > Math.PI * 0.35 && a < Math.PI * 0.65) continue; // entrance facing south
+    b.berm(F.x + Math.cos(a) * 16, F.z + Math.sin(a) * 16, F.x + Math.cos(a2) * 16, F.z + Math.sin(a2) * 16, { x: F.x + Math.cos(a) * 60, z: F.z + Math.sin(a) * 60 });
+  }
+  b.blockhouse(F.x, F.z, 0, 8, 7, 's');
+
+  // Polish base / HQ area.
+  const PB = W.polishBase;
+  flagPole(b, PB.x + 12, PB.z - 8);
+  for (let i = 0; i < 3; i++) b.house(PB.x - 20 + i * 14, PB.z - 24, 0, 10, 7, 3.2, PALETTE.wood, PALETTE.roofTile, 'wood');
+  crates(b, PB.x + 5, PB.z + 10, 10);
+
+  // Defensive lines facing the land approach (south).
+  const G1 = W.guardhouse1;
+  b.berm(G1.x - 40, G1.z + 22, G1.x - 8, G1.z + 26, south);
+  b.berm(G1.x + 10, G1.z + 26, G1.x + 45, G1.z + 20, south);
+  b.sandbags(G1.x - 6, G1.z + 14, G1.x + 6, G1.z + 14, south);
+  b.berm(B.x - 50, B.z + 60, B.x - 10, B.z + 66, south);
+  b.berm(B.x + 10, B.z + 66, B.x + 60, B.z + 58, south);
+  b.sandbags(W.guardhouse5.x - 10, W.guardhouse5.z + 12, W.guardhouse5.x + 10, W.guardhouse5.z + 12, south);
+  b.sandbags(W.guardhouse2.x - 8, W.guardhouse2.z + 12, W.guardhouse2.x + 8, W.guardhouse2.z + 12, south);
+  // Barbed wire belts between the wall and the guardhouses (gaps left for paths).
+  b.barbedWire(W.gate.x - 120, W.wallZ - 45, W.gate.x - 25, W.wallZ - 60);
+  b.barbedWire(W.gate.x + 20, W.wallZ - 55, W.gate.x + 110, W.wallZ - 40);
+  b.barbedWire(G1.x - 70, G1.z + 55, G1.x - 15, G1.z + 60);
+  b.barbedWire(G1.x + 15, G1.z + 60, G1.x + 70, G1.z + 52);
+  // Cover near the gate for the attackers and defenders.
+  b.sandbags(W.gate.x - 25, W.wallZ - 18, W.gate.x - 12, W.wallZ - 22, south);
+  b.sandbags(W.gate.x + 12, W.wallZ - 22, W.gate.x + 25, W.wallZ - 18, south);
+  b.sandbags(W.gate.x - 20, W.wallZ + 30, W.gate.x - 6, W.wallZ + 28, { x: W.gate.x, z: W.wallZ - 100 });
+  b.sandbags(W.gate.x + 8, W.wallZ + 28, W.gate.x + 22, W.wallZ + 30, { x: W.gate.x, z: W.wallZ - 100 });
+
+  // German assembly area beyond the wall.
+  const GB = W.germanBase;
+  crates(b, GB.x - 5, GB.z - 8, 8);
+  for (let i = 0; i < 4; i++) b.house(GB.x - 160 + i * 28, GB.z + 70, 0, 12, 9, 4, PALETTE.plaster, PALETTE.roofTile);
+  // Railway embankment houses / sheds near the gate (outside).
+  b.house(W.gate.x + 60, W.wallZ + 60, 0.4, 14, 8, 4, PALETTE.brick, 0x3f3b36);
+  b.house(W.gate.x - 70, W.wallZ + 55, -0.3, 12, 8, 4, PALETTE.wood, PALETTE.roofTile, 'wood');
+
+  // More guardhouses and the outposts (layout inspired by the depot's guardhouses and outposts).
+  const G3 = W.guardhouse3, G4 = W.guardhouse4;
+  wartownia(G3.x, G3.z, 0.05, 8, 7, 'e');
+  wartownia(G4.x, G4.z, -0.15, 8, 7, 'n');
+  b.sandbags(G3.x - 9, G3.z + 11, G3.x + 9, G3.z + 11, south);
+  b.sandbags(G4.x - 9, G4.z + 11, G4.x + 9, G4.z + 11, south);
+  crates(b, G3.x + 8, G3.z - 8, 4);
+  crates(b, G4.x - 8, G4.z - 8, 4);
+  // "Wał": a sandbagged MG nest behind an earth rampart close to the wall.
+  const OW = W.outpostWall;
+  b.berm(OW.x - 14, OW.z + 8, OW.x + 14, OW.z + 8, south);
+  b.sandbags(OW.x - 14, OW.z + 6, OW.x - 14, OW.z - 6, { x: OW.x - 60, z: OW.z });
+  b.sandbags(OW.x + 14, OW.z + 6, OW.x + 14, OW.z - 6, { x: OW.x + 60, z: OW.z });
+  crates(b, OW.x, OW.z - 6, 3);
+  // "Kolejowa": by the railway embankment, facing the gate.
+  const OR = W.outpostRail;
+  b.sandbags(OR.x - 8, OR.z + 6, OR.x + 6, OR.z + 10, { x: W.gate.x, z: W.gate.z + 40 });
+  b.sandbags(OR.x + 6, OR.z + 10, OR.x + 10, OR.z, { x: W.gate.x + 60, z: W.gate.z });
+  // "Łazienki": beach outpost on the north-east shore.
+  const OB = W.outpostBeach;
+  b.house(OB.x - 10, OB.z - 6, 0.2, 8, 5, 2.8, PALETTE.wood, PALETTE.roofTile, 'wood');
+  b.sandbags(OB.x - 6, OB.z + 8, OB.x + 8, OB.z + 8, south);
+  b.sandbags(OB.x + 10, OB.z - 6, OB.x + 10, OB.z + 6, { x: OB.x + 80, z: OB.z });
+  // The NCO house by the barracks, wrecked by shellfire.
+  b.ruin(W.ncoHouse.x, W.ncoHouse.z, 0.1, 14, 10, 6, PALETTE.plaster);
+  // Trench lines: behind Guardhouses No. 5 and No. 1, south of the barracks, and the fort approach.
+  const zig = (x0: number, x1: number, z: number, amp: number, step: number): { x: number; z: number }[] => {
+    const pts: { x: number; z: number }[] = [];
+    for (let x = x0, k = 0; x <= x1; x += step, k++) pts.push({ x, z: z + (k % 2 ? amp : -amp) });
+    return pts;
+  };
+  b.trench(zig(W.guardhouse5.x + 22, G1.x - 50, 238, 3, 14), south);
+  b.trench(zig(B.x - 45, B.x + 45, B.z + 50, 2.5, 15), south);
+  b.trench([{ x: F.x, z: F.z + 22 }, { x: F.x + 6, z: F.z + 40 }, { x: F.x - 2, z: F.z + 58 }], south);
+  b.barbedWire(W.guardhouse5.x - 20, W.guardhouse5.z + 35, W.guardhouse5.x + 40, W.guardhouse5.z + 38);
+  b.barbedWire(G4.x - 40, G4.z + 40, G4.x + 30, G4.z + 34);
+
+  // Forest and scattered trees.
+  b.forest(9, -540, 520, -320, W.wallZ - 20, 0.55);
+  for (let i = 0; i < 60; i++) {
+    const x = b.rng.range(-500, 480), z = b.rng.range(W.wallZ + 20, 780);
+    if (Math.hypot(x - GB.x, z - GB.z) > 60 && w.col.heightAt(x, z) > 1.5) b.tree(x, z, b.rng.range(9, 18), 'leaf');
+  }
+
+  b.finish();
+  w.cover = b.cover;
+  w.doorways = b.doorways;
+  w.footprints.push(...b.footprints);
+  w.finalize(b.trees, new Vector3(PB.x, 2, PB.z));
+  w.buildNav(2, 0.45);
+  w.buildVehicleNav(4, 2.2);
+  return {
+    spawns: {
+      [Faction.Poland]: [PB, { x: PB.x + 20, z: PB.z + 6 }, { x: PB.x - 18, z: PB.z + 4 }],
+      [Faction.Germany]: [GB, { x: GB.x - 25, z: GB.z - 10 }, { x: GB.x + 25, z: GB.z - 12 }],
+    },
+    bombardFrom: new Vector3(s.x, 14, s.z - 40),
+    bombardArea: { minX: -350, maxX: 120, minZ: -150, maxZ: 300 },
+  };
+}

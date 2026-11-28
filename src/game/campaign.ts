@@ -4,7 +4,7 @@
 import { campaignSave, saveCampaign } from '../core/settings';
 import { Faction } from '../sim/ballistics';
 import { Vector3 } from 'three';
-import { BZURA, COUNTRYSIDE, WARSAW, WESTERPLATTE } from '../sim/terrain';
+import { BZURA, COUNTRYSIDE, KOCK, kockRoadX, WARSAW, WESTERPLATTE } from '../sim/terrain';
 import { barrage, distantGuns, ScriptedEvent, smoke } from './events';
 import { AFTERNOON, DAWN, findScenario, OVERCAST, ScenarioDef, SMOKE } from './scenarios';
 
@@ -66,6 +66,7 @@ function make(base: string, over: Partial<ScenarioDef> & { id: string }): Scenar
 // ---------------------------------------------------------------------------------------------
 const W = WESTERPLATTE;
 const B = BZURA;
+const K = KOCK;
 const A = WARSAW;
 const T = COUNTRYSIDE.town;
 
@@ -107,10 +108,10 @@ export const MISSIONS: CampaignMission[] = [
         { id: 'station', name: 'Railway station', x: T.x + 40, z: T.z + 398, radius: 40, captureTime: 45 },
       ],
       spawns: [
-        { id: 'pl_yard', name: 'Goods yard (main base)', kind: 'base', faction: PL, x: T.x + 190, z: T.z + 470, crate: true },
+        { id: 'pl_yard', name: 'Goods yard (main base)', kind: 'base', faction: PL, x: T.x + 152, z: T.z + 352, crate: true },
         { id: 'pl_church', name: 'Church square', kind: 'position', faction: PL, zone: 'church', x: T.x + 24, z: T.z + 63, crate: true },
         { id: 'pl_west', name: 'West end houses', kind: 'position', faction: PL, zone: 'west', x: T.x - 168, z: T.z + 63, crate: false, classes: [0, 1, 2, 4] },
-        { id: 'de_fields', name: 'Fields west of the town (assembly area)', kind: 'base', faction: DE, x: T.x - 720, z: T.z + 40, crate: true },
+        { id: 'de_fields', name: 'Farmstead west of the town (assembly area)', kind: 'base', faction: DE, x: T.x - 406, z: T.z + 46, crate: true },
         { id: 'de_west', name: 'West end (captured)', kind: 'fob', faction: DE, zone: 'west', x: T.x - 260, z: T.z + 105, crate: false, classes: [0, 1, 2] },
       ],
       extraEvents: [
@@ -372,9 +373,9 @@ export const MISSIONS: CampaignMission[] = [
     history:
       'The Independent Operational Group "Polesie" under General Franciszek Kleeberg fought the last battle of the campaign near Kock from 2 to 5 October 1939. ' +
       'Undefeated in the field but out of ammunition and food, it capitulated on 6 October, the last large Polish formation to lay down its arms.',
-    dramatised: 'Dramatised: fictional characters, and the map is the Bzura valley, not Kock. The battle and the capitulation are historical.',
+    dramatised: 'Dramatised: fictional characters and a fictional village, modelled on the villages round Kock where the fighting took place (timber cottages gable-end to the street, a church on a rise, loess gullies). The battle and the capitulation are historical.',
     intro: [
-      { who: 'wrona', text: 'Warsaw has fallen and Modlin too. We are the last ones still fighting. Hold the bridge and the village.' },
+      { who: 'wrona', text: 'Warsaw has fallen and Modlin too. We are the last ones still fighting. Hold the farms, the church and the village.' },
       { who: 'nowicki', text: 'Forty rounds a man, Major. We make every one count.' },
     ],
     outro: {
@@ -383,38 +384,45 @@ export const MISSIONS: CampaignMission[] = [
     },
     scenario: make('bzura', {
       id: 'kock', title: 'Last Resistance', subtitle: 'The last battle', date: '2-5 October 1939', mode: 'infantry',
-      attacker: DE, playable: [PL], timeLimitS: 840,
+      map: 'kock',
+      attacker: DE, playable: [PL], timeLimitS: 900,
       tickets: { [PL]: 70, [DE]: 120 },
       infantry: { [PL]: 14, [DE]: 18 },
       atmosphere: OVERCAST,
       zones: [
-        { id: 'bridge', name: 'Bridge', x: B.bridge.x, z: B.bridge.z + 30, radius: 30, captureTime: 30 },
-        { id: 'village', name: 'Village', x: B.village.x, z: B.village.z, radius: 45, captureTime: 40 },
+        { id: 'farms', name: 'North farms', x: K.northFarms.x, z: K.northFarms.z - 8, radius: 38, captureTime: 30 },
+        { id: 'church', name: 'Church and churchyard', x: K.church.x - 4, z: K.church.z, radius: 34, captureTime: 40 },
+        { id: 'village', name: 'Village', x: K.village.x, z: K.village.z, radius: 45, captureTime: 40 },
       ],
       spawns: [
-        { id: 'pl_hq', name: 'Group headquarters (south)', kind: 'base', faction: PL, x: B.germanBase.x, z: B.germanBase.z, crate: true },
-        { id: 'pl_village', name: 'Village', kind: 'village', faction: PL, zone: 'village', x: B.village.x + 20, z: B.village.z + 40, crate: true },
-        { id: 'pl_manor', name: 'Manor', kind: 'position', faction: PL, x: B.manor.x + 30, z: B.manor.z + 10, crate: true },
-        { id: 'pl_bridge', name: 'Bridgehead', kind: 'position', faction: PL, zone: 'bridge', x: 15, z: 70, crate: false },
-        { id: 'de_north', name: 'Assembly area (north)', kind: 'base', faction: DE, x: B.polishBase.x, z: B.polishBase.z, crate: true },
-        { id: 'de_wood', name: 'Forest edge', kind: 'fob', faction: DE, x: -260, z: -420, crate: false },
-        { id: 'de_bridge', name: 'Captured bridge', kind: 'fob', faction: DE, zone: 'bridge', x: -15, z: -50, crate: false },
+        { id: 'pl_hq', name: 'Group headquarters (farm, south)', kind: 'base', faction: PL, x: K.polishBase.x, z: K.polishBase.z, crate: true },
+        { id: 'pl_village', name: 'Village street', kind: 'village', faction: PL, zone: 'village', x: kockRoadX(230) + 3, z: 230, crate: true },
+        { id: 'pl_church', name: 'Behind the church', kind: 'position', faction: PL, zone: 'church', x: K.church.x + 14, z: K.church.z + 18, crate: true },
+        { id: 'pl_farms', name: 'North farms', kind: 'position', faction: PL, zone: 'farms', x: K.northFarms.x - 2, z: K.northFarms.z + 34, crate: false },
+        { id: 'de_north', name: 'Assembly area (forest edge)', kind: 'base', faction: DE, x: K.germanBase.x, z: K.germanBase.z, crate: true },
+        { id: 'de_gully', name: 'Sunken lane (west)', kind: 'fob', faction: DE, x: -196, z: -110, crate: false },
+        { id: 'de_farms', name: 'Captured farms', kind: 'fob', faction: DE, zone: 'farms', x: K.northFarms.x + 4, z: K.northFarms.z - 30, crate: false },
       ],
       motorPool: [
-        { faction: PL, id: 'pf621', x: B.germanBase.x + 30, z: B.germanBase.z + 10, yaw: 0 },
-        { faction: PL, id: 'pf508', x: B.germanBase.x - 20, z: B.germanBase.z + 12, yaw: 0 },
-        { faction: DE, id: 'opelblitz', x: B.polishBase.x + 30, z: B.polishBase.z - 10, yaw: Math.PI },
-        { faction: DE, id: 'bmwr12', x: B.polishBase.x - 25, z: B.polishBase.z, yaw: Math.PI },
+        { faction: PL, id: 'pf621', x: kockRoadX(K.polishBase.z) + 14, z: K.polishBase.z + 12, yaw: 0 },
+        { faction: PL, id: 'pf508', x: kockRoadX(K.polishBase.z) + 14, z: K.polishBase.z + 24, yaw: 0 },
+        { faction: DE, id: 'opelblitz', x: K.germanBase.x + 30, z: K.germanBase.z - 30, yaw: Math.PI },
+        { faction: DE, id: 'horch901', x: K.germanBase.x + 40, z: K.germanBase.z + 2, yaw: Math.PI },
+        { faction: DE, id: 'bmwr12', x: K.germanBase.x - 14, z: K.germanBase.z + 12, yaw: Math.PI },
       ],
       convoys: [],
-      extraTanks: { [DE]: ['pz2c', 'pz1b'] },
+      // No German tanks: the XIV Motorized Corps' 13th and 29th Motorized Divisions had no tank units of their
+      // own (armoured cars in their reconnaissance battalions), and two tanks against riflemen with no
+      // anti-tank weapon decided the battle in the first minute.
+      extraTanks: {},
       baseEvents: false,
       extraEvents: [
-        say('kk-1', 'wrona', 'They are coming down from the north again. Let them get close.', 6),
+        say('kk-1', 'wrona', 'They are coming down the sunken lane from the forest again. Let them get close.', 6),
         say('kk-2', 'nowicki', 'Ammunition is running low! Take it from the crates, take it from the fallen.', 240),
-        say('kk-3', 'wrona', 'Bridge lost. Everyone to the village. This is where we stop them.', undefined, (b) => b.zoneOwner('bridge') === DE),
-        { id: 'kk-smoke', at: 1, run: (b) => { smoke(b, B.village.x + 25, B.village.z + 30, 2); smoke(b, B.manor.x - 20, B.manor.z + 15, 1.6); } },
-        { id: 'kk-art', at: 60, repeat: 110, run: (b) => barrage(b, { x: B.village.x, z: B.village.z - 40 }, 90, 3, 12, null, 12) },
+        say('kk-3', 'wrona', 'The farms are lost. Back to the trench, the churchyard wall and the houses. This is where we stop them.', undefined, (b) => b.zoneOwner('farms') === DE),
+        say('kk-4', 'nowicki', 'They are in the churchyard! Hold the village street, every house.', undefined, (b) => b.zoneOwner('church') === DE),
+        { id: 'kk-smoke', at: 1, run: (b) => { smoke(b, kockRoadX(108) + 16, 108, 2); smoke(b, kockRoadX(-20) - 16, -20, 1.6); smoke(b, K.northFarms.x + 18, K.northFarms.z - 10, 1.4); } },
+        { id: 'kk-art', at: 60, repeat: 110, run: (b) => barrage(b, { x: kockRoadX(-40), z: -40 }, 90, 3, 12, null, 12) },
       ],
     }),
   },
@@ -475,11 +483,27 @@ export function battleModeScenarios(): ScenarioDef[] {
   return [
     asBattle('first-day', {
       id: 'battle-railway-town', title: 'The Railway Town', subtitle: 'Border battle for a railway junction',
+      // 20 minutes for three objectives in turn (the story mission keeps 12: there the player defends). In the
+      // AI test the German assault took the west end after 9.5 minutes, so 12 left no time for the rest.
+      timeLimitS: 1200,
       historical: 'On 1 September 1939 German forces attacked along the whole border and the Luftwaffe bombed railways and towns behind it. The town is fictional.',
       briefing: {
         [PL]: 'Hold the west end of the town, the church square and the railway station. Fight from the houses: walls stop rifle bullets, windows do not.',
         [DE]: 'Take the town from the west: the first houses, the church square, then the railway station. Dive bombers will hit the station before you arrive.',
       },
+      // Parked transport at both main bases (enterable): German trucks, a staff car and sidecar
+      // combinations in the farmyard west of the town; Polish lorry, field car and motorcycles in the goods yard.
+      motorPool: [
+        { faction: DE, id: 'opelblitz', x: T.x - 450, z: T.z + 12, yaw: -Math.PI / 2 },
+        { faction: DE, id: 'opelblitz', x: T.x - 450, z: T.z + 5, yaw: -Math.PI / 2 },
+        { faction: DE, id: 'horch901', x: T.x - 428, z: T.z + 10, yaw: -Math.PI / 2 },
+        { faction: DE, id: 'bmwr12', x: T.x - 420, z: T.z + 12, yaw: -Math.PI / 2 },
+        { faction: DE, id: 'bmwr12', x: T.x - 420, z: T.z + 7, yaw: -Math.PI / 2 },
+        { faction: PL, id: 'pf621', x: T.x + 120, z: T.z + 355, yaw: Math.PI / 2 },
+        { faction: PL, id: 'pf508', x: T.x + 120, z: T.z + 363, yaw: Math.PI / 2 },
+        { faction: PL, id: 'sokol1000', x: T.x + 128, z: T.z + 350, yaw: Math.PI / 2 },
+        { faction: PL, id: 'sokol1000', x: T.x + 128, z: T.z + 346, yaw: Math.PI / 2 },
+      ],
       extraEvents: [
         raid('bt-raid-1', 25, T.x + 40, T.z + 420, 'Dive bombers over the station!'),
         raid('bt-raid-2', 380, T.x, T.z + 30, 'Stukas over the church square!'),
@@ -493,6 +517,18 @@ export function battleModeScenarios(): ScenarioDef[] {
         [PL]: 'Cross the Bzura bridge behind the artillery and take the village. Move by bounds along the hedges; the river meadows are covered by machine guns.',
         [DE]: 'Polish infantry is attacking across the Bzura. Hold the bridge and the village. Sandbags and houses are your cover; the open meadows are theirs to cross.',
       },
+      // Parked transport: Polish lorries, field car and motorcycles at the farm north of the river;
+      // German lorry, staff car and sidecar combinations in the farmyard behind the village.
+      motorPool: [
+        { faction: PL, id: 'pf621', x: B.polishBase.x + 30, z: B.polishBase.z - 10, yaw: Math.PI },
+        { faction: PL, id: 'pf621', x: B.polishBase.x + 38, z: B.polishBase.z - 10, yaw: Math.PI },
+        { faction: PL, id: 'pf508', x: B.polishBase.x - 22, z: B.polishBase.z + 4, yaw: Math.PI },
+        { faction: PL, id: 'sokol1000', x: B.polishBase.x - 32, z: B.polishBase.z + 2, yaw: Math.PI },
+        { faction: DE, id: 'opelblitz', x: B.germanBase.x + 30, z: B.germanBase.z + 14, yaw: 0 },
+        { faction: DE, id: 'horch901', x: B.germanBase.x - 18, z: B.germanBase.z + 10, yaw: 0 },
+        { faction: DE, id: 'bmwr12', x: B.germanBase.x - 30, z: B.germanBase.z + 4, yaw: 0 },
+        { faction: DE, id: 'bmwr12', x: B.germanBase.x - 36, z: B.germanBase.z + 4, yaw: 0 },
+      ],
       extraEvents: [
         {
           id: 'bt-art', at: 3, run: (b) => {
@@ -506,6 +542,19 @@ export function battleModeScenarios(): ScenarioDef[] {
     }),
     asBattle('warsaw', {
       id: 'battle-warsaw', title: 'Warsaw Barricades', subtitle: 'Street fighting in the western districts',
+      // Parked transport: the Polish garrison's lorries, field cars and motorcycles inside the barracks
+      // compound; German lorries, staff car and sidecar combinations in the allotments.
+      motorPool: [
+        { faction: PL, id: 'pf621', x: WARSAW.polishBase.x + 40, z: WARSAW.polishBase.z - 75, yaw: -Math.PI / 2 },
+        { faction: PL, id: 'pf621', x: WARSAW.polishBase.x + 48, z: WARSAW.polishBase.z - 75, yaw: -Math.PI / 2 },
+        { faction: PL, id: 'pf508', x: WARSAW.polishBase.x + 56, z: WARSAW.polishBase.z - 75, yaw: -Math.PI / 2 },
+        { faction: PL, id: 'sokol1000', x: WARSAW.polishBase.x - 10, z: WARSAW.polishBase.z + 40, yaw: Math.PI / 2 },
+        { faction: PL, id: 'sokol600', x: WARSAW.polishBase.x - 10, z: WARSAW.polishBase.z + 46, yaw: Math.PI / 2 },
+        { faction: DE, id: 'opelblitz', x: WARSAW.germanBase.x + 10, z: WARSAW.germanBase.z + 50, yaw: -Math.PI / 2 },
+        { faction: DE, id: 'opelblitz', x: WARSAW.germanBase.x + 10, z: WARSAW.germanBase.z + 58, yaw: -Math.PI / 2 },
+        { faction: DE, id: 'horch901', x: WARSAW.germanBase.x - 4, z: WARSAW.germanBase.z - 40, yaw: -Math.PI / 2 },
+        { faction: DE, id: 'bmwr12', x: WARSAW.germanBase.x + 2, z: WARSAW.germanBase.z - 50, yaw: -Math.PI / 2 },
+      ],
       historical: 'In September 1939 German attacks into the western districts of Warsaw were beaten back at barricades; the city capitulated on 28 September. The street plan is fictional.',
       briefing: {
         [PL]: 'Hold the avenue barricade, the square and the tram depot. Use the cellars and upper floors; let the tanks come into the streets where they cannot see.',
@@ -514,10 +563,10 @@ export function battleModeScenarios(): ScenarioDef[] {
     }),
     asBattle('kock', {
       id: 'battle-last-resistance', title: 'Last Resistance', subtitle: 'Holding the village to the end',
-      historical: 'The last battle of the campaign was fought near Kock from 2 to 5 October 1939. The village and the bridge here are fictional.',
+      historical: 'The last battle of the campaign was fought near Kock from 2 to 5 October 1939, in and around villages such as Serokomla, Wola Gułowska and Krasnówka. This village is fictional, modelled on them.',
       briefing: {
-        [PL]: 'Hold the bridgehead and the village against the German attack from the north for as long as you can.',
-        [DE]: 'Clear the last Polish group from the bridge and the village. Expect a stubborn defence in the houses and the manor.',
+        [PL]: 'Hold the farms at the mouth of the sunken lane, then the church and the village, against the German attack from the forest to the north.',
+        [DE]: 'Come down the sunken lanes from the forest, take the farms, the walled churchyard and the village. Expect a stubborn defence from the trench, the wall and the houses.',
       },
     }),
   ];

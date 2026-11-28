@@ -269,8 +269,10 @@ export const westerplatteTerrain: TerrainDef = {
 // Poles attack from the north across the river; Germans hold the village to the south.
 // =============================================================================================
 export const BZURA = {
-  polishBase: { x: -60, z: -950 },
-  germanBase: { x: 60, z: 560 },
+  /** Polish staging area: a farm (folwark) 340 m north of the bridge (was 950 m out in the fields). */
+  polishBase: { x: -40, z: -300 },
+  /** German headquarters in the farmyards behind the village. */
+  germanBase: { x: 70, z: 400 },
   bridge: { x: 0, z: 0 },
   village: { x: 40, z: 260 },
   manor: { x: -380, z: 330 },
@@ -375,6 +377,15 @@ const C_ROADS: Road[] = [
   { kind: 'dirt', width: 4, points: pl([3500, -1500], [6000, 1500], [6000, 2400]) },
   { kind: 'asphalt', width: 6, points: pl([12500, 3000], [15500, -2500], [17000, -9000]) },
   { kind: 'dirt', width: 4, points: pl([-12000, 7000], [-9000, 1200], [-11000, -9000]) },
+  // The railway town (src/world/maps/railwayTown.ts): dirt road from the west past the farmstead, the
+  // cobbled main street and market square, the street north to the station, the goods-yard track and the
+  // link south to the highway.
+  { kind: 'dirt', width: 4.5, points: pl([C.town.x - 1400, C.town.z + 70], [C.town.x - 430, C.town.z + 30], [C.town.x - 232, C.town.z + 21]) },
+  { kind: 'cobble', width: 8, points: pl([C.town.x - 232, C.town.z + 21], [C.town.x + 200, C.town.z + 21]) },
+  { kind: 'cobble', width: 60, points: pl([C.town.x - 38, C.town.z + 34], [C.town.x + 38, C.town.z + 34]) },
+  { kind: 'cobble', width: 7, points: pl([C.town.x + 20, C.town.z + 68], [C.town.x + 20, C.town.z + 372]) },
+  { kind: 'dirt', width: 6, points: pl([C.town.x + 20, C.town.z + 340], [C.town.x + 160, C.town.z + 345]) },
+  { kind: 'cobble', width: 6, points: pl([C.town.x + 200, C.town.z + 21], [C.town.x + 215, C.town.z - 190]) },
 ];
 C.roads = C_ROADS.map((r) => r.points);
 const C_RAILS: Vec2[][] = [pl([-26000, -800], [-15500, -600], [-8000, 400], [0, 1000], [6500, 800], [12500, 3600], [20000, 5200], [26000, 6000])];
@@ -442,7 +453,12 @@ export const countrysideTerrain: TerrainDef = {
     return 0.9 * smoothstep(150, 400, d) * (1 - smoothstep(9000, 15000, z)) * (1 - lakeDepth(C.lakes, x, z));
   },
   urban(x, z) {
-    let u = 0.8 * (1 - smoothstep(600, 1300, Math.hypot(x - C.town.x, z - C.town.z)));
+    // The railway town's built-up area: main street (east-west) and the street north to the station;
+    // gardens and fields begin right behind the houses (src/world/maps/railwayTown.ts).
+    const tx = x - C.town.x, tz = z - C.town.z;
+    const dMain = Math.hypot(Math.max(0, Math.abs(tx - -15) - 215), tz - 21);
+    const dNorth = Math.hypot(tx - 20, Math.max(0, Math.abs(tz - 210) - 190));
+    let u = 0.8 * (1 - smoothstep(30, 70, Math.min(dMain, dNorth)));
     u = Math.max(u, 0.22 * airfieldMask(x, z)); // mown airfield grass
     for (const v of C.villages) u = Math.max(u, 0.3 * (1 - smoothstep(120, 300, Math.hypot(x - v.x, z - v.z))));
     return u;
@@ -525,9 +541,120 @@ export const warsawTerrain: TerrainDef = {
   lakes: [],
 };
 
+// =============================================================================================
+// KOCK, 2-5 OCTOBER 1939 (the last battle of the campaign). Invented village on the edge of the
+// Lublin Upland, inspired by Wola Gulowska where much of the fighting was: rolling loess hills cut by
+// deep sunken lanes (wawozy), a linear street village with a brick church and its walled cemetery on a
+// rise, strip fields, a stream with willows to the south and forest to the north. X = east, Z = south.
+// =============================================================================================
+export const KOCK = {
+  village: { x: 40, z: 180 },
+  church: { x: 112, z: 58 },
+  /** German assembly area at the forest edge north of the village. */
+  germanBase: { x: -40, z: -430 },
+  /** Polish group headquarters in a farm south of the village. */
+  polishBase: { x: 50, z: 470 },
+  northFarms: { x: 22, z: -150 },
+  streamZ: (x: number): number => 620 + 40 * Math.sin(x / 210) + 12 * Math.sin(x / 63),
+  /** Loess gullies (sunken lanes): the village road north of the farms and a lane west of the village. */
+  gullies: [
+    pl([-38, -400], [-20, -300], [6, -210]),
+    pl([-260, -260], [-200, -120], [-150, 20], [-120, 140]),
+  ] as Vec2[][],
+  roads: [] as Vec2[][],
+};
+
+const K_ROADS: Road[] = [
+  { kind: 'dirt', width: 4.5, points: pl([-70, -1300], [-40, -430], [6, -210], [22, -150], [40, 120], [55, 400], [80, 1300]) },
+  { kind: 'cobble', width: 5, points: pl([40, 58], [112, 58]) },
+  { kind: 'dirt', width: 4, points: pl([40, 230], [600, 300], [1300, 330]) },
+  { kind: 'dirt', width: 3.5, points: pl([-260, -260], [-200, -120], [-150, 20], [-120, 140], [40, 160]) },
+];
+KOCK.roads = K_ROADS.map((r) => r.points);
+
+/** x of the Kock village street (the main road) at z. */
+export function kockRoadX(z: number): number {
+  const pts = K_ROADS[0].points;
+  if (z <= pts[0].z) return pts[0].x;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], c = pts[i + 1];
+    if (z >= a.z && z <= c.z) return a.x + ((c.x - a.x) * (z - a.z)) / (c.z - a.z);
+  }
+  return pts[pts.length - 1].x;
+}
+
+/** Distance from a point to the nearest gully centre line. */
+function gullyDistance(x: number, z: number): number {
+  let best = Infinity;
+  for (const line of KOCK.gullies) {
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i], b = line[i + 1];
+      const vx = b.x - a.x, vz = b.z - a.z;
+      const t = clamp(((x - a.x) * vx + (z - a.z) * vz) / (vx * vx + vz * vz), 0, 1);
+      best = Math.min(best, Math.hypot(a.x + vx * t - x, a.z + vz * t - z));
+    }
+  }
+  return best;
+}
+
+export const kockTerrain: TerrainDef = {
+  id: 'kock',
+  name: 'Lublin Upland near Kock',
+  minX: -1200, maxX: 1200, minZ: -1200, maxZ: 1200,
+  cell: 8,
+  waterLevel: 0,
+  margin: 2400,
+  horizon: 12000,
+  sandyShore: false,
+  height(x, z) {
+    let h = 26 + 16 * fbm(x / 640, z / 640, 141, 4) + 4.5 * fbm(x / 150, z / 150, 143, 3);
+    // the church stands on a low rise; the village street runs along a gentle slope
+    h += 7 * (1 - smoothstep(30, 140, Math.hypot(x - KOCK.church.x, z - KOCK.church.z)));
+    const vd = Math.hypot((x - KOCK.village.x) * 2.2, z - KOCK.village.z);
+    h = lerp(h * 0.4 + 18, h, smoothstep(160, 320, vd));
+    // the stream valley to the south
+    const sd = Math.abs(z - KOCK.streamZ(x));
+    h = lerp(3, h, smoothstep(30, 220, sd));
+    if (sd < 9) h = lerp(-1.5, 3, smoothstep(4, 9, sd));
+    // loess gullies: steep-sided sunken lanes about 5 m deep (as steep as the 8 m terrain grid allows)
+    const gd = gullyDistance(x, z);
+    h -= 5.6 * (1 - smoothstep(4, 13, gd));
+    return h;
+  },
+  surface(x, z, h) {
+    if (h < 0.9) return 'mud';
+    if (roadEdgeDistance(K_ROADS, x, z).d < 0) return 'road';
+    if (gullyDistance(x, z) < 6) return 'grass';
+    if (this.forest(x, z) > 0.35) return 'forest';
+    return this.farmland(x, z) > 0.5 ? 'fieldA' : 'grass';
+  },
+  forest(x, z) {
+    // the big forest north of the village, a wood to the west, scattered copses
+    const north = smoothstep(-470, -560, z) * (0.85 + 0.15 * fbm(x / 300, z / 300, 151, 3));
+    const west = smoothstep(-520, -640, x) * smoothstep(-100, 0, -Math.abs(z - 100) + 380);
+    const copse = smoothstep(0.32, 0.5, fbm(x / 180, z / 180, 157, 3)) * (1 - smoothstep(100, 300, Math.hypot(x - KOCK.village.x, z - KOCK.village.z) * -1 + 400));
+    if (Math.abs(z - KOCK.streamZ(x)) < 40 || gullyDistance(x, z) < 10) return 0;
+    if (Math.hypot((x - KOCK.village.x) * 2, z - KOCK.village.z) < 330) return 0;
+    return clamp(Math.max(north, west, copse * 0.8), 0, 1);
+  },
+  farmland(x, z) {
+    if (Math.abs(z - KOCK.streamZ(x)) < 80) return 0;
+    if (Math.hypot((x - KOCK.village.x) * 2, z - KOCK.village.z) < 200) return 0;
+    return 0.9 * (1 - this.forest(x, z));
+  },
+  urban(x, z) {
+    return 0.3 * rectMask(x, z, KOCK.village.x, KOCK.village.z - 30, 28, 220, 20);
+  },
+  roads: KOCK.roads,
+  typedRoads: K_ROADS,
+  rails: [],
+  lakes: [],
+};
+
 export const TERRAINS: Record<string, TerrainDef> = {
   warsaw: warsawTerrain,
   westerplatte: westerplatteTerrain,
   bzura: bzuraTerrain,
   countryside: countrysideTerrain,
+  kock: kockTerrain,
 };

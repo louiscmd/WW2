@@ -1,15 +1,18 @@
 // A loaded map: streamed LOD terrain, water, roads, vegetation, sky, sun/shadows, collision,
 // navigation and cover points.
 import {
-  AmbientLight, BackSide, Color, DirectionalLight, FogExp2, HemisphereLight, Material, Mesh, PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, Texture, Vector3, WebGLRenderer,
+  AmbientLight, BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, FogExp2, HemisphereLight, LineBasicMaterial, LineSegments, Material, Mesh,
+  PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, Texture, Vector3, WebGLRenderer,
 } from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { audio } from '../core/audio';
 import { DEG } from '../core/math';
 import { quality } from '../core/quality';
 import type { TerrainDef } from '../sim/terrain';
 import type { CoverPoint } from './builder';
 import { CollisionWorld } from './collision';
 import { NavGrid } from './nav';
+import { InstancedBuildings } from './lod';
 import { buildRoads } from './roads';
 import { TerrainRenderer, Water, WeightField } from './terrainRenderer';
 import { Grass, TreeData, Vegetation } from './vegetation';
@@ -26,6 +29,30 @@ export interface Atmosphere {
   rayleigh: number;
   exposure: number;
   shadowRange: number;
+  /** Weather variants this time of day can come with; one is picked per battle (replayability). */
+  weather?: WeatherKind[];
+}
+
+/**
+ * clear: the preset as it is. mist: thick ground mist and a weak sun, burning off over the first minutes.
+ * overcast: low grey cloud, dim diffuse light, soft shadows. rain: overcast with falling rain, wet ground and
+ * the sound of rain; visibility a few hundred metres.
+ */
+export type WeatherKind = 'clear' | 'mist' | 'overcast' | 'rain';
+
+/** The preset changed by a weather variant (the preset object itself is shared and left alone). */
+function weathered(a: Atmosphere, kind: WeatherKind): Atmosphere {
+  const mixHex = (h1: number, h2: number, t: number): number => new Color(h1).lerp(new Color(h2), t).getHex();
+  switch (kind) {
+    case 'mist':
+      return { ...a, sunIntensity: a.sunIntensity * 0.6, fogColor: mixHex(a.fogColor, 0xc9ccce, 0.6), fogDensity: 0.009, turbidity: a.turbidity + 3 };
+    case 'overcast':
+      return { ...a, sunIntensity: a.sunIntensity * 0.35, sunColor: 0xdfe2e4, fogColor: mixHex(a.fogColor, 0x8f9598, 0.7), fogDensity: Math.max(a.fogDensity * 1.7, 0.0018), turbidity: 12, rayleigh: 0.4, exposure: a.exposure * 0.88 };
+    case 'rain':
+      return { ...a, sunIntensity: a.sunIntensity * 0.22, sunColor: 0xd2d7da, fogColor: mixHex(a.fogColor, 0x7d8488, 0.8), fogDensity: 0.0042, turbidity: 14, rayleigh: 0.25, exposure: a.exposure * 0.78 };
+    default:
+      return a;
+  }
 }
 
 export class World {
@@ -51,9 +78,22 @@ export class World {
   /** Static building footprints for the tactical map: [x, z, w, d, yaw]. */
   readonly footprints: [number, number, number, number, number][] = [];
 
-  constructor(terrain: TerrainDef, atmosphere: Atmosphere, renderer: WebGLRenderer) {
+  /** The weather of this battle (picked from the atmosphere's variants). */
+  readonly weather: WeatherKind;
+  /** Mist burns off: fog density falls from the morning value to the preset's over the first minutes. */
+  private mistFog = 0;
+  private readonly baseFog: number;
+  private rain: LineSegments | null = null;
+  private readonly rainVel = new Vector3(1.2, -9.5, 0.6);
+
+  constructor(terrain: TerrainDef, preset: Atmosphere, renderer: WebGLRenderer) {
     this.terrain = terrain;
+    const choices = preset.weather ?? ['clear'];
+    this.weather = choices[Math.floor(Math.random() * choices.length)] ?? 'clear';
+    const atmosphere = weathered(preset, this.weather);
     this.atmosphere = atmosphere;
+    this.baseFog = this.weather === 'mist' ? preset.fogDensity * 1.4 : atmosphere.fogDensity;
+    this.mistFog = this.weather === 'mist' ? atmosphere.fogDensity : 0;
     this.col = new CollisionWorld(terrain);
 
     const az = atmosphere.sunAzimuth * DEG, el = atmosphere.sunElevation * DEG;
@@ -67,6 +107,13 @@ export class World {
     u.mieCoefficient.value = 0.006;
     u.mieDirectionalG.value = 0.85;
     u.sunPosition.value.copy(this.sunDir);
+    // Cloud cover by weather: fair-weather cumulus when clear, broken cloud in mist, low unbroken cloud
+    // when overcast or raining (no sun disc).
+    const cover = { clear: 0.4, mist: 0.55, overcast: 0.95, rain: 1.0 }[this.weather];
+    u.cloudCoverage.value = cover;
+    u.cloudDensity.value = this.weather === 'clear' ? 0.4 : 0.85;
+    u.cloudElevation.value = this.weather === 'rain' || this.weather === 'overcast' ? 0.75 : 0.5;
+    if (this.weather === 'overcast' || this.weather === 'rain') u.showSunDisc.value = 0;
     const envScene = new Scene();
     envScene.add(sky.clone());
     const pmrem = new PMREMGenerator(renderer);
@@ -74,6 +121,11 @@ export class World {
     this.scene.environmentIntensity = 0.38;
     pmrem.dispose();
     this.scene.add(sky);
+    if (this.weather === 'overcast' || this.weather === 'rain') {
+      // Unbroken low cloud: the sky is the grey of the cloud base, fading into the fog at the horizon.
+      sky.visible = false;
+      this.scene.background = new Color(atmosphere.fogColor).lerp(new Color(0xb8bec2), 0.35);
+    }
     this.scene.fog = new FogExp2(atmosphere.fogColor, atmosphere.fogDensity);
     // Horizon haze: blends distant terrain and the lower sky into the fog colour so the world never
     // shows a hard edge against the sky.
@@ -102,9 +154,72 @@ export class World {
     this.sun.shadow.normalBias = 0.05;
     this.scene.add(this.sun, this.sun.target);
     this.applyQuality();
-    this.sky = new HemisphereLight(0xbfcbd6, 0x4a4535, 0.42);
+    const dull = this.weather === 'overcast' || this.weather === 'rain';
+    this.sky = new HemisphereLight(dull ? 0xc4c9cc : 0xbfcbd6, 0x4a4535, dull ? 0.75 : 0.42);
     this.scene.add(this.sky);
-    this.scene.add(new AmbientLight(0xffffff, 0.08));
+    this.scene.add(new AmbientLight(0xffffff, dull ? 0.14 : 0.08));
+    if (dull) this.sun.shadow.intensity = this.weather === 'rain' ? 0.35 : 0.5;
+    if (this.weather === 'rain') this.rain = this.makeRain();
+  }
+
+  /** How far a soldier can make out another one (m): weather limits the AI's eyesight. */
+  visibility(): number {
+    switch (this.weather) {
+      case 'mist': return Math.max(120, Math.min(1000, 2.4 / Math.max(1e-5, (this.scene.fog as FogExp2).density) * 0.35));
+      case 'overcast': return 700;
+      case 'rain': return 350;
+      default: return 1000;
+    }
+  }
+
+  /** Rain: streaks in a 60 m box that follows the camera. */
+  private makeRain(): LineSegments {
+    const n = 5000;
+    const pos = new Float32Array(n * 6);
+    for (let i = 0; i < n; i++) {
+      const x = (Math.random() - 0.5) * 60, y = Math.random() * 30, z = (Math.random() - 0.5) * 60;
+      pos.set([x, y, z, x - this.rainVel.x * 0.08, y - this.rainVel.y * 0.08, z - this.rainVel.z * 0.08], i * 6);
+    }
+    const g = new BufferGeometry();
+    g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    const m = new LineBasicMaterial({ color: 0xc4cbd0, transparent: true, opacity: 0.55, depthWrite: false });
+    const rain = new LineSegments(g, m);
+    rain.frustumCulled = false;
+    rain.renderOrder = 5;
+    this.scene.add(rain);
+    return rain;
+  }
+
+  private rainSound = false;
+
+  private updateWeather(dt: number, camera: Vector3): void {
+    if (this.rain && !this.rainSound && audio.ready) {
+      audio.setRain(0.85);
+      this.rainSound = true;
+    }
+    if (this.mistFog > this.baseFog) {
+      this.mistFog = Math.max(this.baseFog, this.mistFog - dt * (this.mistFog - this.baseFog) / 200);
+      (this.scene.fog as FogExp2).density = this.mistFog;
+    }
+    if (this.rain) {
+      this.rain.position.set(Math.floor(camera.x / 60) * 60, camera.y - 12, Math.floor(camera.z / 60) * 60);
+      const a = this.rain.geometry.getAttribute('position') as Float32BufferAttribute;
+      const p = a.array as Float32Array;
+      const ox = camera.x - this.rain.position.x, oz = camera.z - this.rain.position.z;
+      for (let i = 0; i < p.length; i += 6) {
+        for (let k = 0; k < 2; k++) {
+          p[i + k * 3] += this.rainVel.x * dt;
+          p[i + k * 3 + 1] += this.rainVel.y * dt;
+          p[i + k * 3 + 2] += this.rainVel.z * dt;
+        }
+        if (p[i + 1] < 0) {
+          const x = ox + (Math.random() - 0.5) * 60, z = oz + (Math.random() - 0.5) * 60, y = 30;
+          p[i] = x; p[i + 1] = y; p[i + 2] = z;
+          p[i + 3] = x - this.rainVel.x * 0.08; p[i + 4] = y - this.rainVel.y * 0.08; p[i + 5] = z - this.rainVel.z * 0.08;
+        }
+      }
+      a.needsUpdate = true;
+    }
   }
 
   /** Re-reads the graphics preset (shadow map size and range). */
@@ -131,17 +246,56 @@ export class World {
    * Call after the map's buildings and pads are placed. Builds the render terrain, water, roads and
    * vegetation. trees = explicit trees (with colliders) or null for procedurally streamed forest.
    */
-  finalize(trees: TreeData[] | null, camera: Vector3, viewDistance = Infinity): void {
+  finalize(trees: TreeData[] | null, camera: Vector3, viewDistance = Infinity, extraTrees: TreeData[] = []): void {
     const t = this.terrain;
     this.weights = new WeightField(this.col);
+    this.bareUnderBuildings();
+    this.lodInstances = this.scene.children.filter((o) => o.userData.lodInstances).map((o) => o.userData.lodInstances as InstancedBuildings);
     this.terrainRenderer = new TerrainRenderer(this.scene, t, this.col, this.weights, viewDistance);
     this.terrainRenderer.prime(camera);
     this.water = new Water(this.scene, t.waterLevel, Math.max(20000, t.horizon * 2.4));
     const clip = { minX: t.minX - t.margin, maxX: t.maxX + t.margin, minZ: t.minZ - t.margin, maxZ: t.maxZ + t.margin };
     buildRoads(this.scene, t.typedRoads, t.rails, this.heightAt, clip, Math.max(3, t.cell * 0.75));
-    this.vegetation = new Vegetation(this.scene, t, this.heightAt, trees);
+    this.vegetation = new Vegetation(this.scene, t, this.heightAt, trees, extraTrees);
     this.grass = new Grass(this.scene, this.heightAt, this.weights);
   }
+
+  /**
+   * Grass would grow through building floors: under every building footprint (and a little round it, the
+   * trodden yard) the grass weights go to bare earth. Runs before the terrain and the grass are built.
+   */
+  private bareUnderBuildings(): void {
+    const wf = this.weights, col = this.col, t = this.terrain, cell = col.cell;
+    if (!wf) return;
+    for (const [x, z, fw, fd, yaw] of this.footprints) {
+      const hx = fw / 2, hz = fd / 2, c = Math.cos(yaw), s = Math.sin(yaw);
+      const r = Math.hypot(hx, hz) + cell;
+      for (let j = Math.floor((z - r - t.minZ) / cell); j <= Math.ceil((z + r - t.minZ) / cell); j++) {
+        for (let k = Math.floor((x - r - t.minX) / cell); k <= Math.ceil((x + r - t.minX) / cell); k++) {
+          if (k < 0 || j < 0 || k >= col.cols || j >= col.rows) continue;
+          const px = t.minX + k * cell - x, pz = t.minZ + j * cell - z;
+          if (Math.abs(px * c - pz * s) > hx + cell * 0.6 || Math.abs(px * s + pz * c) > hz + cell * 0.6) continue;
+          const o = (j * col.cols + k) * 8;
+          wf.data[o + 4] = Math.min(255, wf.data[o + 4] + wf.data[o] + wf.data[o + 1] + wf.data[o + 2]);
+          wf.data[o] = wf.data[o + 1] = wf.data[o + 2] = 0;
+        }
+      }
+    }
+  }
+
+  /** Inside a building footprint (grown by margin)? */
+  insideBuilding(x: number, z: number, margin = 0): boolean {
+    for (const [fx, fz, fw, fd, yaw] of this.footprints) {
+      const px = x - fx, pz = z - fz;
+      if (px * px + pz * pz > (fw + fd) * (fw + fd) * 0.25 + margin * margin * 4 + 4) continue;
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      if (Math.abs(px * c - pz * s) < fw / 2 + margin && Math.abs(px * s + pz * c) < fd / 2 + margin) return true;
+    }
+    return false;
+  }
+
+  /** Instanced authored buildings shown only near the camera (lod.ts). */
+  private lodInstances: InstancedBuildings[] = [];
 
   /** Doorways registered by the map builder (kept open in the navigation grid). */
   doorways: { x: number; z: number; nx: number; nz: number }[] = [];
@@ -156,6 +310,9 @@ export class World {
 
   /** Per-frame streaming and animation around the camera. */
   update(dt: number, camera: Vector3, shadowFocus: Vector3, far = 20000): void {
+    this.updateWeather(dt, camera);
+    // building levels of detail (lod.ts): authored models instanced near the camera, stand-ins beyond
+    for (const l of this.lodInstances) l.update(camera);
     this.haze.position.copy(camera);
     this.haze.scale.setScalar(far * 0.92);
     this.terrainRenderer?.update(camera, 3);
@@ -181,6 +338,7 @@ export class World {
    * image data and are uploaded again when the next battle uses them.
    */
   dispose(): void {
+    if (this.rainSound) audio.setRain(0);
     this.terrainRenderer?.dispose();
     const seen = new Set<object>();
     this.scene.traverse((o) => {
