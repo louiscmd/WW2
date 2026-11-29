@@ -2,7 +2,7 @@
 // by a convoy AI, with seats, fuel, component damage (engine, tyres, fuel tank, body), fire, run-over
 // and collision damage. Rifle bullets go through the thin body and can hit the people inside.
 import { BoxGeometry, CylinderGeometry, Euler, Group, Mesh, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3 } from 'three';
-import { audio } from '../core/audio';
+import { audio, safeSound } from '../core/audio';
 import { clamp, pointSegmentDistance, Rng } from '../core/math';
 import { blastDamage, Faction, impactDamage, Munition } from '../sim/ballistics';
 import { applyGenericDamage, applyHit } from '../sim/infantry';
@@ -357,8 +357,10 @@ export class WheeledVehicle implements Combatant {
       this.input.throttle = 0;
       this.input.brake = true;
     }
-    if (this.drive.engineOn && !this.engineWasOn) audio.engineStart(this.pos);
+    // Recorded before the sound: a sound error must never leave the start pending (it would retry every frame).
+    const started = this.drive.engineOn && !this.engineWasOn;
     this.engineWasOn = this.drive.engineOn;
+    if (started) safeSound(() => audio.engineStart(this.pos));
     if (this.drive.engineOn && (d.engine <= 0 || this.drive.fuel <= 0)) this.drive.engineOn = false;
     if (moving || this.drive.engineOn) {
       const fwd = this.forward();
@@ -432,7 +434,7 @@ export class WheeledVehicle implements Combatant {
     this.damage.engine = Math.max(0, this.damage.engine - e * 0.5);
     if (speed > 9) this.damage.tyres[this.rng.int(0, 1)] = 0;
     ctx.effects.sparks(this.center.clone().addScaledVector(this.forward(), this.spec.length / 2), 8 + Math.round(e * 10));
-    audio.impact(this.center, true);
+    safeSound(() => audio.impact(this.center, true));
     for (let i = 0; i < this.seats.length; i++) {
       const o = this.seats[i];
       if (o && o !== true && o.alive && speed > 7) {
@@ -507,7 +509,7 @@ export class WheeledVehicle implements Combatant {
     const d = this.damage;
     const zone = hit.zone;
     ctx.effects.sparks(hit.point, cannon ? 10 : 3);
-    audio.impact(hit.point, true);
+    safeSound(() => audio.impact(hit.point, true));
     if (zone.startsWith('tyre')) {
       d.tyres[Number(zone.slice(4))] = 0;
     } else if (zone === 'engine') {

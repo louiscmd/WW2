@@ -148,7 +148,9 @@ export class Hud {
 
     this.damageFlash(b);
     this.hitMarker(b);
-    this.killNotices(b);
+    // The kill notices stack upward from the bottom centre but stop short of the F / H prompts.
+    const promptBottom = pc.interaction || pc.healOption ? H * 0.66 + 16 + (pc.interaction && pc.healOption ? 38 : 0) : H * 0.45;
+    this.killNotices(b, promptBottom + 8);
     if (b.time - b.hitTextTime < 1.6 && b.hitText) this.text(b.hitText.toUpperCase(), W / 2, H / 2 + 60, 16, '#f0d38a', 'center', true);
     if (pc.interactHint && !sight) this.text(pc.interactHint, W / 2, H * 0.68, 15, INK, 'center', true);
     if (pc.interaction) this.prompt(keyName('interact'), pc.interaction.label, pc.interaction.enabled, pc.interaction.reason, H * 0.66);
@@ -264,13 +266,15 @@ export class Hud {
     g.lineWidth = 1;
   }
 
-  private killNotices(b: Battle): void {
+  private killNotices(b: Battle, minTop: number): void {
     if (!this.notices.length) return;
     const g = this.g;
     const W = this.w, H = this.h;
     const base = Math.max(H * 0.8, H - 150);
     const pw = Math.min(460, W - 40), ph = 42;
-    const shown = this.notices.slice(-4);
+    // As many as fit below minTop (at least the newest one).
+    const room = Math.floor((base - ph / 2 - minTop) / (ph + 6)) + 1;
+    const shown = this.notices.slice(-clamp(room, 1, 4));
     // Several kills in quick succession: a count above the stack.
     const burst = this.notices.filter((n) => b.time - n.time < 4).length;
     let top = base;
@@ -298,7 +302,7 @@ export class Hud {
       this.text(n.detail, x + 58, y + 11, 11, DIM);
       g.globalAlpha = 1;
     });
-    if (burst >= 2) {
+    if (burst >= 2 && top - ph / 2 - 20 > minTop) {
       const newest = this.notices[this.notices.length - 1];
       const age = b.time - newest.time;
       g.globalAlpha = age > 3.6 ? Math.max(0, 1 - (age - 3.6) / 0.8) : 1;

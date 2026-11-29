@@ -34,7 +34,21 @@ def finish(name, wood_parts, metal_parts, moving, points, wood_mat, metal_mat, s
             tri.quad_method = 'BEAUTY'
             tri.ngon_method = 'BEAUTY'
             W.apply_mods(ob)
-        W.shade_smooth(ob, 40)
+            # Parts with a weighted-normal modifier leave custom split normals on the joined mesh, and
+            # custom normals override the smoothing by angle: the flat rear face of a notch blade then
+            # took normals averaged with its sides (a diagonal light/dark split across the leaf in the
+            # aimed view). Clear them so every sight face is shaded flat and every edge stays sharp.
+            W.select_only(ob)
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
+            # 35 degrees: round parts (12+ segments) stay smooth, the 45-degree edge chamfers stay sharp.
+            W.shade_smooth(ob, 35)
+            # Then weighted normals over the whole sight mesh: the big flat faces of the rounded-edge
+            # blocks (bases, sliders) stay flat, their small rounded bevels carry the shading.
+            wn = ob.modifiers.new('wn', 'WEIGHTED_NORMAL')
+            wn.keep_sharp = True
+            W.apply_mods(ob)
+        else:
+            W.shade_smooth(ob, 40)
         W.assign(ob, mat)
         W.unwrap(ob)
         W.bake_material(ob, size=size, name=f'{name}_{label}')
@@ -89,6 +103,14 @@ def stretch(objs, x0, k):
 # the tip of the front blade. The German "gestrichen Korn" picture: the tip of the front sight level
 # with the shoulders of the notch, in its middle. Both points are at the same height above the bore.
 # ------------------------------------------------------------------------------------------------
+def sight_steel():
+    """Steel of the sight parts: the same blued steel, a shade lighter and with the edges worn bright
+    (the notch, the shoulders and the tip of the blade are rubbed by holsters, slings and cleaning), so
+    that from the eye the leaf, its notch and the front blade read as shaped steel with lit edges rather
+    than as flat black cut-outs."""
+    return W.steel_material('sight_steel', color=(0.085, 0.088, 0.094), rough=0.32, wear=0.6)
+
+
 def prism(name, pts, a0, a1, axis='X', bevel=0.0):
     """A flat 2D outline extruded from a0 to a1 along `axis`. The outline is in (y, z) for axis X, in
     (x, z) for axis Y and in (x, y) for axis Z. Concave outlines (notches) are fine."""
@@ -403,7 +425,7 @@ def mauser(name='kar98k', polish=False, long=False, scoped=False):
     if scoped:
         # Through the telescope: the ocular and the objective on the scope axis.
         points.update({'sight_rear': (0.37, 0, 0.064), 'sight_front': (0.66, 0, 0.064)})
-    finish(name, wood, metal, ('bolt', bolt, steel), points, wood_mat, steel, extra=[('sights', sights, steel)])
+    finish(name, wood, metal, ('bolt', bolt, steel), points, wood_mat, steel, extra=[('sights', sights, sight_steel())])
 
 
 def perforate(ob, holes, r=0.0055, stretch_x=1.7):
@@ -503,7 +525,7 @@ def mg34():
         'grip': (0.302, 0, -0.075), 'support': (0.700, 0, -0.030), 'muzzle': (1.214, 0, 0),
         'sight_rear': (0.5725, 0, ZS), 'sight_front': (1.004, 0, ZS), 'ejection': (0.47, 0, -0.03),
     }
-    finish('mg34', stock, metal, None, points, bake, steel, size=1024, extra=[('sights', sights, steel)])
+    finish('mg34', stock, metal, None, points, bake, steel, size=1024, extra=[('sights', sights, sight_steel())])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -562,7 +584,7 @@ def bar28():
         'grip': (0.318, 0, -0.085), 'support': (0.700, 0, -0.050), 'muzzle': (1.112, 0, 0),
         'sight_rear': (0.3225, 0, ZS), 'sight_front': (1.049, 0, ZS), 'ejection': (0.445, -0.018, 0.004),
     }
-    finish('rkm_wz28', wood, metal, None, points, wood_mat, steel, size=1024, extra=[('sights', sights, steel)])
+    finish('rkm_wz28', wood, metal, None, points, wood_mat, steel, size=1024, extra=[('sights', sights, sight_steel())])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -605,7 +627,7 @@ def p08():
         'grip': (-0.042, 0, -0.058), 'support': (-0.045, 0.012, -0.068), 'muzzle': (0.208, 0, 0),
         'sight_rear': (-0.0462, 0, ZS), 'sight_front': (0.1972, 0, ZS), 'ejection': (0.020, 0, 0.014),
     }
-    finish('p08', grips, metal, None, points, walnut, steel, size=1024, extra=[('sights', sights, steel)])
+    finish('p08', grips, metal, None, points, walnut, steel, size=1024, extra=[('sights', sights, sight_steel())])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -663,7 +685,7 @@ def mp38():
         'sight_rear': (0.19875, 0, ZS), 'sight_front': (0.506, 0, ZS), 'ejection': (0.235, -0.019, 0.004),
     }
     bolt = [W.cyl('bolt', 0.010, 0.020, (0.235, 0, 0.0), segs=12)]
-    finish('mp38', grip, metal, ('bolt', bolt, steel), points, bake, steel, size=1024, extra=[('sights', sights, steel)])
+    finish('mp38', grip, metal, ('bolt', bolt, steel), points, bake, steel, size=1024, extra=[('sights', sights, sight_steel())])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -703,10 +725,192 @@ def vis():
         'grip': (0.002, 0, -0.050), 'support': (0.000, 0.012, -0.060), 'muzzle': (0.210, 0, 0.006),
         'sight_rear': (0.0102, 0, ZS), 'sight_front': (0.1935, 0, ZS), 'ejection': (0.120, -0.011, 0.020),
     }
-    finish('vis_wz35', grips, metal, None, points, ebonite, steel, size=1024, extra=[('sights', sights, steel)])
+    finish('vis_wz35', grips, metal, None, points, ebonite, steel, size=1024, extra=[('sights', sights, sight_steel())])
+
+
+def muzzle_brake(name, x0, x1, r_out, r_in, rows, angles, hole_r, stretch_x=1.0):
+    """Cylindrical muzzle brake: a thick tube (solid ring section) with radial ports cut through its walls,
+    rows at the given x positions, each port pair through both walls at the given angles about the bore."""
+    tube = W.lathe(name, [(x0, r_in), (x0, r_out), (x1, r_out), (x1, r_in), (x0, r_in)], segs=28, closed=False)
+    # one pass per angle: cutters at different angles cross on the axis, and a self-intersecting cutter mesh
+    # makes the exact boolean keep the cutters instead of the tube
+    for a in angles:
+        perforate(tube, [(x, a) for x in rows], r=hole_r, stretch_x=stretch_x)
+    return tube
+
+
+# ------------------------------------------------------------------------------------------------
+# Karabin przeciwpancerny wz. 35 ("Ur"): the Polish anti-tank rifle, 7.92 x 107 mm DS. A lengthened Mauser
+# action with a straight bolt handle and a big knob, a four-round box magazine under the receiver, a one-piece
+# beech stock with a semi-pistol grip and a short forend, the long thin 1200 mm barrel with the big cylindrical
+# muzzle brake, a folding bipod clamped on the barrel ahead of the forend (folded back along it) and fixed sights
+# set for 300 m: a V notch on a block clamped to the barrel ahead of the receiver and a barleycorn between two
+# protective ears behind the brake. Overall length 1.76 m.
+# ------------------------------------------------------------------------------------------------
+def ur():
+    W.reset()
+    wood = []
+    metal = []
+    # Stock (x, top, bottom, width): butt, semi-pistol grip and wrist, the action bed and the short forend
+    stock = [
+        (0.000, -0.018, -0.152, 0.042), (0.010, -0.016, -0.153, 0.045), (0.070, -0.014, -0.140, 0.047),
+        (0.160, -0.016, -0.114, 0.045), (0.250, -0.020, -0.090, 0.040), (0.310, -0.021, -0.080, 0.034),
+        (0.345, -0.019, -0.084, 0.031), (0.380, -0.015, -0.094, 0.032), (0.405, -0.011, -0.088, 0.036),
+        (0.425, -0.008, -0.068, 0.039), (0.450, -0.007, -0.066, 0.040), (0.640, -0.007, -0.064, 0.041),
+        (0.670, -0.006, -0.050, 0.038), (0.740, -0.005, -0.042, 0.036), (0.880, -0.004, -0.036, 0.034),
+        (0.975, -0.004, -0.032, 0.032), (0.990, -0.005, -0.028, 0.029),
+    ]
+    s = W.loft('stock', stock, ring=28, power=2.7)
+    W.add_mods(s, subsurf=1)
+    wood.append(s)
+    hg = W.loft('handguard', [(0.700, 0.0150, 0.004, 0.027), (0.720, 0.0158, 0.004, 0.029), (0.930, 0.0145, 0.004, 0.028), (0.950, 0.0138, 0.004, 0.026)], ring=20, power=2.2)
+    W.add_mods(hg, subsurf=1)
+    wood.append(hg)
+    # Long thin barrel (1200 mm from the chamber at 0.52) and the lengthened Mauser receiver
+    metal.append(W.lathe('barrel', [(0.640, 0), (0.640, 0.0165), (0.672, 0.0165), (0.680, 0.0148), (0.800, 0.0136), (1.000, 0.0124),
+                                    (1.300, 0.0114), (1.560, 0.0106), (1.672, 0.0102), (1.672, 0)], segs=40))
+    metal.append(W.lathe('receiver', [(0.420, 0), (0.420, 0.0160), (0.452, 0.0168), (0.456, 0.0158), (0.588, 0.0158),
+                                      (0.592, 0.0186), (0.642, 0.0186), (0.644, 0)], segs=44))
+    metal.append(prism('clip_guide', [(-0.0118, 0.0128), (0.0118, 0.0128), (0.0118, 0.0180), (0.0104, 0.0198), (0.0056, 0.0198), (0.0052, 0.0158),
+                                      (-0.0052, 0.0158), (-0.0056, 0.0198), (-0.0104, 0.0198), (-0.0118, 0.0180)], 0.429, 0.441, 'X', bevel=0.0005))
+    # Muzzle brake: a cylinder 95 mm long with three rows of four ports
+    metal.append(muzzle_brake('brake', 1.665, 1.760, 0.0185, 0.0060, (1.690, 1.712, 1.734), (60, 120), 0.0050, stretch_x=1.4))
+    # Barrel band at the forend tip with the front sling swivel, nose of the forend
+    metal.append(W.loft('band', [(0.955, 0.0168, -0.034, 0.033), (0.960, 0.0172, -0.0345, 0.0340), (0.982, 0.0172, -0.0345, 0.0340), (0.987, 0.0168, -0.034, 0.033)], ring=24, power=2.4))
+    metal.append(W.torus_arc('swivel_front', 0.0100, 0.0018, math.radians(180), math.radians(360), (0.971, 0, -0.036), rot=(0, 0, 0), segs=14, tube=6))
+    # Four-round box magazine under the receiver, ahead of the trigger guard; magazine catch
+    metal.append(W.box('magazine', (0.112, 0.030, 0.058), (0.560, 0, -0.082), bevel=0.0020))
+    metal.append(W.box('mag_floor', (0.116, 0.032, 0.006), (0.560, 0, -0.112), bevel=0.0015))
+    metal.append(W.box('mag_catch', (0.010, 0.014, 0.012), (0.500, 0, -0.066), bevel=0.0012))
+    # Trigger guard, trigger, guard screws
+    metal.append(W.torus_arc('trigger_guard', 0.026, 0.0028, math.radians(185), math.radians(355), (0.452, 0, -0.064), segs=22, tube=8))
+    metal.append(W.box('guard_plate', (0.060, 0.018, 0.004), (0.452, 0, -0.064), bevel=0.0010))
+    metal.append(W.box('trigger', (0.005, 0.004, 0.024), (0.449, 0, -0.077), bevel=0.0012, rot=(0, math.radians(-18), 0)))
+    # Butt plate and rear swivel
+    metal.append(W.loft('buttplate', [(-0.005, -0.017, -0.153, 0.043), (0.003, -0.017, -0.153, 0.0455)], ring=28, power=2.7))
+    metal.append(W.torus_arc('swivel_rear', 0.0110, 0.0018, math.radians(180), math.radians(360), (0.180, 0, -0.112), segs=14, tube=6))
+    # Folding bipod: clamp on the barrel ahead of the forend, yoke, two tubular legs folded back under the forend
+    # with their spiked feet, and the spring catch that holds them
+    metal.append(W.cyl('bipod_clamp', 0.0180, 0.026, (1.020, 0, 0), segs=24, bevel=0.0008))
+    metal.append(W.box('bipod_yoke', (0.026, 0.040, 0.016), (1.020, 0, -0.022), bevel=0.0025))
+    for side in (-1, 1):
+        metal.append(W.rod(f'bipod_pivot{side}', (1.020, side * 0.019, -0.024), (1.020, side * 0.027, -0.024), 0.0050, segs=12))  # (W.cyl about Y faces inward)
+        metal.append(W.rod(f'bipod_leg{side}', (1.016, side * 0.024, -0.028), (0.690, side * 0.024, -0.046), 0.0060, segs=12))
+        metal.append(W.rod(f'bipod_foot{side}', (0.690, side * 0.024, -0.046), (0.668, side * 0.024, -0.048), 0.0030, segs=8))
+        metal.append(W.box(f'bipod_pad{side}', (0.016, 0.012, 0.004), (0.700, side * 0.024, -0.052), bevel=0.0012))
+    metal.append(W.box('bipod_catch', (0.018, 0.050, 0.004), (0.720, 0, -0.044), bevel=0.0010))
+    # Bolt: body, shroud and cocking piece with the flag safety (turned to fire), straight handle with a big knob
+    bolt = [
+        W.cyl('bolt_body', 0.0100, 0.140, (0.486, 0, 0.0035), segs=20),
+        W.lathe('shroud', [(0.360, 0), (0.360, 0.0086), (0.372, 0.0118), (0.420, 0.0118), (0.422, 0)], segs=36),
+        W.cyl('safety_hub', 0.0044, 0.010, (0.386, 0, 0.0106), segs=14),
+        prism('safety', [(0.3815, 0.0030), (0.3905, 0.0030), (0.3905, 0.0155)] + [(0.386 + 0.0045 * math.cos(math.radians(a)), 0.0155 + 0.0045 * math.sin(math.radians(a))) for a in range(15, 180, 15)] + [(0.3815, 0.0155)],
+              0.0098, 0.0126, 'Z', bevel=0.0006),
+        W.rod('bolt_root', (0.432, -0.004, 0.006), (0.432, -0.032, 0.004), 0.0056),
+        W.rod('bolt_stem', (0.432, -0.032, 0.004), (0.430, -0.066, 0.000), 0.0048),
+        W.sphere('bolt_knob', 0.0125, (0.430, -0.075, -0.001), segs=18),
+    ]
+    wood_mat = W.wood_material('wood', base=(0.150, 0.065, 0.024), dark=(0.055, 0.022, 0.008))
+    steel = W.steel_material('steel')
+    # Sights, line 25 mm above the bore. Rear: fixed (300 m) V notch blade on a block clamped on the barrel just
+    # ahead of the receiver ring. Front: barleycorn on a dovetailed saddle between two ears, behind the brake.
+    ZS = 0.0250
+    xr = 0.686
+    sights = [W.cyl('rs_collar', 0.0168, 0.026, (xr + 0.012, 0, 0), segs=28, bevel=0.0006)]
+    sights.append(prism('rs_block', [(xr - 0.001, 0.0138), (xr + 0.026, 0.0138), (xr + 0.026, ZS - 0.0072), (xr + 0.018, ZS - 0.0058), (xr - 0.001, ZS - 0.0058)], -0.0085, 0.0085, 'Y', bevel=0.0006))
+    sights.append(notch_plate('rs_notch', xr, 0.0030, 0.0170, ZS - 0.0062, ZS, 'V', half=0.0027, depth=0.0021))
+    xfs = 1.648
+    sights += mauser_front(xfs, ZS, 0.0104, 'ears')
+    points = {
+        'grip': (0.392, 0, -0.052), 'support': (0.800, 0, -0.022), 'muzzle': (1.760, 0, 0),
+        'sight_rear': (xr + 0.0015, 0, ZS), 'sight_front': (xfs, 0, ZS), 'ejection': (0.540, -0.018, 0.014),
+    }
+    finish('kb_ppanc_wz35', wood, metal, ('bolt', bolt, steel), points, wood_mat, steel, extra=[('sights', sights, sight_steel())])
+
+
+# ------------------------------------------------------------------------------------------------
+# Panzerbuechse 38: the German single-shot anti-tank rifle, 7.92 x 94 mm Patrone 318. A square receiver with the
+# vertically sliding breech block (opened by the recoil of the barrel, which slides back in its sleeve), the
+# pistol grip with the trigger under it, a tubular stock folding to the right with the rubber-padded shoulder
+# piece, the barrel sleeve with the carrying handle on top and the bipod at its front (legs folded forward under
+# the barrel), the 1085 mm barrel with its muzzle brake, a cartridge box (Patronenkasten) clipped to each side of
+# the receiver, and fixed sights: a V notch on the sleeve, a hooded blade behind the brake. Length 1.615 m.
+# ------------------------------------------------------------------------------------------------
+def pzb38():
+    W.reset()
+    grip = []
+    metal = []
+    rubber = []
+    # Receiver: square box with a chamfered top, the breech housing below it and the rear cap with the stock hinge
+    metal.append(prism('receiver', [(-0.026, -0.044), (0.026, -0.044), (0.027, 0.014), (0.019, 0.026), (-0.019, 0.026), (-0.027, 0.014)], 0.330, 0.620, 'X', bevel=0.0020))
+    metal.append(W.box('breech_housing', (0.120, 0.050, 0.040), (0.500, 0, -0.058), bevel=0.0030))
+    metal.append(W.box('rear_cap', (0.020, 0.060, 0.074), (0.330, 0, -0.008), bevel=0.0035))
+    metal.append(W.cyl('stock_hinge', 0.0090, 0.080, (0.322, -0.022, -0.008), axis='Z', segs=16))
+    # Breech operating (cocking) handle on the right of the receiver, ahead of the cartridge box
+    metal.append(W.rod('breech_lever', (0.590, -0.027, 0.004), (0.600, -0.040, 0.002), 0.0045, segs=10))
+    metal.append(W.sphere('breech_knob', 0.0080, (0.602, -0.044, 0.002), segs=14))
+    # Pistol grip under the receiver (Bakelite), trigger guard and trigger
+    grip.append(W.loft_path('pistol_grip', [(0.420, -0.072, 0.036, 0.030), (0.410, -0.098, 0.040, 0.032), (0.398, -0.135, 0.041, 0.033), (0.389, -0.165, 0.038, 0.031), (0.386, -0.175, 0.032, 0.027)], ring=20, power=2.6))
+    metal.append(W.box('grip_frame', (0.070, 0.030, 0.016), (0.430, 0, -0.068), bevel=0.0025))
+    metal.append(W.torus_arc('trigger_guard', 0.026, 0.0028, math.radians(185), math.radians(355), (0.455, 0, -0.076), segs=20, tube=8))
+    metal.append(W.box('trigger', (0.006, 0.006, 0.024), (0.452, 0, -0.089), bevel=0.0012, rot=(0, math.radians(-12), 0)))
+    # Folding tubular stock (unfolded): upper and lower tubes from the rear cap to the shoulder piece, a cross
+    # brace, and the curved steel shoulder piece with its rubber pad
+    metal.append(W.rod('stock_upper', (0.322, 0, 0.012), (0.040, 0, 0.002), 0.0090, segs=14))
+    metal.append(W.rod('stock_lower', (0.322, 0, -0.030), (0.040, 0, -0.096), 0.0085, segs=14))
+    metal.append(W.rod('stock_brace', (0.170, 0, 0.007), (0.190, 0, -0.064), 0.0055, segs=10))
+    metal.append(W.loft('shoulder_piece', [(0.026, 0.024, -0.128, 0.050), (0.042, 0.020, -0.122, 0.046)], ring=24, power=3.0))
+    rubber.append(W.loft('butt_pad', [(-0.004, 0.026, -0.132, 0.054), (0.002, 0.028, -0.134, 0.058), (0.026, 0.026, -0.130, 0.054)], ring=24, power=3.0))
+    # Barrel sleeve ahead of the receiver (the barrel recoils in it), carrying handle on top at the balance
+    metal.append(W.lathe('sleeve', [(0.618, 0), (0.618, 0.0270), (0.630, 0.0285), (0.900, 0.0285), (0.912, 0.0265), (0.912, 0)], segs=36))
+    # (the handle folds down flat against the left of the sleeve, clear of the sight line)
+    metal.append(W.box('handle_base', (0.050, 0.012, 0.016), (0.735, 0.026, 0.016), bevel=0.0020))
+    metal.append(W.torus_arc('carry_handle', 0.038, 0.0050, math.radians(0), math.radians(180), (0.735, 0.022, 0.016), rot=(math.radians(-90), 0, 0), segs=16, tube=10))
+    # Barrel (1085 mm from the chamber at 0.48) and the muzzle brake
+    metal.append(W.lathe('barrel', [(0.905, 0), (0.905, 0.0150), (0.940, 0.0142), (1.200, 0.0128), (1.450, 0.0118), (1.540, 0.0114), (1.540, 0)], segs=36))
+    metal.append(muzzle_brake('brake', 1.530, 1.615, 0.0200, 0.0062, (1.556, 1.586), (90,), 0.0068, stretch_x=1.6))
+    # Bipod at the front of the sleeve: clamp, yoke and the two legs folded forward under the barrel
+    metal.append(W.cyl('bipod_clamp', 0.0310, 0.030, (0.895, 0, 0), segs=28, bevel=0.0008))
+    metal.append(W.box('bipod_yoke', (0.030, 0.050, 0.018), (0.900, 0, -0.035), bevel=0.0030))
+    for side in (-1, 1):
+        metal.append(W.rod(f'bipod_pivot{side}', (0.905, side * 0.024, -0.038), (0.905, side * 0.034, -0.038), 0.0060, segs=12))
+        metal.append(W.rod(f'bipod_leg{side}', (0.910, side * 0.028, -0.042), (1.260, side * 0.020, -0.028), 0.0065, segs=12))
+        metal.append(W.box(f'bipod_foot{side}', (0.034, 0.014, 0.010), (1.272, side * 0.020, -0.028), bevel=0.0020))
+    metal.append(W.box('leg_clip', (0.012, 0.054, 0.010), (1.240, 0, -0.026), bevel=0.0015))
+    # Cartridge boxes either side of the receiver on their brackets
+    for side in (-1, 1):
+        y = side * 0.052
+        # hung low on the receiver sides: from the eye they stay below the receiver top, out of the sight picture
+        metal.append(W.box(f'ammo_box{side}', (0.140, 0.040, 0.070), (0.505, y, -0.046), bevel=0.0030))
+        metal.append(W.box(f'ammo_lid{side}', (0.144, 0.043, 0.008), (0.505, y, -0.009), bevel=0.0020))
+        metal.append(W.box(f'ammo_bracket{side}', (0.100, 0.012, 0.030), (0.505, side * 0.029, -0.030), bevel=0.0015))
+        metal.append(W.box(f'ammo_catch{side}', (0.016, 0.006, 0.020), (0.505, side * 0.0735, -0.022), bevel=0.0010))
+    # Sling swivels
+    metal.append(W.torus_arc('swivel_front', 0.0110, 0.0020, math.radians(180), math.radians(360), (0.860, 0, -0.030), segs=14, tube=6))
+    metal.append(W.torus_arc('swivel_rear', 0.0110, 0.0020, math.radians(180), math.radians(360), (0.200, 0, -0.064), segs=14, tube=6))
+    steel = W.steel_material('steel', color=(0.034, 0.036, 0.040), rough=0.42, wear=0.38)
+    bake = W.plain_material('bakelite', (0.020, 0.010, 0.006), rough=0.38)
+    rub = W.plain_material('rubber', (0.016, 0.015, 0.014), rough=0.85)
+    # Sights, line 45 mm above the bore. Rear: fixed V-notch blade on a block on the front of the sleeve. Front: a
+    # blade on a tall tower clamped on the barrel behind the brake, under a sheet-steel hood.
+    ZS = 0.0450
+    xr = 0.640
+    sights = [prism('rs_block', [(xr - 0.002, 0.0260), (xr + 0.034, 0.0260), (xr + 0.034, ZS - 0.0110), (xr + 0.024, ZS - 0.0085), (xr - 0.002, ZS - 0.0085)], -0.0100, 0.0100, 'Y', bevel=0.0007)]
+    sights.append(notch_plate('rs_notch', xr, 0.0032, 0.0180, ZS - 0.0090, ZS, 'V', half=0.0028, depth=0.0022))
+    xfs = 1.505
+    sights.append(W.cyl('fs_collar', 0.0140, 0.020, (xfs, 0, 0), segs=24, bevel=0.0005))
+    sights.append(prism('fs_tower', [(xfs - 0.010, 0.0100), (xfs + 0.010, 0.0100), (xfs + 0.008, ZS - 0.0080), (xfs + 0.003, ZS - 0.0062), (xfs - 0.006, ZS - 0.0062), (xfs - 0.009, ZS - 0.0085)], -0.0050, 0.0050, 'Y', bevel=0.0005))
+    sights.append(post('fs_blade', xfs, 0.0030, 0.0022, ZS - 0.0068, ZS))
+    sights.append(hood('fs_hood', xfs, 0.0160, ZS - 0.0030, 0.0072, 0.0009, ZS - 0.0110))
+    points = {
+        'grip': (0.402, 0, -0.112), 'support': (0.760, 0, -0.034), 'muzzle': (1.615, 0, 0),
+        'sight_rear': (xr + 0.0016, 0, ZS), 'sight_front': (xfs, 0, ZS), 'ejection': (0.500, -0.028, -0.080),
+    }
+    finish('pzb38', grip, metal, None, points, bake, steel, size=1024, extra=[('sights', sights, sight_steel()), ('rubber', rubber, rub)])
 
 
 BUILD = {
+    'kb_ppanc_wz35': ur, 'pzb38': pzb38,
     'kar98k': lambda: mauser('kar98k'), 'kbk_wz29': lambda: mauser('kbk_wz29', polish=True), 'mp38': mp38, 'vis_wz35': vis,
     'gew98': lambda: mauser('gew98', long=True), 'kb_wz98a': lambda: mauser('kb_wz98a', polish=True, long=True),
     'kar98k_zf': lambda: mauser('kar98k_zf', scoped=True), 'kbk_wz29_scoped': lambda: mauser('kbk_wz29_scoped', polish=True, scoped=True),

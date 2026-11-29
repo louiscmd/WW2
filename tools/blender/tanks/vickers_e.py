@@ -157,7 +157,7 @@ def hull(k):
         k.add(rod('adjuster', (s * (HX + 0.06), -2.16, IDL[1] + 0.11), (s * (HX + 0.06), IDL[0] + 0.02, IDL[1] + 0.02), 0.022), 'steel')
         k.add(cyl('adjuster_nut', 0.032, 0.04, (s * (HX + 0.06), -2.15, IDL[1] + 0.106), axis='Y', segs=6), 'steel')
         k.add(lathe('final_drive_l', [(0, 0.14), (TX - 0.06 - HX, 0.14)], axis='X', segs=8,
-                    loc=(HX if s > 0 else -TX + 0.06, SPR[0], SPR[1])), 'paint', lod=1)
+                    loc=(HX if s > 0 else -TX + 0.06, SPR[0], SPR[1]), closed=True), 'paint', lod=1)
     bo = B.build('hull_bolts')
     k.add(bo, 'paint')
 
@@ -411,7 +411,7 @@ def gun(k):
             (L, 0.05), (L, 0.0245), (L - 0.09, 0.0245), (L - 0.09, 0)]
     k.add(lathe('barrel', prof, axis='Y', segs=16, loc=G), 'paint', group='barrel')
     k.add(cyl('bore', 0.0245, 0.004, G + V((0, L - 0.085, 0)), axis='Y', segs=10), 'dark', group='barrel')
-    k.add(lathe('barrel_l', [(0.2, 0.074), (0.55, 0.074), (0.56, 0.05), (L, 0.048)], axis='Y', segs=6, loc=G), 'paint', group='barrel', lod=1)
+    k.add(lathe('barrel_l', [(0.2, 0.074), (0.55, 0.074), (0.56, 0.05), (L, 0.048)], axis='Y', segs=6, loc=G, closed=True), 'paint', group='barrel', lod=1)
     k.add(box('mantlet_l', (0.66, 0.14, 0.4), G + V((0, 0.16, 0))), 'paint', group='barrel', lod=1)
     # coaxial MG: armoured jacket through the drum, barrel with the muzzle booster
     m = G + V((0.215, 0, -0.01))

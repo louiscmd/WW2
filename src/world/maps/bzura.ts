@@ -9,7 +9,9 @@
 // shelled by both sides (the Polish preparation before the assault across the river, German fire when it
 // was lost), so the north end facing the river, the crossroads and the church tower (an observation post,
 // the first thing the guns aim at) are badly hit; the south end and the German farmyard behind the village
-// much less. The Polish farm north of the river took German counter-battery fire; the manor is intact.
+// much less. The Polish farm north of the river took German counter-battery fire. The manor at the end of
+// the west road was a German strongpoint on the flank of the village (the de_manor position) and was taken
+// and retaken, as the Bzura manors were: it stands, but shelled (the damaged kit manor).
 // Artillery craters dot the river meadows on both sides of the bridge. Loose debris comes in a later step.
 //
 // Buildings come from the Blender kit (Builder.building) where loaded, with procedural fallbacks.
@@ -45,7 +47,7 @@ export function bzuraDamageChance(x: number, z: number): number {
   const Z = BZURA;
   const V = Z.village;
   if (Math.hypot(x - Z.germanBase.x, z - Z.germanBase.z) < 75) return 0; // the German farmyard, out of the fight
-  if (Math.hypot(x - Z.manor.x, z - Z.manor.z) < 30) return 0; // the manor itself (a headquarters, spared)
+  if (Math.hypot(x - Z.manor.x, z - Z.manor.z) < 30) return 1; // the manor: a German strongpoint, fought over
   if (Math.hypot(x - Z.polishBase.x, z - Z.polishBase.z) < 110) return 0.3; // German counter-battery fire
   const dv = Math.hypot(x - V.x, z - V.z);
   if (dv < 170) {
@@ -288,7 +290,7 @@ export function buildBzura(w: World): MapLayout {
 
   // ---- The manor (dwór) at the end of the west road, with a farmhands' house and a barn ----
   const M = Z.manor;
-  pl.put('pl_manor', { x: M.x, z: M.z, ...hr(pl.half('pl_manor', 13, 7)), yaw: 0.1 }, (bb, x, z, yaw) => bb.house(x, z, yaw, 26, 14, 7, 0xd9d0bb, 0x4b4a46, 'brick'), 'no');
+  pl.put('pl_manor', { x: M.x, z: M.z, ...hr(pl.half('pl_manor', 13, 7)), yaw: 0.1 }, (bb, x, z, yaw) => bb.house(x, z, yaw, 26, 14, 7, 0xd9d0bb, 0x4b4a46, 'brick'), 'yes');
   fixed('pl_barn', M.x - 46, M.z + 34, 0.1 + Math.PI / 2, fbBarn, [7, 4]);
   fixed('pl_cottage_brick', M.x + 34, M.z + 40, 0.1, fbCottage(false), [5.25, 3.6]);
   // Park round the manor: an avenue of limes up to the house

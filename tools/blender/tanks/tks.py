@@ -310,7 +310,7 @@ def gun(k):
     # foresight blade on the sleeve
     k.add(box('mg_sight', (0.006, 0.03, 0.022), G + V((0, 0.35, 0.044))), 'paint', group='mantlet')
     k.add(W.sphere('mg_ball_l', 0.085, G, segs=8), 'paint', group='mantlet', lod=1)
-    k.add(lathe('mg_barrel_l', [(0.05, 0.033), (0.38, 0.03), (0.38, 0.013), (0.6, 0.013)], axis='Y', segs=6, loc=G),
+    k.add(lathe('mg_barrel_l', [(0.05, 0.033), (0.38, 0.03), (0.38, 0.013), (0.6, 0.013)], axis='Y', segs=6, loc=G, closed=True),
           'paint', group='barrel', lod=1)
     k.muzzle = G + V((0, SPEC['barrelLength'], 0))
     k.mg_muzzle = k.muzzle.copy()

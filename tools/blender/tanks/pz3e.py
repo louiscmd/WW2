@@ -343,7 +343,7 @@ def hull(k):
     for x in (-0.3, 0.3):
         k.add(rod('exhaust', (x, -2.38, 0.86), (x, sy + 0.02, sz + sr - 0.03), 0.035, segs=10), 'steel')
     k.add(rod('tailpipe', (0.52, sy - 0.09, sz - 0.08), (0.6, sy - 0.16, sz - 0.13), 0.03, segs=10), 'steel')
-    k.add(lathe('silencer_l', [(-0.64, sr), (0.64, sr)], axis='X', segs=8, loc=(0, sy, sz)), 'steel', lod=1)
+    k.add(lathe('silencer_l', [(-0.64, sr), (0.64, sr)], axis='X', segs=8, loc=(0, sy, sz), closed=True), 'steel', lod=1)
     k.add(lathe('crank_port', [(0, 0.06), (0.025, 0.06), (0.035, 0.04), (0.035, 0)], axis='Y', segs=12), 'paint',
           xform=(lrf.p(0, lrl * 0.2, 0.0), lrf.n, lrf.v))
     for s in (-1, 1):
@@ -360,7 +360,7 @@ def hull(k):
         for q in range(8):
             a = TAU * q / 8
             R.add((s * (HX + 0.025), 2.22 + 0.17 * math.cos(a), 0.56 + 0.17 * math.sin(a)), (s, 0, 0))
-        k.add(lathe('final_drive_l', [(0, 0.15), (x1 - x0, 0.15)], axis='X', segs=8, loc=(s * x0 if s > 0 else -x1, 2.22, 0.56)), 'paint', lod=1)
+        k.add(lathe('final_drive_l', [(0, 0.15), (x1 - x0, 0.15)], axis='X', segs=8, loc=(s * x0 if s > 0 else -x1, 2.22, 0.56), closed=True), 'paint', lod=1)
         ix1 = TX - 0.04 - 0.055
         k.add(cyl('idler_axle', 0.06, ix1 - HX, (s * (HX + ix1) / 2, -2.28, 0.58), axis='X', segs=12), 'paint')
         k.add(box('idler_crank', (0.06, 0.3, 0.13), (s * (HX + 0.04), -2.18, 0.62), rot=(math.radians(-20), 0, 0)), 'paint')
@@ -539,12 +539,15 @@ def turret(k):
     # bevel the roof and floor edges only: at 50 degrees the bevel also caught the concave joint of the side walls
     # with the cupola bulge and folded faces inside out there
     k.add(T.bevel(shell, 0.01, angle=62), 'paint', group='turret')
-    # the shell is open behind the front plate: a dark inward-facing liner 12 mm inside it closes the view into the
-    # turret through the plate joints (they read as dark seams instead of see-through gaps)
-    liner, _, _ = turret_shell('turret_liner')
+    # the shell is open behind the front plate: a dark core 12 mm inside it closes the view into the turret through
+    # the plate joints (they read as dark seams instead of see-through gaps). The core is a solid facing outward,
+    # closed at the front round the mantlet opening, where it joins the dark tunnel behind the opening, so the only
+    # faces that point inward are those of the tunnel itself (an inward-facing liner here was flagged as inverted).
+    ff = wall_frame(base[0], base[1], SLOPE['front'], Z0)
+    fl = H / math.cos(math.radians(SLOPE['front']))
+    core, _, _ = turret_shell('turret_core')
     bm = bmesh.new()
-    bm.from_mesh(liner.data)
-    bmesh.ops.reverse_faces(bm, faces=bm.faces)
+    bm.from_mesh(core.data)
     zt = max(v.co.z for v in bm.verts)
     zb = min(v.co.z for v in bm.verts)
     for v in bm.verts:
@@ -555,15 +558,32 @@ def turret(k):
             v.co.z -= 0.012
         elif v.co.z < zb + 1e-6:  # clear of the shell's bevelled floor edge too
             v.co.z += 0.012
-    bm.to_mesh(liner.data)
+    bm.verts.ensure_lookup_table()
+    nb = len(base)
+    outer = [bm.verts[0], bm.verts[1], bm.verts[nb + 1], bm.verts[nb]]  # front wall: base 0, base 1, top 1, top 0
+    pn = (outer[1].co - outer[0].co).cross(outer[3].co - outer[0].co).normalized()
+    pz0 = outer[0].co.copy()
+    zg0 = 0.30 / math.cos(math.radians(SLOPE['front']))  # gun axis on the front plate (as below)
+    o0c, o1c = XF - 0.66 / 2, XF + 0.66 / 2
+    hole = []
+    for a, b in ((o0c, zg0 - 0.165), (o1c, zg0 - 0.165), (o1c, zg0 + 0.19), (o0c, zg0 + 0.19)):
+        p0 = ff.p(a, b, 0.0)
+        h = (pz0 - p0).dot(pn) / ff.n.dot(pn)
+        assert -0.035 < h < 0.0, f'core front {h:.4f} m from the plate face: not inside the 35 mm plate'
+        # the hole's rim is the front edge of the dark tunnel behind the opening (35 mm in, at the back of the
+        # plate), so the core and the tunnel join without a gap; the core's front slopes to it inside the plate
+        hole.append(bm.verts.new(ff.p(a, b, -0.035)))
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((outer[i], outer[j], hole[j], hole[i]))
+    bm.normal_update()
+    bm.to_mesh(core.data)
     bm.free()
-    k.add(T.mark_cavity(liner), 'dark', group='turret')
+    k.add(core, 'dark', group='turret')
     sl, _, _ = turret_shell('turret_shell_l', lod=True)
     k.add(sl, 'paint', group='turret', lod=1)
 
     # front plate with the mantlet opening (four pieces) and the vision flaps either side
-    ff = wall_frame(base[0], base[1], SLOPE['front'], Z0)
-    fl = H / math.cos(math.radians(SLOPE['front']))
 
     def fa(P):  # plan point at height z -> frame (a, b)
         return (V((TUR.x + P.x, TUR.y + P.y, 0)) - V((ff.o.x, ff.o.y, 0))).dot(ff.u)
@@ -701,7 +721,7 @@ def gun(k):
     k.add(lathe('barrel', prof, axis='Y', segs=18, loc=G), 'paint', group='barrel')
     k.add(lathe('collar', [(0.2, 0.0), (0.2, 0.078), (0.3, 0.078), (0.31, 0.07), (0.31, 0.0)], axis='Y', segs=18, loc=G), 'paint', group='mantlet')
     k.add(cyl('bore', 0.0185, 0.004, G + V((0, L - 0.085, 0)), axis='Y', segs=10), 'dark', group='barrel')
-    k.add(lathe('barrel_l', [(0.2, 0.066), (0.44, 0.066), (0.45, 0.04), (L, 0.035)], axis='Y', segs=6, loc=G), 'paint', group='barrel', lod=1)
+    k.add(lathe('barrel_l', [(0.2, 0.066), (0.44, 0.066), (0.45, 0.04), (L, 0.035)], axis='Y', segs=6, loc=G, closed=True), 'paint', group='barrel', lod=1)
     k.add(box('mantlet_l', (0.7, 0.1, 0.36), G + V((0, RM - 0.04, 0))), 'paint', group='barrel', lod=1)
     # two coaxial MG 34 on the right, in armoured sleeves
     for x in (0.155, 0.255):

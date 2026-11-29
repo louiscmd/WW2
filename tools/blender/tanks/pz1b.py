@@ -550,7 +550,7 @@ def gun(k):
         k.add(lathe('mg_sleeve', prof_mg[:6] + [(0.47, 0.0)], axis='Y', segs=12, loc=m), 'paint', group='barrel')
         k.add(lathe('mg_barrel', [(0.46, 0.0)] + prof_mg[5:], axis='Y', segs=10, loc=m), 'steel', group='barrel')
         k.add(cyl('mg_bore', 0.008, 0.004, m + V((0, 0.8, 0)), axis='Y', segs=8), 'dark', group='barrel')
-        k.add(lathe('mg_l', [(0.28, 0.034), (0.45, 0.03), (0.46, 0.016), (0.8, 0.016)], axis='Y', segs=6, loc=m), 'paint', group='barrel', lod=1)
+        k.add(lathe('mg_l', [(0.28, 0.034), (0.45, 0.03), (0.46, 0.016), (0.8, 0.016)], axis='Y', segs=6, loc=m, closed=True), 'paint', group='barrel', lod=1)
     k.add(box('mantlet_l', (0.46, 0.14, 0.25), G + V((0, 0.23, 0))), 'paint', group='barrel', lod=1)
     k.muzzle = G + V((-0.105, 0.80, 0))
     k.mg_muzzle = G + V((0.105, 0.80, 0))

@@ -1132,7 +1132,7 @@ def muffler(k, centre, length, r, axis=(0, 1, 0), shield=True, slots=5, pipes=()
     for pts in pipes:
         for p0, p1 in zip(pts, pts[1:]):
             k.add(rod('exhaust', p0, p1, 0.032, segs=10), 'dark', group=group)
-    k.add(revolve('silencer_l', [(-hl, r + 0.01), (hl, r + 0.01)], segs=8, axis='Y', closed=False), 'paint', group=group, lod=1,
+    k.add(revolve('silencer_l', [(-hl, r + 0.01), (hl, r + 0.01)], segs=8, axis='Y', closed=True), 'paint', group=group, lod=1,
           xform=(c, ax, up))
 
 

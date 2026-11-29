@@ -4,7 +4,7 @@ import {
   Box3, BoxGeometry, CylinderGeometry, Euler, Group, InstancedMesh, LOD, Matrix4, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion,
   Vector3,
 } from 'three';
-import { audio } from '../core/audio';
+import { audio, safeSound } from '../core/audio';
 import { clamp, DEG, Rng } from '../core/math';
 import { blastRadius, Faction, findMunition, isExplosive, Munition, zeroElevation } from '../sim/ballistics';
 import {
@@ -18,6 +18,12 @@ import { loadTankModels, tankScene } from '../world/models';
 import type { Soldier } from './soldier';
 import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
 import { HitBox, rayBoxes } from './vehicleUtil';
+import type { SurfaceMaterial } from '../sim/ballistics';
+
+/** Obstacles a tank crushes or pushes through when they are low (see Tank.footprintBlocked). */
+const SOFT_OBSTACLE = new Set<SurfaceMaterial>(['sandbag', 'earth', 'sand', 'wood']);
+/** Hard obstacles a tank climbs or shoves aside only when they are low and small (rubble, wall stumps). */
+const HARD_OBSTACLE = new Set<SurfaceMaterial>(['brick', 'concrete', 'steel', 'glass']);
 
 let nextId = 20000;
 
@@ -774,14 +780,14 @@ export class Tank implements Combatant {
     const newYaw = this.yaw - this.drive.yawRate * dt;
     const nx = this.pos.x + -Math.sin(newYaw) * this.drive.speed * dt;
     const nz = this.pos.z + -Math.cos(newYaw) * this.drive.speed * dt;
-    // A 3-20 t tank climbs or crushes a sandbag pile, a fence or a timber pile; walls and buildings still stop it.
-    const climbTop = this.pos.y + Math.min(1.1, Math.max(0.6, this.spec.height * 0.55));
-    const blocked = col.overlapsFootprint(nx, nz, this.spec.width / 2, this.spec.length / 2, newYaw, this.pos.y, this.pos.y + this.spec.height, true, climbTop)
+    // Low obstacles (sandbag piles, fences, timber, rubble, the stump of a wall) are pushed over or climbed, as real
+    // tanks did; walls and buildings still stop it.
+    const blocked = this.footprintBlocked(col, nx, nz, newYaw)
       || col.heightAt(nx, nz) < ctx.world.terrain.waterLevel - 0.8
       || this.blockedByVehicle(nx, nz, ctx);
     if (blocked) {
       this.drive.speed *= -0.2;
-      if (!col.overlapsFootprint(this.pos.x, this.pos.z, this.spec.width / 2, this.spec.length / 2, newYaw, this.pos.y, this.pos.y + this.spec.height, true, climbTop)) this.yaw = newYaw;
+      if (!this.footprintBlocked(col, this.pos.x, this.pos.z, newYaw)) this.yaw = newYaw;
     } else {
       this.pos.x = nx;
       this.pos.z = nz;
@@ -810,6 +816,43 @@ export class Tank implements Combatant {
     this.recoilAnim = Math.max(0, this.recoilAnim - dt * 4);
     this.mgTimer -= dt;
     if (this.mgTrigger && this.mgAmmo > 0 && this.mgTimer <= 0 && canFire(this.spec, this.damage)) this.fireMG(ctx);
+  }
+
+  /**
+   * Whether the hull, standing at (cx, cz) with heading `yaw`, runs into something it can not push over or climb.
+   * - Anything lower than 0.5 m above the tracks is driven over (kerbs, steps, low plinths).
+   * - Soft or loose obstacles up to 1.1 m (sandbags, earth, timber, fences, hedges) are crushed or pushed through by
+   *   every tank, the 2.6 t TKS included: a pile of sandbags gives way under a tracked vehicle.
+   * - Small hard pieces (rubble, a broken stump of brick or concrete wall, at most about 2 m long) up to 1.1 m are
+   *   pushed or climbed by the 6-20 t tanks; the TKS manages 0.75 m of those.
+   * - Long or tall masonry (walls, buildings) and anything above 1.1 m stops it.
+   */
+  private footprintBlocked(col: BattleContext['world']['col'], cx: number, cz: number, yaw: number): boolean {
+    const hx = this.spec.width / 2, hz = this.spec.length / 2;
+    const y0 = this.pos.y, y1 = this.pos.y + this.spec.height;
+    const softTop = y0 + 1.1;
+    const hardTop = y0 + (this.spec.massT >= 5 ? 1.1 : 0.75);
+    const r = Math.hypot(hx, hz);
+    const ca = Math.cos(yaw), sa = Math.sin(yaw);
+    const axesA: [number, number][] = [[ca, -sa], [sa, ca]];
+    let found = false;
+    col.forEachNear(cx - r, cx + r, cz - r, cz + r, (c) => {
+      if (found || !c.solid) return;
+      if ((c.hx < 0.45 && c.hz < 0.45) || c.material === 'foliage') return; // trees, posts, wire, single sandbags
+      const top = c.cy + c.hy;
+      if (top < y0 + 0.5 || c.cy - c.hy > y1) return;
+      if (SOFT_OBSTACLE.has(c.material) && top <= softTop) return;
+      if (HARD_OBSTACLE.has(c.material) && top <= hardTop && Math.max(c.hx, c.hz) <= 1.05) return;
+      const axesB: [number, number][] = [[c.cos, -c.sin], [c.sin, c.cos]];
+      const dx = c.cx - cx, dz = c.cz - cz;
+      for (const [ax, az] of [...axesA, ...axesB]) {
+        const projA = Math.abs(hx * (axesA[0][0] * ax + axesA[0][1] * az)) + Math.abs(hz * (axesA[1][0] * ax + axesA[1][1] * az));
+        const projB = Math.abs(c.hx * (axesB[0][0] * ax + axesB[0][1] * az)) + Math.abs(c.hz * (axesB[1][0] * ax + axesB[1][1] * az));
+        if (Math.abs(dx * ax + dz * az) > projA + projB) return;
+      }
+      found = true;
+    });
+    return found;
   }
 
   private blockedByVehicle(nx: number, nz: number, ctx: BattleContext): boolean {
@@ -883,7 +926,7 @@ export class Tank implements Combatant {
     ctx.fire({ origin: pos, velocity: dir.clone().multiplyScalar(this.spec.muzzleVelocity), munition: m, source: this, tracer: true, ignore: [this] });
     ctx.effects.muzzleFlash(pos, dir, 2.2, true);
     ctx.effects.dust(this.pos.clone().addScaledVector(dir, 3), 0x8a7b60, 2.5);
-    audio.shot(this.spec.clipSize > 1 ? 'cannon' : 'tankGun', pos);
+    safeSound(() => audio.shot(this.spec.clipSize > 1 ? 'cannon' : 'tankGun', pos));
     this.recoilAnim = 1;
     if (this.spec.clipSize > 1) {
       this.clipLeft--;
@@ -915,7 +958,7 @@ export class Tank implements Combatant {
     dir.z += (this.rng.next() - 0.5) * sp;
     dir.normalize();
     ctx.fire({ origin, velocity: dir.multiplyScalar(this.mg.muzzleVelocity), munition: this.mgMunition, source: this, tracer: this.mgAmmo % 4 === 0, ignore: [this] });
-    audio.shot('mg', origin);
+    safeSound(() => audio.shot('mg', origin));
   }
 
   /** Ammunition mix chosen in the garage: 0 standard, 1 more AP, 2 more HE (30 % shifted). */
@@ -980,12 +1023,12 @@ export class Tank implements Combatant {
     const res = evaluateArmorHit(m, speed, this.armorFor(zone), angle, this.rng.next());
     if (res.outcome === 'ricochet') {
       const v = velocity.clone().reflect(hit.normal).multiplyScalar(0.55);
-      audio.ricochet(hit.point);
+      safeSound(() => audio.ricochet(hit.point));
       return { stop: false, velocity: v, feedback: m.diameterMm >= 7.9 && m.kind !== 'bullet' ? 'Ricochet' : undefined };
     }
     if (res.outcome === 'blocked') {
       applyNonPenetration(this.damage, zone, m);
-      audio.impact(hit.point, true);
+      safeSound(() => audio.impact(hit.point, true));
       if (this.damage.destroyed) this.destroy(source, ctx);
       return { stop: true, feedback: m.kind === 'bullet' ? undefined : 'Non-penetration' };
     }

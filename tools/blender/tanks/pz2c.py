@@ -248,7 +248,7 @@ def muffler(k, c, length, r):
     # exhaust: from the rear plate into the top of the silencer, tail pipe out of its left end
     k.add(rod('exhaust_in', (c.x + 0.2, -2.24, c.z + 0.17), (c.x + 0.2, c.y + 0.02, c.z + 0.08), 0.034, segs=10), 'dark')
     k.add(rod('exhaust_out', c + V((-hl + 0.05, -0.03, -0.03)), c + V((-hl - 0.06, -0.08, -0.07)), 0.028, segs=10), 'dark')
-    lo = T.revolve('silencer_l', [(-hl, r), (hl, r)], segs=8, axis='X', closed=False)
+    lo = T.revolve('silencer_l', [(-hl, r), (hl, r)], segs=8, axis='X', closed=True)
     lo.location = c
     k.add(lo, 'dark', lod=1)
 
@@ -519,7 +519,7 @@ def gun(k):
             (L - 0.01, 0.027), (L, 0.024), (L, 0.0105), (L - 0.06, 0.0105), (L - 0.06, 0)]
     k.add(lathe('barrel', prof, axis='Y', segs=14, loc=g), 'paint', group='barrel')
     k.add(cyl('bore', 0.0106, 0.004, g + V((0, L - 0.058, 0)), axis='Y', segs=10), 'dark', group='barrel')
-    k.add(lathe('barrel_l', [(0.15, 0.046), (0.5, 0.046), (0.53, 0.024), (L, 0.024)], axis='Y', segs=6, loc=g), 'paint', group='barrel', lod=1)
+    k.add(lathe('barrel_l', [(0.15, 0.046), (0.5, 0.046), (0.53, 0.024), (L, 0.024)], axis='Y', segs=6, loc=g, closed=True), 'paint', group='barrel', lod=1)
     k.add(box('mantlet_l', (2 * hw, fy - back, 2 * hz), G + V((0, (fy + back) / 2, 0))), 'paint', group='barrel', lod=1)
     # TZF 4 sight aperture
     sx, sz = 0.065, 0.05

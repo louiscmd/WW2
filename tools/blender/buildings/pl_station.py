@@ -192,8 +192,16 @@ def pwall(b, x0, y0, x1, y1, z0, z1, t, ops, mat=INNER):
     return B.wall(b, (p0.x, p0.y), (p1.x, p1.y), t, z0, z1, o, out=mat, inn=mat, caps=(False, False), top=False, col='brick')
 
 
+def broken(F, u0, u1, z0, z1):
+    """True if the collapsed corner of the damaged variant takes away any of the outer wall rectangle
+    u0..u1, z0..z1 of wall frame F (fittings on it fell with the masonry: leave them out)."""
+    return DM is not None and DM.c is not None and DM.cuts(F, u0, u1, z0, z1, y=T / 2)
+
+
 def board(b, F, uc, zc, w, h, text, size, y=0.0, face=PAINT, edge=IRON, letters=IRON, depth=0.04):
     """Name board on a wall (frame F, outside -y): white painted board with a dark iron edge, letters."""
+    if broken(F, uc - w / 2 - 0.05, uc + w / 2 + 0.05, zc - h / 2, zc + h / 2 + 0.05):
+        return
     b.box(face, F, uc - w / 2, uc + w / 2, y - depth, y, zc - h / 2, zc + h / 2, skip='+y')
     e = 0.035
     for (a0, a1, c0, c1) in ((uc - w / 2 - e, uc + w / 2 + e, zc - h / 2 - e, zc - h / 2), (uc - w / 2 - e, uc + w / 2 + e, zc + h / 2, zc + h / 2 + e),
@@ -245,6 +253,8 @@ def arches(b, sh, sp):
         for o in ops:
             uc = to_u[side](o['c'])
             zt = sh['levels'][o.get('storey', 0)] + o.get('sill', 0.0) + o['h']
+            if broken(F, uc - o['w'] / 2 - 0.15, uc + o['w'] / 2 + 0.15, zt, zt + 0.35):
+                continue
             seg_lintel(b, F, uc - o['w'] / 2, uc + o['w'] / 2, zt)
 
 
@@ -272,6 +282,8 @@ def frustum(b, mat, c, z0, z1, r0, r1, segs=10, inside=None, cap=False):
 def lantern(b, F, u, z_mount, reach=0.5):
     """Wall lamp (gooseneck arm with an enamel reflector shade and a bulb) on the outer face (frame F,
     outside -y) mounted at z_mount."""
+    if broken(F, u - 0.15, u + 0.15, z_mount - 0.15, z_mount + 0.25):
+        return
     b.box(IRON, F, u - 0.06, u + 0.06, -0.025, 0.0, z_mount - 0.12, z_mount + 0.12, skip='+y')
     pts = []
     for i in range(7):
@@ -753,6 +765,8 @@ def exterior(b, sh, back_ops):
 
 def bell(b, F, u, z):
     """Platform bell (dzwon peronowy) on a wall bracket (frame F, outside -y), with its pull cord."""
+    if broken(F, u - 0.15, u + 0.15, z - 0.2, z + 0.2):
+        return
     b.box(IRON, F, u - 0.05, u + 0.05, -0.02, 0.0, z - 0.1, z + 0.14, skip='+y')
     b.cyl(IRON, F.p(u, -0.02, z + 0.08), F.p(u, -0.3, z + 0.08), 0.016, segs=5, caps=(False, True))
     b.cyl(IRON, F.p(u, -0.02, z - 0.06), F.p(u, -0.2, z + 0.08), 0.012, segs=4, caps=(False, False))

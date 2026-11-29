@@ -1,7 +1,7 @@
 // Player controller: maps keyboard/mouse to the controlled soldier, tank or aircraft and drives the
 // camera rigs (first/third person, tank gunner/driver/commander, cockpit/chase/free/gunner).
 import { Euler, PerspectiveCamera, Quaternion, Vector3 } from 'three';
-import { audio } from '../core/audio';
+import { audio, safeSound } from '../core/audio';
 import { Input } from '../core/input';
 import { clamp, DEG, lerp, wrapRad } from '../core/math';
 import { Action, ACTION_GROUPS, key, keyName, settings } from '../core/settings';
@@ -17,6 +17,19 @@ import { ViewModel } from './viewmodel';
 import type { Tank } from '../entities/tank';
 import { Faction, zeroElevation } from '../sim/ballistics';
 import { sightFor, SightSpec, sightVerticalFov } from '../ui/gunsight';
+
+/** Driver's eye: side (fraction of hull width, + right), metres back from the nose, metres below the hull roof.
+ *  Pz.Kpfw. I-III drove from the front left; the Vickers E and the 7TP from the front right; the TKS driver sat
+ *  on the left with the commander and the hull machine gun on the right. */
+const DRIVER_SEAT: Record<string, { side: number; back: number; below: number }> = {
+  default: { side: -0.22, back: 1.0, below: 0.12 },
+  '7tp': { side: 0.2, back: 1.05, below: 0.15 },
+  vickers_e: { side: 0.2, back: 1.0, below: 0.15 },
+  tks: { side: -0.2, back: 0.75, below: 0.2 },
+  pz1b: { side: -0.2, back: 1.05, below: 0.1 },
+  pz2c: { side: -0.22, back: 1.1, below: 0.1 },
+  pz3e: { side: -0.22, back: 1.2, below: 0.12 },
+};
 
 export type TankCam = 'third' | 'gunner' | 'driver' | 'commander';
 export type PlayerRequest = { kind: 'crate'; crate: SupplyCrate } | { kind: 'map' };
@@ -119,13 +132,13 @@ export class PlayerController {
     else if (b.playerTank) this.tank(dt, b, input);
     else if (b.playerAircraft) this.aircraft(dt, b, input);
     const fwd = this.camera.getWorldDirection(this.tmp);
-    audio.setListener(this.camera.position, fwd);
+    safeSound(() => audio.setListener(this.camera.position, fwd));
     // Inside a vehicle the battle sounds muffled: a closed tank most, an open cockpit or car least.
     let interior = 0;
     if (b.playerTank && !(b.playerSoldier && !b.playerSoldier.inVehicle)) interior = this.tankCam === 'third' ? 0.1 : 0.75;
     else if (b.playerAircraft) interior = this.airCam === 'cockpit' || this.airCam === 'gunner' ? (b.playerAircraft.spec.id === 'pzl_p11c' || b.playerAircraft.spec.id === 'pzl_p7a' ? 0.3 : 0.45) : 0;
     else if (b.playerVehicle && this.vehCam === 'seat') interior = b.playerVehicle.spec.kind === 'truck' ? 0.4 : 0.1;
-    audio.setInterior(interior);
+    safeSound(() => audio.setInterior(interior));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -184,7 +197,7 @@ export class PlayerController {
         const items = s.dropInHand();
         if (items.length) {
           b.dropItems(s, items);
-          audio.click();
+          safeSound(() => audio.click());
         } else this.note(b, s.weaponInHand ? 'Keep at least one weapon' : 'Nothing to drop');
       }
       if (input.wasPressed(key('reload'))) s.reload();
@@ -367,7 +380,7 @@ export class PlayerController {
         run: () => {
           const r = b.pickUp(s, g);
           if (r) this.note(b, r);
-          else audio.click();
+          else safeSound(() => audio.click());
         },
       });
     }
@@ -547,26 +560,55 @@ export class PlayerController {
       this.camera.fov = fov;
       this.camera.zoom = Math.tan((fov / 2) * DEG) / Math.tan((want / 2) * DEG);
     } else {
-      this.showOwnTank();
+      // From the driver's visor and the commander's hatch the detailed hull and turret would fill the view (the eye
+      // is inside or right against them): the own tank is hidden there as in the sight, and shown again outside.
+      if ((cam === 'driver' || cam === 'commander') && t.alive) {
+        if (this.hiddenTank !== t) {
+          this.showOwnTank();
+          this.hiddenTank = t;
+        }
+        t.model.visible = false;
+      } else this.showOwnTank();
       if (cam === 'third') {
         const dist = 7 + t.spec.length;
         const back = new Vector3(0, 0, dist).applyQuaternion(look);
         this.camera.position.copy(pivot).add(back).add(new Vector3(0, 1.5, 0));
         const g = b.world.col.heightAt(this.camera.position.x, this.camera.position.z) + 0.8;
         if (this.camera.position.y < g) this.camera.position.y = g;
+        // Pulled in in front of a wall, a building, a tree trunk or a tree crown between the tank and the camera (else
+        // the view is a wall or the dark inside of a crown). The ray starts above the turret, clear of the own tank.
+        const from = pivot.clone().add(new Vector3(0, 1.5, 0));
+        const to = this.camera.position.clone().sub(from);
+        const len = to.length();
+        if (len > 0.5) {
+          to.divideScalar(len);
+          let free = len;
+          const hit = b.world.col.raycast(from, to, len);
+          if (hit) free = Math.min(free, hit.distance);
+          const crown = b.world.vegetation?.crownHit(from, this.camera.position);
+          if (crown !== null && crown !== undefined) free = Math.min(free, crown * len);
+          if (free < len) this.camera.position.copy(from).addScaledVector(to, Math.max(1.5, free - 0.4));
+        }
         this.camera.quaternion.copy(look);
       } else if (cam === 'gunner') {
         // Knocked-out tank: look out from the turret.
         this.camera.position.copy(pivot).add(new Vector3(0, 0.6, 0));
         this.camera.quaternion.copy(look);
       } else if (cam === 'driver') {
-        const f = t.forward();
-        this.camera.position.copy(t.pos).addScaledVector(f, t.spec.length * 0.32).add(new Vector3(0, t.spec.height * 0.55, 0));
+        // Behind the driver's visor: the front of the fighting compartment, at his side of the hull, eye a little
+        // below the hull roof, pitched and rolled with the hull.
+        const seat = DRIVER_SEAT[t.spec.id] ?? DRIVER_SEAT.default;
+        const roof = t.spec.gunName === null && t.spec.turretArcDeg ? t.spec.height : t.spec.height - t.spec.turret[2];
+        const local = new Vector3(seat.side * t.spec.width, roof - seat.below, -(t.spec.length / 2 - seat.back));
+        this.camera.position.copy(local.applyEuler(new Euler(t.pitch, t.yaw, t.roll, 'YXZ'))).add(t.pos);
         const hullYaw = t.yaw;
         this.camera.quaternion.setFromEuler(new Euler(t.pitch + clamp(this.camPitch, -0.2, 0.2), hullYaw + clamp(wrapRad(this.camYaw - hullYaw), -0.5, 0.5), 0, 'YXZ'));
         fov = 60;
       } else {
-        this.camera.position.copy(pivot).add(new Vector3(0, t.spec.turret[2] * 0.6 + 0.5, 0));
+        // Commander standing in the open hatch: head and shoulders out above the turret roof (the TKS has no
+        // turret: above the superstructure on his side).
+        const hatch = new Vector3(0, 0, t.spec.turret[1] * 0.15).applyEuler(new Euler(0, t.yaw + t.turretYaw, 0, 'YXZ'));
+        this.camera.position.set(pivot.x + hatch.x, t.pos.y + t.spec.height + 0.45, pivot.z + hatch.z);
         this.camera.quaternion.copy(look);
       }
       this.camera.fov = lerp(this.camera.fov, fov, Math.min(1, dt * 10));
@@ -665,7 +707,7 @@ export class PlayerController {
         const origin = new Vector3(...st.pos).applyQuaternion(s.quat).add(s.pos);
         const dir = this.camera.getWorldDirection(new Vector3());
         b.fire({ origin, velocity: dir.multiplyScalar(g.weapon.muzzleVelocity).add(s.vel), munition: g.munition, source: a, tracer: g.ammo % 3 === 0 });
-        audio.shot('mg', origin);
+        safeSound(() => audio.shot('mg', origin));
       }
       g.timer -= dt;
     } else {

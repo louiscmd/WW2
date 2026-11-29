@@ -70,6 +70,20 @@ export interface SightView {
 }
 
 const INK = '#0c0c0a';
+const HALO = 'rgba(232, 226, 200, 0.55)';
+
+/** Black engraving with a thin light halo, centred on (x, y). */
+function haloText(g: CanvasRenderingContext2D, t: string, x: number, y: number, font: string): void {
+  g.font = font;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.lineWidth = 3;
+  g.strokeStyle = HALO;
+  g.strokeText(t, x, y);
+  g.fillStyle = INK;
+  g.fillText(t, x, y);
+}
 
 export function drawGunsight(g: CanvasRenderingContext2D, W: number, H: number, dpr: number, spec: SightSpec, v: SightView): void {
   const cx = W / 2, cy = H / 2;
@@ -167,11 +181,12 @@ function germanGraticule(
   spec: SightSpec, v: SightView,
 ): void {
   const strich = ((2 * Math.PI) / 6400) * pxPerRad;
-  // At true angular scale the 4-Strich aiming triangle is only ~5 px tall on a laptop screen. The pattern
-  // keeps its proportions (side triangles every 4 units, half the size of the centre one) but its unit grows
-  // to a minimum so the main triangle is at least 7 % of the field radius tall (the side row then spans about
-  // 40 % of the field, as in photographs of the T.Z.F. graticule).
-  const unit = Math.max(strich, (0.07 * R) / 4);
+  // At true angular scale the 4-Strich aiming triangle is only ~5 px tall on a laptop screen, too small to read.
+  // The pattern keeps its proportions (side triangles every 4 units, half the size of the centre one) but its unit
+  // grows so the main triangle is 12 % of the field radius tall (about 40 px on a 768 px high screen, the side
+  // triangles 20 px) and the row of seven spans a little over a third of the field, as in photographs of the
+  // T.Z.F. graticule; never below 3.5 px a unit on very small windows.
+  const unit = Math.max(strich, 0.03 * R, 3.5);
   const tri = (x: number, h: number, w: number): void => {
     g.beginPath();
     g.moveTo(x, cy);
@@ -181,7 +196,7 @@ function germanGraticule(
     // a thin light halo under the black ink so the marks read against dark woods and ploughland
     g.lineJoin = 'round';
     g.lineWidth = 2;
-    g.strokeStyle = 'rgba(232, 226, 200, 0.55)';
+    g.strokeStyle = HALO;
     g.stroke();
     g.fillStyle = INK;
     g.fill();
@@ -208,19 +223,20 @@ function germanGraticule(
       if (Math.abs(a + Math.PI / 2) > 0.75) continue;
       const major = r % 200 === 0;
       const r0 = row.r, r1 = row.r - (major ? 9 : 5);
-      g.beginPath();
-      g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
-      g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-      g.stroke();
+      // light halo under the black engraving, so the drum reads over dark roofs and woods as well as sky
+      for (const pass of [0, 1]) {
+        g.lineWidth = pass ? 1.3 : 3.2;
+        g.strokeStyle = pass ? INK : HALO;
+        g.beginPath();
+        g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        g.stroke();
+      }
       if (major) {
         g.save();
         g.translate(cx + Math.cos(a) * (r1 - 9), cy + Math.sin(a) * (r1 - 9));
         g.rotate(a + Math.PI / 2);
-        g.font = 'bold 11px "Courier New", Courier, monospace';
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        g.fillStyle = INK;
-        g.fillText(`${r / 100}`, 0, 0);
+        haloText(g, `${r / 100}`, 0, 0, 'bold 12px "Courier New", Courier, monospace');
         g.restore();
       }
     }
@@ -229,20 +245,20 @@ function germanGraticule(
     g.save();
     g.translate(cx + Math.cos(a) * (row.r - 6), cy + Math.sin(a) * (row.r - 6));
     g.rotate(a + Math.PI / 2);
-    g.font = 'italic 11px Georgia, "Times New Roman", serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillStyle = INK;
-    g.fillText(row.name, 0, 0);
+    haloText(g, row.name, 0, 0, 'italic 12px Georgia, "Times New Roman", serif');
     g.restore();
   }
   // Fixed index: a small triangle pointing down onto the scales.
   const tip = cy - rows[0].r - 1;
   g.beginPath();
   g.moveTo(px(cx), tip);
-  g.lineTo(cx - 5, tip - 9);
-  g.lineTo(cx + 5, tip - 9);
+  g.lineTo(cx - 6, tip - 10);
+  g.lineTo(cx + 6, tip - 10);
   g.closePath();
+  g.lineWidth = 2;
+  g.strokeStyle = HALO;
+  g.stroke();
+  g.fillStyle = INK;
   g.fill();
 }
 
@@ -253,6 +269,10 @@ function polishGraticule(
 ): void {
   const tys = ((2 * Math.PI) / 6000) * pxPerRad;
   const gap = 3 * tys;
+  // A soft light halo round every engraved line and figure (the drawing state is restored by the caller), so the
+  // black graticule reads over dark woods and ploughland as well as over sky.
+  g.shadowColor = 'rgba(232, 226, 200, 0.8)';
+  g.shadowBlur = 2.5 / hair;
   const y0 = px(cy) + hair / 2, x0 = px(cx) + hair / 2;
   g.strokeStyle = INK;
   g.fillStyle = INK;
@@ -272,7 +292,7 @@ function polishGraticule(
   g.stroke();
   // Mil scale on the horizontal: a tick every 5 tysięcznych, numbered every 20.
   g.lineWidth = 1.2;
-  g.font = 'bold 10px "Courier New", Courier, monospace';
+  g.font = 'bold 11px "Courier New", Courier, monospace';
   g.textAlign = 'center';
   g.textBaseline = 'bottom';
   for (let m = 5; m * tys < R * 0.55; m += 5) {
@@ -325,7 +345,7 @@ function polishGraticule(
     }
   });
   g.restore();
-  g.font = 'italic 11px Georgia, "Times New Roman", serif';
+  g.font = 'italic 12px Georgia, "Times New Roman", serif';
   g.textAlign = 'left';
   cols.forEach((c, i) => g.fillText(c.name, x0s + i * step - 4, ym - half - 10));
   // Fixed index pointing at the scales.

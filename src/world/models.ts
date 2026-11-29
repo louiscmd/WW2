@@ -17,6 +17,8 @@ const WEAPON_FILES: Record<string, string> = {
   rkm_wz28: 'rkm_wz28',
   vis_wz35: 'vis_wz35',
   p08: 'p08',
+  kb_ppanc_wz35: 'kb_ppanc_wz35',
+  pzb38: 'pzb38',
 };
 
 export interface WeaponModel {

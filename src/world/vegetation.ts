@@ -24,6 +24,8 @@ export interface TreeData {
 }
 
 const TILE = 128;
+/** Crown ellipsoid per tree kind in tree units: [centre height, horizontal radius, vertical radius] (see treeGeometry). */
+const CROWN: Record<TreeKind, [number, number, number]> = { 0: [0.84, 0.15, 0.19], 1: [0.62, 0.38, 0.3], 2: [0.79, 0.17, 0.2] };
 const _m = new Matrix4();
 const _q = new Quaternion();
 const _p = new Vector3();
@@ -185,6 +187,47 @@ export class Vegetation {
       }
     }
     return out;
+  }
+
+  /**
+   * First entry of the segment a->b into a tree crown, as a fraction of the segment (0..1), or null. Each crown is an
+   * ellipsoid around the clumps of treeGeometry (tree units: height 1, spread scaled by the same width factor as the
+   * instances). Only trees in tiles already built are tested (all of them near the camera). Trunks are colliders.
+   */
+  crownHit(a: Vector3, b: Vector3): number | null {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+    const pad = 12; // widest crown half-spread (oak, 24 m tall)
+    const t0x = Math.floor((Math.min(a.x, b.x) - pad) / TILE), t1x = Math.floor((Math.max(a.x, b.x) + pad) / TILE);
+    const t0z = Math.floor((Math.min(a.z, b.z) - pad) / TILE), t1z = Math.floor((Math.max(a.z, b.z) + pad) / TILE);
+    let best: number | null = null;
+    for (let tz = t0z; tz <= t1z; tz++) {
+      for (let tx = t0x; tx <= t1x; tx++) {
+        const list = this.tiles.get(this.key(tx, tz));
+        if (!list) continue;
+        for (const t of list) {
+          const [cy, rx, ry] = CROWN[t.kind];
+          const wide = t.kind === 1 ? 1.0 : t.kind === 2 ? 0.7 : 0.85;
+          const sx = t.h * wide * rx, sy = t.h * ry;
+          // quick reject on the horizontal distance from the segment's box
+          if (t.x < Math.min(a.x, b.x) - sx || t.x > Math.max(a.x, b.x) + sx || t.z < Math.min(a.z, b.z) - sx || t.z > Math.max(a.z, b.z) + sx) continue;
+          // ray against the unit sphere in crown space
+          const ox = (a.x - t.x) / sx, oy = (a.y - (t.y - 0.3 + t.h * cy)) / sy, oz = (a.z - t.z) / sx;
+          const vx = dx / sx, vy = dy / sy, vz = dz / sx;
+          const A = vx * vx + vy * vy + vz * vz;
+          const B = 2 * (ox * vx + oy * vy + oz * vz);
+          const C = ox * ox + oy * oy + oz * oz - 1;
+          if (A < 1e-12) continue;
+          const disc = B * B - 4 * A * C;
+          if (disc < 0) continue;
+          const q = Math.sqrt(disc);
+          const f0 = (-B - q) / (2 * A), f1 = (-B + q) / (2 * A);
+          if (f1 < 0 || f0 > 1) continue;
+          const f = Math.max(0, f0);
+          if (best === null || f < best) best = f;
+        }
+      }
+    }
+    return best;
   }
 
   update(dt: number, camera: Vector3): void {

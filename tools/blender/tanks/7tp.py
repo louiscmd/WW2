@@ -268,7 +268,7 @@ def hull(k):
         k.add(cyl('idler_axle', 0.05, TX - 0.09 - HX + 0.03, (s * (HX + (TX - 0.09 - HX) / 2), -1.95, 0.36), axis='X', segs=12), 'paint')
         k.add(box('idler_bracket', (0.05, 0.42, 0.16), (s * (HX + 0.025), -1.88, 0.42), bev=0.01), 'paint')
         k.add(rod('adjuster', (s * (HX + 0.06), -2.18, 0.47), (s * (HX + 0.06), -1.97, 0.38), 0.022), 'steel')
-        k.add(lathe('final_drive_l', [(0, 0.13), (0.2, 0.13)], axis='X', segs=8, loc=(s * HX if s > 0 else -HX - 0.2, 1.98, 0.42)), 'paint', lod=1)
+        k.add(lathe('final_drive_l', [(0, 0.13), (0.2, 0.13)], axis='X', segs=8, loc=(s * HX if s > 0 else -HX - 0.2, 1.98, 0.42), closed=True), 'paint', lod=1)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -420,7 +420,7 @@ def gun(k):
     prof = T.barrel_profile(L, 0.044, 0.031, sleeve=(0.27, 0.068), start=0.10, bore=0.0185)
     k.add(lathe('barrel', prof, axis='Y', segs=24, loc=G), 'paint', group='barrel')
     k.add(cyl('bore', 0.019, 0.004, G + V((0, L - 0.085, 0)), axis='Y', segs=12), 'dark', group='barrel')
-    k.add(lathe('barrel_l', [(0.1, 0.06), (0.4, 0.06), (0.41, 0.036), (L, 0.034)], axis='Y', segs=6, loc=G), 'paint', group='barrel', lod=1)
+    k.add(lathe('barrel_l', [(0.1, 0.06), (0.4, 0.06), (0.41, 0.036), (L, 0.034)], axis='Y', segs=6, loc=G, closed=True), 'paint', group='barrel', lod=1)
     k.add(box('mantlet_l', (0.64, 0.12, 0.36), G + V((0, 0.16, 0))), 'paint', group='barrel', lod=1)
     # coaxial MG: armoured sleeve, barrel with the muzzle booster
     m = G + V((0.18, 0, -0.03))

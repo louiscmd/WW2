@@ -13,6 +13,16 @@ export interface EngineHandle {
 
 const SPEED_OF_SOUND = 343;
 
+let soundErrors = 0;
+/** Runs a sound call so that a Web Audio error can never stop a game frame (it is logged a few times, then dropped). */
+export function safeSound(fn: () => void): void {
+  try {
+    fn();
+  } catch (e) {
+    if (soundErrors++ < 5) console.warn('[audio] sound call failed:', e);
+  }
+}
+
 export class AudioSystem {
   private ctx: AudioContext | null = null;
   private master!: GainNode;
@@ -131,7 +141,7 @@ export class AudioSystem {
   private play(buf: AudioBuffer, pos: Vector3, gain: number, ref: number, opts: { send?: number; delay?: boolean; rate?: number; lp?: number; hrtf?: boolean } = {}): void {
     const ctx = this.ctx!;
     const dist = pos.distanceTo(this.listener);
-    const t = ctx.currentTime + (opts.delay === false ? 0 : Math.min(3, dist / SPEED_OF_SOUND)) + 0.005;
+    const t = this.at(ctx.currentTime + (opts.delay === false ? 0 : Math.min(3, dist / SPEED_OF_SOUND)) + 0.005);
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = opts.rate ?? 1;
@@ -194,6 +204,7 @@ export class AudioSystem {
   }
 
   setListener(pos: Vector3, forward: Vector3): void {
+    if (!Number.isFinite(pos.x + pos.y + pos.z + forward.x + forward.y + forward.z)) return;
     this.listener.copy(pos);
     if (!this.ctx) return;
     const l = this.ctx.listener;
@@ -220,10 +231,18 @@ export class AudioSystem {
     p.refDistance = ref;
     p.rolloffFactor = 1;
     p.maxDistance = 20000;
-    p.positionX.value = pos.x;
-    p.positionY.value = pos.y;
-    p.positionZ.value = pos.z;
+    // a non-finite AudioParam value throws; a sound from a broken position plays at the origin instead
+    p.positionX.value = Number.isFinite(pos.x) ? pos.x : 0;
+    p.positionY.value = Number.isFinite(pos.y) ? pos.y : 0;
+    p.positionZ.value = Number.isFinite(pos.z) ? pos.z : 0;
     return p;
+  }
+
+  /** A schedule time that Web Audio accepts: finite and never before the context's current time (a young or
+   *  suspended context, or a time computed backwards from a delayed start, would otherwise throw). */
+  private at(t: number): number {
+    const now = this.ctx ? this.ctx.currentTime : 0;
+    return Number.isFinite(t) ? Math.max(now, t) : now;
   }
 
   private noiseSource(): AudioBufferSourceNode {
@@ -237,6 +256,7 @@ export class AudioSystem {
   /** Envelope-shaped noise burst through a filter. */
   private burst(out: AudioNode, t: number, type: BiquadFilterType, freq: number, q: number, gain: number, attack: number, decay: number): void {
     const ctx = this.ctx!;
+    t = this.at(t);
     const src = this.noiseSource();
     const f = ctx.createBiquadFilter();
     f.type = type;
@@ -253,6 +273,7 @@ export class AudioSystem {
 
   private thump(out: AudioNode, t: number, f0: number, f1: number, gain: number, decay: number): void {
     const ctx = this.ctx!;
+    t = this.at(t);
     const o = ctx.createOscillator();
     o.type = 'sine';
     o.frequency.setValueAtTime(f0, t);
@@ -433,11 +454,11 @@ export class AudioSystem {
     // A suspended context has currentTime 0: scheduling there would throw (negative times) and the
     // sound would be inaudible anyway.
     if (!this.ctx || this.ctx.state !== 'running') return;
-    const [out, t] = this.chain(pos, 8);
+    const [out, tc] = this.chain(pos, 8);
     const ctx = this.ctx;
-    const now = ctx.currentTime;
+    const t = this.at(tc);
     // the cranking starts up to 2.5 s before the catch, but never before now
-    const t0 = Math.max(now, t - 2.5);
+    const t0 = this.at(t - 2.5);
     const t1 = Math.max(t0 + 0.01, t - 1.5);
     const t2 = Math.max(t1 + 0.01, t - 0.3);
     const t3 = Math.max(t2 + 0.01, t + 0.2);
@@ -495,8 +516,8 @@ export class AudioSystem {
     n.start();
     let stopped = false;
     return {
-      set: (pos: Vector3, rpm: number, load: number) => {
-        if (stopped) return;
+      set: (pos: Vector3, rpm: number, load: number) => safeSound(() => {
+        if (stopped || !Number.isFinite(pos.x + pos.y + pos.z + rpm + load)) return;
         const now = ctx.currentTime;
         p.positionX.setTargetAtTime(pos.x, now, 0.03);
         p.positionY.setTargetAtTime(pos.y, now, 0.03);
@@ -508,14 +529,14 @@ export class AudioSystem {
         lp.frequency.setTargetAtTime(300 + 1400 * load, now, 0.1);
         nf.frequency.setTargetAtTime((kind === 'tank' ? 200 : 600) + 900 * rpm, now, 0.1);
         out.gain.setTargetAtTime(0.12 + 0.3 * load, now, 0.1);
-      },
-      stop: () => {
+      }),
+      stop: () => safeSound(() => {
         if (stopped) return;
         stopped = true;
         const now = ctx.currentTime;
         out.gain.setTargetAtTime(0, now, 0.15);
         for (const s of [o1, o2, lfo, n]) s.stop(now + 0.8);
-      },
+      }),
     };
   }
 
@@ -614,3 +635,24 @@ export class AudioSystem {
 }
 
 export const audio = new AudioSystem();
+
+// Every sound call is made from inside the game's frame (shots, impacts, engines, footsteps). A Web Audio
+// exception (a schedule time the context rejects, a non-finite value) must cost at most that one sound, never the
+// frame: the public sound methods are wrapped so they can not throw into their callers, whichever file calls them.
+const GUARDED = ['bulletPass', 'impactOn', 'ricochet', 'setInterior', 'setListener', 'footstep', 'radio', 'shot', 'explosion',
+  'impact', 'nearMiss', 'hitMarker', 'click', 'boltCycle', 'engineStart', 'setRain', 'startAmbience'] as const;
+for (const name of GUARDED) {
+  const f = (audio[name] as (...a: unknown[]) => void).bind(audio);
+  (audio as unknown as Record<string, (...a: unknown[]) => void>)[name] = (...a: unknown[]) => safeSound(() => f(...a));
+}
+{
+  const f = audio.engine.bind(audio);
+  audio.engine = (kind) => {
+    try {
+      return f(kind);
+    } catch (e) {
+      safeSound(() => { throw e; });
+      return null;
+    }
+  };
+}

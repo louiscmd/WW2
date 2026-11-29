@@ -8,8 +8,9 @@
 //
 // Buildings come from the Blender kit (Builder.building) where loaded, with procedural fallbacks. The town is
 // shown as it was after the fighting of 1 September: battle-damaged kit variants where the bombs and shells fell
-// (station and goods yard, the station end of the street, the west end; a few round the square), see
-// townDamageChance. The station stands parallel to the main line (the terrain's railway) with its platform.
+// (the goods yard, the station end of the street, the west end; a few round the square), see
+// townDamageChance. The station stands parallel to the main line (the terrain's railway) with its platform;
+// the bombs aimed at it fell on the tracks and the goods yard, so the building itself is the intact kit one.
 // Coordinates are relative to the town centre T (COUNTRYSIDE.town); x = east, z = toward the railway.
 import { BoxGeometry, CylinderGeometry } from 'three';
 import { COUNTRYSIDE, countrysideTerrain } from '../../sim/terrain';
@@ -41,17 +42,16 @@ function half(id: string, fx: number, fz: number): { x: number; z: number } {
 
 /**
  * Battle damage of 1 September 1939, as a chance (0..1) that the building at a town-relative point is a
- * damaged one. The Luftwaffe bombed the railway junction that morning: the station, the goods yard and the
- * houses at the station end of the street took the bombs (heavy). The fighting at the west end brought
+ * damaged one. The Luftwaffe bombed the railway junction that morning: the goods yard and the houses at the
+ * station end of the street took the bombs (heavy); the station building, the aiming point, was missed (the
+ * bombs fell short on the street and long on the tracks and the yard), as often in level bombing of 1939. The fighting at the west end brought
  * German artillery and mortar fire down on the first houses (heavy there, thinning toward the square).
  * The square took a later dive-bomber raid (light); the east end and the German-held farmstead are
  * untouched. Most of the town is still standing, as small towns were after the first days.
  */
 export function townDamageChance(lx: number, lz: number): number {
   if (lx < TOWN.westEnd - 60) return 0; // the farmstead and fields west of the town (German assembly area)
-  const dStation = Math.hypot(lx - TOWN.station.x, lz - TOWN.station.z);
   const dYard = Math.hypot(lx - TOWN.yard.x, lz - TOWN.yard.z);
-  if (dStation < 25) return 1; // the station building itself: the bombers' aiming point
   if (dYard < 45) return 0.7;
   if (lz > 280) return 0.6; // the station end of the street: bombs short of the tracks
   if (lz > 200) return 0.35;
@@ -360,7 +360,7 @@ export function buildRailwayTown(b: Builder): void {
     const yaw = Math.PI + Math.atan2(-ml.dz, ml.dx);
     const dist = half('pl_station', 9, 4.5).z + 11.8; // building centre to the track centre
     const sx = st.x + nx * dist, sz = ml.z + nz * dist;
-    place(b, 'pl_station', ...A(sx, sz), yaw, fbStation);
+    place(b, 'pl_station', ...A(sx, sz), yaw, fbStation, false); // intact: the bombs missed it
     const pYaw = Math.atan2(-ml.dz, ml.dx);
     const edge = 1.75, width = dist - half('pl_station', 9, 4.5).z - 0.3 - edge; // to 0.3 m off the back wall
     const pc = edge + width / 2;

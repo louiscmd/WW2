@@ -23,7 +23,14 @@ import type { Soldier } from '../entities/soldier';
  * receiver ring and the tangent sight frame the picture instead; the sight picture itself (notch,
  * barleycorn, hood) is unchanged apart from the notch looking a little wider.
  */
-const EYE_RELIEF: Record<string, number> = { rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085 };
+// Anti-tank rifles: the rear sight sits at the front of a long receiver, and the bolt and cocking piece lie only a
+// centimetre under the sight line. With a rifle's 22 cm the eye was inside the receiver, and the end-on bolt and
+// receiver filled the lower half of the aimed view. With the cheek on the comb the eye is about half a metre behind
+// the wz. 35 sight (a third of a metre behind the PzB 38's, set further back on its short receiver), so the receiver
+// is small below the notch; their aimed view is magnified less than a rifle's (ADS_FOV).
+const EYE_RELIEF: Record<string, number> = {
+  rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085, kb_ppanc_wz35: 0.5, pzb38: 0.34,
+};
 const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.38 : spec.scoped ? 0.085 : 0.22);
 /**
  * Field of view of the weapon camera when fully aimed (vertical, degrees). The eye focuses on the
@@ -35,7 +42,7 @@ const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.cat
  * the view. The sights lie on the view axis, so the screen centre (where the bullet goes) is the same
  * in both layers.
  */
-const ADS_FOV: Record<string, number> = { rifle: 24, smg: 24, mg: 20, lmg: 38, pistol: 22 };
+const ADS_FOV: Record<string, number> = { rifle: 24, smg: 24, mg: 20, lmg: 38, pistol: 22, atRifle: 38 };
 const FORWARD = new Vector3(0, 0, -1);
 const IDENTITY = new Quaternion();
 
@@ -76,10 +83,21 @@ export class ViewModel {
   private readonly sky = new HemisphereLight(0xbfcbd6, 0x4a4535, 0.42);
   private readonly ambient = new AmbientLight(0xffffff, 0.08);
   private readonly sun = new DirectionalLight(0xfff0dd, 2.6);
+  /**
+   * The open sky behind and above the shooter, as seen by the faces of the weapon turned towards the
+   * eye: the rear of the sight leaf, its notch and the front blade. The hemisphere light gives blued
+   * (metallic) steel no diffuse light at all, so without it the sight picture is a flat black cut-out.
+   * Fixed to the camera, from behind and above the eye, and stronger when aimed (the stock is then
+   * under the cheek and out of view).
+   */
+  private readonly eyeFill = new DirectionalLight(0xdbe4ee, 1);
   private sunShade = 1;
 
   constructor() {
     this.scene.add(this.sky, this.ambient, this.sun);
+    this.eyeFill.position.set(0, 0.5, 1);
+    this.eyeFill.target.position.set(0, 0, -1);
+    this.camera.add(this.eyeFill, this.eyeFill.target);
     this.scene.add(this.camera);
     this.camera.add(this.root);
     this.root.add(this.gun);
@@ -173,8 +191,11 @@ export class ViewModel {
       this.sightRear.copy(sr);
       this.relief = eyeRelief(spec);
       // Machine guns are carried lower at the hip so the receiver and belt drum stay out of the eye line.
+      // Anti-tank rifles (16-18 kg, the PzB 38 with its cartridge boxes on the receiver) are carried low and to the side.
       const mg = spec.category === 'mg' || spec.category === 'lmg';
-      this.hipPose = pistol ? { x: 0.12, y: -0.14, z: -0.34 } : mg ? { x: 0.17, y: -0.27, z: -0.2 } : { x: 0.13, y: -0.15, z: -0.17 };
+      const at = spec.category === 'atRifle';
+      this.hipPose = pistol ? { x: 0.12, y: -0.14, z: -0.34 } : mg ? { x: 0.17, y: -0.27, z: -0.2 }
+        : at ? { x: 0.17, y: -0.3, z: -0.26 } : { x: 0.13, y: -0.15, z: -0.17 };
       if (this.arms) {
         this.gun.traverse((o) => {
           o.frustumCulled = false;
@@ -319,6 +340,8 @@ export class ViewModel {
     // Aimed: the weapon layer narrows to the sight field of view (never wider than the world view).
     const adsFov = this.model && !w.spec.scoped ? Math.min(fov, ADS_FOV[w.spec.category] ?? fov) : fov;
     this.camera.fov = lerp(fov, adsFov, ease);
+    // Sky light from behind the shooter on the faces turned to the eye (world sky strength, dimmer under a roof).
+    this.eyeFill.intensity = this.sky.intensity * (2.5 + 8.5 * ease) * (0.55 + 0.45 * this.sunShade);
     // Aimed with a shouldered weapon, the comb of the stock, the cocking piece and the charger guide pass
     // a few centimetres under and beside the eye: the near plane moves out to 4 cm so they do not smear
     // across the bottom of the view (where the receiver is cut, it is below the bottom edge of the

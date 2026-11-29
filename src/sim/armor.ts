@@ -78,7 +78,9 @@ export const TANKS: readonly TankSpec[] = [
     massT: 2.6, powerKw: 31, maxRoadKmh: 40, maxReverseKmh: 8, turretTraverseDegS: 30, hullTraverseDegS: 40, turretArcDeg: 12,
     gunElevMin: -10, gunElevMax: 15, length: 2.58, width: 1.78, height: 1.32, turret: [0.9, 0.9, 0.35], turretForward: -0.5,
     barrelLength: 0.6, gunName: null, muzzleVelocity: 845,
-    ammo: [], reloadS: 0, clipSize: 0, clipFireRpm: 0, mg: 'ckm_wz30', mgAmmo: 2000,
+    // The 1939 TKS carried a 7.92 mm ckm wz. 25 Hotchkiss (strip-fed, about 450-500 rounds a minute) in its ball
+    // mount; a few were rearmed with the 20 mm nkm wz. 38 FK (not modelled).
+    ammo: [], reloadS: 0, clipSize: 0, clipFireRpm: 0, mg: 'ckm_wz25', mgAmmo: 2000,
     armor: { hullFront: 10, hullSide: 8, hullRear: 8, turretFront: 10, turretSide: 8, turretRear: 8, top: 3 }, frontSlopeDeg: 30,
     crew: ['commander', 'driver'], color: 0x55593a,
   },

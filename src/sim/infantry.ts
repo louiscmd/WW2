@@ -50,6 +50,12 @@ export const WEAPONS: readonly WeaponSpec[] = [
   W('rkm_wz28', 'Browning wz. 28 (rkm)', PL, 'lmg', 'auto', '792_s_pl', 853, 600, 20, 140, 3.4, 1.5, 0.7, 3.2, 0.28, 55, 9.0, 1.11, 0),
   W('kb_ppanc_wz35', 'Karabin ppanc. wz. 35', PL, 'atRifle', 'bolt', '792_ds', 1275, 25, 4, 16, 4.0, 6.5, 1.0, 3.5, 0.08, 50, 9.5, 1.76, 0),
   W('ckm_wz30', 'ckm wz. 30', PL, 'mg', 'auto', '792_s_pl', 845, 600, 250, 750, 6.0, 0.6, 0.3, 1.0, 0.25, 50, 13.6, 1.22, 4),
+  // Tank machine guns. The ckm wz. 30 (Polish Browning M1917 copy) is the coaxial gun of the 7TP and the Polish Vickers E.
+  // The ckm wz. 25 is the Hotchkiss M1914 rebuilt for the 7.92 mm Mauser round: the ball-mounted gun of the 1939 TKS,
+  // gas-operated, air-cooled with the finned barrel, fed by metal strips (the strip size is not used by the tank, which
+  // only counts its rounds), about 450-500 rounds a minute, 23.6 kg, 1.27 m. Neither is carried by infantry here (no
+  // reserve); a crewed tripod ckm is a later step, so neither has a hand-held 3D model.
+  W('ckm_wz25', 'ckm wz. 25 (Hotchkiss)', PL, 'mg', 'auto', '792_s_pl', 840, 470, 30, 0, 4.0, 0.6, 0.3, 1.1, 0.25, 50, 23.6, 1.27, 4),
   W('km_wz33', 'KM wz. 33', PL, 'aircraftGun', 'auto', '792_s_pl', 845, 1100, 500, 0, 0, 0, 0, 0.25, 0.25, 50, 11, 1.2, 3),
   W('km_wz37', 'KM wz. 37 (flexible)', PL, 'aircraftGun', 'auto', '792_s_pl', 845, 1000, 91, 364, 3.0, 0, 0, 0.6, 0.6, 50, 9, 1.15, 3),
   // Germany

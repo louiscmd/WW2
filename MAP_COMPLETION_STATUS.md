@@ -154,6 +154,19 @@ re-checked:
 9. One Panzer III turret mesh has inward-facing faces.
 Also not finished: the kamienica, barracks, manor and station fixes; the TKS fix did not report back.
 
+Re-checked in the game on 29 Nov (verification pass and its fix pass):
+- 1: the kb ppanc wz. 35 and PzB 38 have models in first person and on AI soldiers. The ckm wz. 30 has no model on
+  purpose: no infantry carries it in the game (it is only the 7TP and Vickers E coaxial gun), so its model belongs to
+  the later crewed heavy MG step. The TKS now has its real gun, the ckm wz. 25 Hotchkiss (470 rounds a minute).
+  Anti-tank rifle views: eye further back (wz. 35 0.5 m, PzB 38 0.34 m), carried lower at the hip.
+- 2: checked with a running audio context: tank engine, vehicle engine started and stopped six times with I, and
+  engineStart called directly at 0-1200 m; no errors. (Tanks have no engine on/off key; only wheeled vehicles do.)
+- 3, 5, 6, 7: fixed and passed in the game. 9: the Panzer III is clean; the pz2c LOD1 hull has 24 back-face ray hits out
+  of 83,518 (0.03 %) from overlapping parts, nothing hollow; left as is.
+- Third-person tank camera now pulls in before walls, trunks and tree crowns.
+- Still open: 4 (frame cost); 8: pl_station_damaged and the intact pl_manor are used on no map (Bzura uses the damaged
+  manor, Railway Town the intact station), and Warsaw uses few building types (the Warsaw redesign step).
+
 ## Next small step (right after the current workflow and its push): friends' nicknames in multiplayer
 
 Nickname above every teammate in an online battle, visible at any distance (scaled, with the distance; pinned to the
