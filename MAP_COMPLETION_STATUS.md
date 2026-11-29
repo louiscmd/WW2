@@ -139,6 +139,21 @@ enterable building entered; AI watched attacking and defending each objective; o
 4. Battles 4-27 in historical order, each finished before the next starts.
 
 
+## Left open when the 29 Nov workflow stopped at the weekly usage cap
+
+Its final in-game check found 9 problems; a fix pass was running and may have fixed some of them, but was not
+re-checked:
+1. The anti-tank rifles (kb ppanc wz. 35, PzB) and the ckm wz. 30 have no authored 3D model.
+2. Engine sound start throws an audio timing error (src/core/audio.ts engineStart).
+3. After the player dies the camera sits inside his own body for about half a second.
+4. Frame cost above the project's budget on some maps (draw calls, triangles).
+5. Tanks get stopped dead by small sandbag piles.
+6. The German tank sight's reticle triangles are drawn too small to read.
+7. A minor iron-sight detail (alignment itself is exact).
+8. The intact station and the damaged manor are not used on any map; Warsaw uses few building types.
+9. One Panzer III turret mesh has inward-facing faces.
+Also not finished: the kamienica, barracks, manor and station fixes; the TKS fix did not report back.
+
 ## Next small step (right after the current workflow and its push): friends' nicknames in multiplayer
 
 Nickname above every teammate in an online battle, visible at any distance (scaled, with the distance; pinned to the
