@@ -1166,8 +1166,9 @@ def interior(b, sh):
     clock(b, F, -2.65, -SP_T / 2 - 0.2, yaw=0.0)
     B.bench(b, F, -CX + 0.19, -3.9, w=1.5, yaw=math.pi / 2)
     b.col('wood', F, -CX + 0.02, -CX + 0.36, -4.65, -3.15, 0.0, 0.46)
-    coat_rack(b, pl_c, 3.25, 4.55, 1.75, coats=2)
-    antlers(b, pl_c, 3.9, 2.45)
+    if DMG is None:                                         # looted from the damaged house
+        coat_rack(b, pl_c, 3.25, 4.55, 1.75, coats=2)
+        antlers(b, pl_c, 3.9, 2.45)
     B.table(b, F, CX - 0.24, -2.85, w=1.1, d=0.45, h=0.82, yaw=math.pi / 2)
     picture(b, pr_c, -2.85, 1.95, w=0.6, h=0.78)
     picture(b, s_h, 1.55, 2.0, w=0.55, h=0.7, kind='landscape')
@@ -1195,8 +1196,9 @@ def interior(b, sh):
     bookcase(b, F, IX0 + 0.21, -4.5, w=1.6, yaw=math.pi / 2, seed=13)
     desk(b, F, -WX - 0.42, -3.9, yaw=math.pi / 2)
     B.chair(b, F, -WX - 1.15, -3.9, yaw=-math.pi / 2)
-    armchair(b, F, -6.65, -SP_T / 2 - 0.48, yaw=0.3)
-    armchair(b, F, -4.55, -SP_T / 2 - 0.48, yaw=-0.3)
+    if DMG is None:                                         # the damaged house: carried off (and triangles for the damage)
+        armchair(b, F, -6.65, -SP_T / 2 - 0.48, yaw=0.3)
+        armchair(b, F, -4.55, -SP_T / 2 - 0.48, yaw=-0.3)
     sofa(b, F, IX0 + 0.375, -1.2, yaw=math.pi / 2, w=1.4, d=0.75)
     picture(b, e_l, 1.2, 2.0, w=0.6, h=0.8)
     picture(b, s_h, 9.4, 2.75, w=0.7, h=0.5, kind='landscape')
@@ -1225,7 +1227,8 @@ def interior(b, sh):
     sideboard(b, F, IX1 - 0.28, -1.2, yaw=-math.pi / 2, w=1.5)
     vitrine(b, F, WX + 0.24, -3.9, yaw=math.pi / 2)
     picture(b, s_h, -9.5, 2.05, w=0.95, h=0.7, kind='landscape')
-    picture(b, e_r, -1.2, 2.0, w=0.6, h=0.8)
+    if DMG is None:                                         # the east shell hole is here in the damaged variant
+        picture(b, e_r, -1.2, 2.0, w=0.6, h=0.8)
     picture(b, pr_w, 3.9, 2.55, w=0.5, h=0.6, kind='landscape')
     chandelier(b, 7.6, -2.8, CEIL)
     room_cornice(b, WX, IX1, IY0, -SP_T / 2, CEIL)
@@ -1373,7 +1376,7 @@ def damage_spec(seed=DAMAGE_SEED):
     and the front left corner (the study) brought down by a hit. The portico, hall, salon, dining room,
     kitchen, bedroom and the garden and service doors stay as they were and enterable."""
     D = B.Damage('medium', seed=seed, collapse=False, holes=0.4, roof=0.35, roof_size=1.25, glass=0.85, scorch=0.4,
-                 pocks=0.35, spalls=0.25, gutters=0.15, rubble=0, detail=0.3)
+                 pocks=0.35, spalls=0.25, gutters=0.15, rubble=0, detail=0.3, inside=False)
     # the collapsed corner is set here (not by shell()) so its rubble is piled by collapse_heaps(): the kit's
     # heap carries red clay roof tiles, this roof was of wooden shingles
     D.set_collapse(X0, Y0, 1.25, H + 0.4, 4.3, floor=0.0, inner=(IX0, IX1, IY0, IY1), out=(-0.7071, -0.7071), wall=WALL,
@@ -1392,6 +1395,58 @@ def collapse_heaps(b, D):
     B.heap(b, X0, Y0 + 3.9, 1.5, 0.7, 0.55, rng, yaw=math.pi / 2, half=True, wall=WALL, chunks=10, timber=2, tiles=0)
     B.heap(b, IX0 + 1.25, IY0 + 1.2, 1.25, 1.05, 0.55, rng, yaw=0.4, z0=0.005, skirt=-0.01, wall='bld_interior_plaster',
            chunks=14, timber=4, tiles=0, inside=True)
+    # plaster and brick knocked in by the hand-placed shell holes (SHELL_HOLES), clear of the furniture:
+    # study (front, beside the desk) and bedroom (back, past the nightstand)
+    for (x, y, yaw) in ((-4.5, IY0 + 0.32, 0.0), (-4.25, IY1 - 0.32, math.pi)):
+        B.heap(b, x, y, 0.45, 0.3, 0.16, rng, yaw=yaw, half=True, z0=0.005, skirt=-0.01, wall='bld_interior_plaster',
+               chunks=5, timber=0, tiles=0, col=None)
+
+
+# Shell holes placed by hand (the kit's random ones found no room between the close-set windows and their
+# shutters and ended up as slivers under the cornice): (u along the wall from its first corner, centre z,
+# w, h). Front: the study wall just outside the portico; back: the bedroom wall beside the terrace;
+# east end: the dining room between the window and the spine wall. The kit's inside spills are off
+# (they would land in the furniture); collapse_heaps() piles the fallen plaster where the floor is free.
+SHELL_HOLES = {
+    'front': [(-3.78 - X0, 2.1, 0.6, 0.8)],
+    'back': [(X1 + 3.75, 2.0, 0.66, 0.78)],
+    'right': [(-0.8 - Y0, 2.3, 0.8, 0.8)],
+}
+# one hole forced into the front upper slope (seen from the drive); the other slopes keep the kit's count
+ROOF_FORCE = {'front_upper': 1}
+_WALL_LIB = B.wall
+_SLOPE_LIB = B._damaged_slope
+
+
+def _wall_holes(b, p0, p1, t, z0, z1, *a, **k):
+    """building_lib.wall with the hand-placed shell holes of SHELL_HOLES on the outer walls (damaged only)."""
+    if k.get('damage') is not None and k.get('holes') is None and abs(t - T) < 1e-6 and z0 < -0.5:
+        key = (round(p0[0], 3), round(p0[1], 3), round(p1[0], 3), round(p1[1], 3))
+        side = {(X0, Y0, X1, Y0): 'front', (X1, Y0, X1, Y1): 'right', (X1, Y1, X0, Y1): 'back'}.get(key)
+        if side:
+            k['holes'] = list(SHELL_HOLES[side])
+    return _WALL_LIB(b, p0, p1, t, z0, z1, *a, **k)
+
+
+def _slope_forced(b, pts, vthick, flags, damage, mat, under, fascia):
+    """building_lib._damaged_slope with the number of roof holes of ROOF_FORCE on the named main slopes."""
+    D = B.Damage.of(damage)
+    n = B._newell(pts)
+    area = n.length / 2 if n.length > 0 else 0.0
+    key = None
+    if mat == ROOF and area > 30 and n.length > 1e-9:
+        nn = n.normalized()
+        if nn.z < 0:
+            nn = -nn
+        key = ('front' if nn.y < -0.3 else 'back' if nn.y > 0.3 else 'end') + ('_upper' if nn.z > 0.7 else '_lower')
+    if key in ROOF_FORCE:
+        keep = D.p['roof']
+        D.p['roof'] = ROOF_FORCE[key] * 40.0 / area * (1.0 + 1e-7)
+        try:
+            return _SLOPE_LIB(b, pts, vthick, flags, damage, mat, under, fascia)
+        finally:
+            D.p['roof'] = keep
+    return _SLOPE_LIB(b, pts, vthick, flags, damage, mat, under, fascia)
 
 
 _GUTTER_LIB = B._gutter_damaged      # the library's damaged gutter (replaced by a merged one while the damaged variant is built)
@@ -1622,6 +1677,8 @@ def build(damaged=False, seed=DAMAGE_SEED):
     b.uv_off = (b.uv_off[0], 0.8349)
     sp = spec()
     B._gutter_damaged = _gutter_damaged_merged if damaged else _GUTTER_LIB
+    B.wall = _wall_holes if damaged else _WALL_LIB
+    B._damaged_slope = _slope_forced if damaged else _SLOPE_LIB
     if damaged:
         Dm = damage_spec(seed)
         Dm.finished = True                 # shell() must not place the debris yet (see finish_damage)
@@ -1652,6 +1709,8 @@ def build(damaged=False, seed=DAMAGE_SEED):
     shingle_uvs(b)
     DMG = None
     B._gutter_damaged = _GUTTER_LIB
+    B.wall = _WALL_LIB
+    B._damaged_slope = _SLOPE_LIB
     return b, sh, rs
 
 
@@ -1694,6 +1753,9 @@ def previews(b, sh, outdir, only=None):
     S('closeup_corner_low', (X1 + 2.5, Y0 - 2.5, 0.9), (X1 - 0.5, Y0 + 0.5, 0.4), lens=28)
     S('closeup_collapse', (X0 - 5.5, Y0 - 7.0, 3.2), (X0 + 2.5, Y0 + 1.5, 2.2), lens=28)
     S('closeup_collapse_top', (X0 - 3.0, Y0 - 5.0, 9.0), (X0 + 3.0, Y0 + 2.5, 3.0), lens=28)
+    S('closeup_hole_front', (-1.6, Y0 - 4.2, 1.9), (-3.75, Y0, 2.2), lens=30)
+    S('closeup_hole_back', (-5.6, Y1 + 4.0, 1.9), (-3.75, Y1, 2.1), lens=30)
+    S('closeup_hole_east', (X1 + 4.2, -2.2, 1.9), (X1, -0.8, 2.3), lens=30)
     S('closeup_terrace_top', (2.5, Y1 + 3.5, 3.2), (0.0, Y1 + 0.8, 0.8), lens=26)
     S('section_front', (0, -60, h / 2), (0, 0, h / 2), ortho=fit(w + 1.0), clip=60 - 1.6, sun_shadow=False)
     S('section_side', (-60, 0, h / 2), (0, 0, h / 2), ortho=fit(d + 4), clip=60 - 1.0, sun_shadow=False)

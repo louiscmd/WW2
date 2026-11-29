@@ -154,6 +154,15 @@ Includes the battle debris step below, plus:
   (restrained, not gore), reactions to hits.
 - **Bullet holes in buildings and objects:** impact decals that match the material (plaster chips showing brick, wood
   splinters, metal sparks and dents, broken glass), staying on the walls.
+- **Heavy machine guns on both sides** (owner's reference: Polish ckm on a tripod): Polish ckm wz. 30 (Browning) and
+  ckm wz. 08 (Maxim), German MG 34 on the Lafette 34 tripod; crewed AI positions and usable by the player.
+- **Pick up enemy weapons** (and ammunition) from the fallen.
+- **Bodies stay for the whole battle** (no despawning).
+- **Bombers attacking infantry and anti-aircraft defence:** dive bombers (Ju 87) and bombers hitting positions in the
+  infantry battles, and AA guns to fight them (Polish 40 mm Bofors wz. 36, German 2 cm Flak 30), crewed or usable.
+- **Anti-tank soldier:** better textures for the anti-tank rifle (Polish kb ppanc wz. 35) and the anti-tank class, and
+  an anti-tank grenade for that class (period-correct: bundled grenades, the German geballte Ladung of stick-grenade
+  heads, and the Polish equivalent of bundled grenades).
 
 ## Later step: named soldiers, squads and command (owner, 29 Nov; NOT part of the running workflow)
 

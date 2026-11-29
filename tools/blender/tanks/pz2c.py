@@ -175,6 +175,13 @@ def hull(k):
     k.add(vent, 'paint')
     for x, y in ((-0.80, 1.6), (0.80, 1.6), (-0.80, -1.55), (0.80, -1.55)):
         T.lifting_eye(k, (x, y, ROOF + 0.01))
+    # Turret ring under the turret (1.0 m opening, race collar): hidden while the turret sits on it, but when an
+    # ammunition detonation throws the turret off the hull shows the dark opening instead of a solid roof plate
+    rz = ROOF + 0.01
+    k.add(lathe('turret_race', [(0, 0.565), (0.0016, 0.565), (0.0016, 0.5), (0, 0.5)], axis='Z', segs=32,
+                loc=(TUR.x, TUR.y, rz)), 'paint')
+    k.add(lathe('turret_well', [(0, 0.499), (0.0011, 0.499), (0.0011, 0)], axis='Z', segs=32, loc=(TUR.x, TUR.y, rz)), 'dark')
+    k.add(lathe('turret_well_l', [(0, 0.5), (0.0012, 0.5), (0.0012, 0)], axis='Z', segs=12, loc=(TUR.x, TUR.y, rz)), 'dark', lod=1)
 
     # Engine deck (Maybach HL 62 TR): two access hatches hinged at the front, fuel fillers, and the armoured air
     # outlet louvres across the rear of the deck

@@ -1049,8 +1049,14 @@ class Barracks:
             for yc in (-3.2, -1.2):
                 xc, L = (xa + xb) / 2, 5.2
                 if DM is not None:
-                    # the outer end of a trough over the broken floor is gone: shorten it to the sound floor
-                    while L > 1.6 and gone(X(xc + L / 2), yc, F.o.z, 1.3):
+                    # the outer end of a trough over the broken floor is gone: shorten it until its whole
+                    # footprint (with a margin for the floor's ragged 0.3 m break line) stands on sound floor,
+                    # so no pier hangs over the hole
+                    def over_hole(xc_, L_):
+                        n_ = int(L_ / 0.25) + 1
+                        return any(gone(X(xc_ - L_ / 2 - 0.2 + (L_ + 0.4) * i / n_), yc + dy, F.o.z, 0.75)
+                                   for i in range(n_ + 1) for dy in (-0.5, 0.0, 0.5))
+                    while L > 1.6 and over_hole(xc, L):
                         xc, L = xc - 0.25, L - 0.5
                     if L <= 1.6:
                         continue
@@ -1212,8 +1218,9 @@ def col_run(b, surface, x0, x1, y0, y1, z0, z1):
 
 def roof_colliders(b, R):
     """Colliders of the roof, replacing the library's bands (whose boxes stand up to 0.18 m proud of the tiles
-    at their outer edges): stepped bands 0.2 m high filling the attic, each inset so its top edge stays under
-    the tile surface; the eaves' overhang and the main cornice get thin boxes of their own, so a shot at the
+    at their outer edges): stepped bands 0.55 m high filling the attic, each inset so its top edge stays under
+    the tile surface. Each step is taller than the game's 0.5 m step-up, so a soldier cannot walk up the hip
+    roof like a stair (with 0.2 m bands he could); the eaves' overhang and the main cornice get thin boxes of their own, so a shot at the
     eaves from the street hits them instead of passing through to the wall below."""
     tp = math.tan(math.radians(PITCH))
     ex0, ex1, ey0, ey1 = X0 - OVER, X1 + OVER, Y0 - OVER, Y1 + OVER
@@ -1222,7 +1229,7 @@ def roof_colliders(b, R):
     cut = DM.collapse_rect() if (DM is not None and DM.c) else None
     z = L2
     while z < z_ridge - 0.05:
-        zt = min(z_ridge, z + 0.2)
+        zt = min(z_ridge, z + 0.55)
         ins = max(OVER, (zt - z_edge) / tp)
         box = (ex0 + ins, ex1 - ins, ey0 + ins, ey1 - ins)
         if box[1] - box[0] > 0.05 and box[3] - box[2] > 0.05:
@@ -1306,6 +1313,39 @@ def _gutter_damaged_merged(b, D, gutters, pa, pc, gr):
             pipe(start, rc)
 
 
+def _tess_loops_split(loops):
+    """building_lib.tess_loops, but each outer boundary loop is tessellated on its own with the holes that
+    lie inside it. Given several disjoint outer loops at once, tessellate_polygon can bridge them: in
+    pl_barracks_damaged the first floor's boards (the west wing, and the east wing with its ragged
+    collapse edge) got 61 m2 of extra triangles across the hall, z-fighting with the hall's concrete.
+    Installed in place of the library's while the damaged variant is built."""
+    def area(lp):
+        return sum(lp[k - 1][0] * lp[k][1] - lp[k][0] * lp[k - 1][1] for k in range(len(lp))) / 2
+
+    def inside(pt, lp):
+        x, y = pt
+        c = False
+        for k in range(len(lp)):
+            (x0, y0), (x1, y1) = lp[k - 1], lp[k]
+            if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+                c = not c
+        return c
+
+    outers = [lp for lp in loops if area(lp) > 0]
+    holes = [lp for lp in loops if area(lp) <= 0]
+    if len(outers) <= 1:
+        return _TESS_LOOPS_LIB(loops)
+    tris = []
+    for o in outers:
+        own = [h for h in holes if inside(((h[0][0] + h[1][0]) / 2 + 1e-4, (h[0][1] + h[1][1]) / 2 + 1e-4), o)
+               or inside(h[0], o)]
+        tris += _TESS_LOOPS_LIB([o] + own)
+    return tris
+
+
+_TESS_LOOPS_LIB = B.tess_loops
+
+
 def damage_spec():
     """Battle damage of pl_barracks_damaged (Warsaw, September 1939: the garrison blocks were shelled and
     bombed from the first week): shell holes in the brick walls (fewer than in a plastered house: 0.52 m of
@@ -1379,6 +1419,7 @@ def build(damaged=False):
         bounds = (-hx, hx, -hy, hy)
     DM = damage_spec() if damaged else None
     B._gutter_damaged = _gutter_damaged_merged if damaged else _GUTTER_LIB
+    B.tess_loops = _tess_loops_split if damaged else _TESS_LOOPS_LIB
     b = B.Building(ID + ('_damaged' if damaged else ''), seed=21)
     br = Barracks(b)
     n0 = {m: len(v) for m, v in b.polys.items()}

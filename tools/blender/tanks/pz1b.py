@@ -199,6 +199,14 @@ def coil_spring(name, p0, p1, r, wire, turns, segs=8, tube=4):
     return T._obj(name, bm)
 
 
+def grille_cap(k, centre, size, normal, along, depth=0.04):
+    """Cover strip over the stiffening bar across a wide louvre grille: the kit's bar sits a few millimetres below
+    the slat tops, so the slat ends crossing it read as a sawtooth; real grilles have a bolted strip here."""
+    c, nz, ay = V(centre), V(normal).normalized(), V(along).normalized()
+    ax = ay.cross(nz)
+    k.add(T.plate('grille_cap', rect(0.05, size[1] + 0.02), c + nz * (depth + 0.004), ax, ay, 0.014, bev=0.002), 'paint')
+
+
 def in_sweep(p):
     return math.hypot(p[0] - TUR.x, p[1] - TUR.y) < TSWEEP
 
@@ -282,6 +290,7 @@ def hull(k):
     f, w = face_frame(bot3[5], bot3[0], top3[5], off=0.003)
     rl = (top3[5] - bot3[5]).length
     T.louvre_grille(k, f.p(w / 2, rl * 0.52), (1.2, rl * 0.55), 5, normal=f.n, along=f.v, tilt=-35)
+    grille_cap(k, f.p(w / 2, rl * 0.52), (1.2, rl * 0.55), f.n, f.v)
 
     # Glacis: transmission access hatch hinged at the front, brake inspection covers, lifting eyes
     gf, gl = T.edge_frame(LOW[5], LOW[6], 0.0)
@@ -311,6 +320,7 @@ def hull(k):
     for x in (-0.38, 0.38):
         T.hatch(k, df, x, -1.18, 0.6, 0.55, hinge_side='bottom', lift=0.0, chamfer=0.03)
     T.louvre_grille(k, (0, -0.72, ROOF), (1.3, 0.2), 4, normal=(0, 0, 1), along=(0, 1, 0), tilt=40)
+    grille_cap(k, (0, -0.72, ROOF), (1.3, 0.2), (0, 0, 1), (0, 1, 0))
     for x, y in ((-0.74, -1.52), (0.74, -1.52), (-0.74, 1.05), (0.74, 1.05)):
         if not in_sweep((x, y)):
             T.lifting_eye(k, (x, y, ROOF))
@@ -560,7 +570,7 @@ def build():
     turret(k)
     gun(k)
     k.running_gear(dict(track_x=TX, track_w=0.28, pitch=0.09, thick=TT, horn=(0.03, 0.05), grouser=GR,
-                        wheels=wheels, wheel_w=0.07, wheel_gap=0.06, wheel_tyre=0.03, wheel_segs=16,
+                        wheels=wheels, wheel_w=0.07, wheel_gap=0.06, wheel_tyre=0.03, wheel_segs=24,
                         sprocket=SPR, sprocket_w=0.03, sprocket_gap=0.06, idler=IDL, idler_w=0.045, idler_gap=0.06,
                         rollers=rollers, roller_w=0.04, roller_gap=0.06, roller_tyre=0.015, sag=0.012))
     path = k.finish(lod1_ratio=1.0)

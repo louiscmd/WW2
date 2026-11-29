@@ -484,12 +484,13 @@ def closed_door(b, Fw, uc, z0, y_face, sgn, wd=1.2, hd=2.45, leaves=2):
     hw = wd / 2
     # (cheap: a landing door is seen from the stairs only) casing, one leaf slab, raised panels, a handle each
     b.ring(OAK, Fd, -hw - 0.09, hw + 0.09, z0, z0 + hd + 0.09, 0.09, -0.03, 0.0, wb=1e-4, inner=False, outer=True, back=False)
-    b.box(OAK, Fd, -hw, hw, -0.025, 0.0, z0, z0 + hd, skip='+y-z')
+    # (the leaf runs on under the casing: no see-through slit along the casing's inner edge)
+    b.box(OAK, Fd, -hw - 0.03, hw + 0.03, -0.025, 0.0, z0, z0 + hd + 0.03, skip='+y-z-x+x+z')
     for (a0, a1) in (((-hw, -0.003), (0.003, hw)) if leaves == 2 else ((-hw, hw),)):
         for (c0, c1) in ((z0 + 0.12, z0 + 0.95), (z0 + 1.1, z0 + hd - 0.12)):
             b.box(OAK, Fd, a0 + 0.1, a1 - 0.1, -0.04, -0.025, c0, c1, skip='+y-z')
     if leaves == 2:
-        b.fpoly('bld_brick_dark', Fd, [(-0.004, -0.027, z0), (0.004, -0.027, z0), (0.004, -0.027, z0 + hd), (-0.004, -0.027, z0 + hd)], (0, -1, 0))
+        b.fpoly(IRON, Fd, [(-0.004, -0.028, z0), (0.004, -0.028, z0), (0.004, -0.028, z0 + hd), (-0.004, -0.028, z0 + hd)], (0, -1, 0))
     for x in ((-0.07, 0.04) if leaves == 2 else (hw - 0.12,)):
         b.box(IRON, Fd, x, x + 0.03, -0.06, -0.025, z0 + 1.05, z0 + 1.18, skip='+y-z')
 
@@ -574,10 +575,11 @@ def flight(b, x0, x1, ys, sgn, n, rs, z0, solid=False, rail_x=None):
         d = p_end - p_start
         b.obox(OAK, (p_start + p_end) / 2, (d.length + 0.12, 0.06, 0.06), d.to_track_quat('X', 'Z').to_matrix())
         for k in range(1, n):
-            yc = ly0 + (k - 0.5) * GOING
             zt = z0 + k * rs
-            zr = z0 + rs + hr + (yc - (ly0 + GOING * 0.5)) * rs / GOING
-            baluster(b, F, xr, yc, zt, zr - 0.03)
+            for fr in (0.25, 0.75):          # two bars per tread (about 0.125 m apart, as on the landings)
+                yc = ly0 + (k - 1 + fr) * GOING
+                zr = z0 + rs + hr + (yc - (ly0 + GOING * 0.5)) * rs / GOING
+                baluster(b, F, xr, yc, zt, zr - 0.03)
             b.col('steel', F, xr - 0.04, xr + 0.04, ly0 + (k - 1) * GOING, ly0 + k * GOING, zt, zt + 0.95)
         # newel at the foot
         b.box(IRON, F, xr - 0.03, xr + 0.03, ly0 + 0.02, ly0 + 0.08, z0 + rs, z0 + rs + hr + 0.05)
@@ -657,7 +659,8 @@ def exterior(b):
             bowl = [(ye - gr * math.sin(a), zg + gr * math.cos(a)) for a in (math.pi * (0.5 + i / 6) for i in range(7))]
             for xe, sx in ((X0 + TS, -1), (X1 - TS, 1)):
                 for side in (1, -1):
-                    b.poly(ROOF, [(xe - side * sx * 0.002, y, z) for (y, z) in bowl], normal=(side * sx, 0, 0))
+                    # (outer plate faces out of the gutter end, inner plate faces back into the gutter)
+                    b.poly(ROOF, [(xe + side * sx * 0.002, y, z) for (y, z) in bowl], normal=(side * sx, 0, 0))
     E = R['wall_top']
     # ---- street wall: ground-floor part (shops, gateway, basement windows) and the upper part ----------------
     gf = []
@@ -669,7 +672,7 @@ def exterior(b):
         gf.append(O('door', uf(c - 0.65), uf(c + 0.65), 0.0, SHOP_TOP, frame_y=0.1, sill_mat=STONE))
     gf.append(O('gate', uf(-GATE_HW), uf(GATE_HW), 0.0, GATE_SPRING + GATE_HW, reveal=0.35, sill_mat=STONE))
     Ff = B.wall(b, (X0, Y0), (X1, Y0), TF, -0.6, ZSPLIT, gf, out=BASE, inn=INNER, caps=(False, False), top=False,
-                out_from=0.55, in_from=0.0, damage=DMG, holes=0)
+                out_from=0.55, in_from=0.0, damage=DMG, holes=[(uf(6.68), 1.8, 0.42, 0.42)])   # (anti-tank round on the pier by the draper's)
     up = []
     for a in AXES:
         hw = 0.65
@@ -684,7 +687,7 @@ def exterior(b):
         up.append(O('window', uf(a - 0.625), uf(a + 0.625), UP3[0], UP3[1], frame_y=0.12, axis=a, fl=3))
     # shell holes (damaged variant) on the plain piers between the windows, clear of the mouldings
     Fu = B.wall(b, (X0, Y0), (X1, Y0), TF, ZSPLIT, E, up, out=FACADE, inn=INNER, caps=(False, False), top=False, damage=DMG,
-                holes=[(uf(4.05), 10.05, 0.55, 0.5), (uf(6.75), 13.45, 0.5, 0.45)])
+                holes=[(uf(4.05), 10.05, 0.55, 0.5), (uf(6.75), 13.45, 0.5, 0.45), (uf(-4.05), 6.35, 0.6, 0.55)])
     # granite plinth in front of the street wall
     pops = [O(o.kind, o.u0, o.u1, o.zb, o.zt, reveal_mat=STONE, sill_mat=STONE) for o in gf if o.zb < 0.55]
     B.wall(b, (X0, Y0 - 0.05), (X1, Y0 - 0.05), 0.05, -0.6, 0.55, pops, out=STONE, inn=None, caps=(True, True), col=None, inner=False,
@@ -763,6 +766,7 @@ def exterior(b):
         zr = roof_top(cy) + (PARAPET if abs(cx) > 9 else 0.0)
         # damaged: the stack in the middle stands on the spine wall from the attic floor up (seen through holes)
         B.chimney(b, cx, cy, cw, cd, (L[4] if (DMG is not None and abs(cx) < 9) else zr - 0.6), R['z_ridge'] + 1.15)
+    Ff.up = Fu                                      # the upper wall (its z1 lets soot plumes rise over the windows)
     return R, Ff, Fb, gf, up, bk
 
 
@@ -821,7 +825,7 @@ def downpipe(b, px, ye, yw, zg, zpt, zlow, sy):
     while zz < zpt - 0.3:
         if zz > zlow:
             y_a, y_b = (yw - 0.1, yw + 0.06) if sy > 0 else (yw - 0.06, yw + 0.1)
-            b.box(IRON, b.F, px - 0.065, px + 0.065, y_a, y_b, zz, zz + 0.03, skip=('+y' if sy < 0 else '-y') + '-z+z')
+            b.box(IRON, b.F, px - 0.065, px + 0.065, y_a, y_b, zz, zz + 0.03, skip=('+y' if sy < 0 else '-y'))
         zz += 4.4
 
 
@@ -978,10 +982,10 @@ def street_facade(b, Ff, gf, up):
         u0, u1, zb, zt = o.u0, o.u1, o.zb, o.zt
         if o.kind == 'window':
             if fl == 3:
-                outside_only(b, Ff, B.window, u0, u1, zb, zt, t, style='cross', fy=0.12, surround=TRIM, double=False, bars=1, transom=0.28,
+                outside_only(b, Ff.up, B.window, u0, u1, zb, zt, t, style='cross', fy=0.12, surround=TRIM, double=False, bars=1, transom=0.28,
                              damage=DMG)
             else:
-                B.window(b, Ff, u0, u1, zb, zt, t, style='cross', fy=0.12, surround=TRIM, head=(TRIM if fl == 2 else None),
+                B.window(b, Ff.up, u0, u1, zb, zt, t, style='cross', fy=0.12, surround=TRIM, head=(TRIM if fl == 2 else None),
                          double=DMG is None, bars=1 if DMG is None else 0, transom=0.28, damage=DMG)
                 if DMG is None:
                     inner_front(b, Ff, u0, u1, zb, zt, t)
@@ -1564,7 +1568,7 @@ def build(damaged=False, variant='a'):
     if damaged:
         # heavy shelling: the upper street corner over the bakery came down to the second floor (its floor
         # stays, the rubble of the storey above lies on it and in the street); shell holes on the piers
-        DMG = B.Damage('heavy', seed=9, collapse=False, rubble=0, roof=0.15, roof_size=1.1, tiles=0.0, glass=0.28, pocks=0.02, inside=False, spalls=0.12,
+        DMG = B.Damage('heavy', seed=9, collapse=False, rubble=0, roof=0.15, roof_size=1.1, tiles=0.0, glass=0.42, pocks=0.0, inside=False, spalls=0.06,
                        detail=0.12, gutters=0.15)
         if os.environ.get('KAM_NOCOLLAPSE') is None:
             DMG.set_collapse(X0, Y0, float(os.environ.get('KAM_Z', L[2] + 0.9)), Z_WALL + 0.4, r=float(os.environ.get('KAM_R', 4.6)), floor=L[2], inner=(IX0, IX1, IY0, IY1), out=(0.0, -1.0), wall=FACADE,
@@ -1580,6 +1584,9 @@ def build(damaged=False, variant='a'):
         street_facade(b, Ff, gf, up)
     with Guard(b):
         yard_facade(b, Fb, bk)
+    if DMG is not None:
+        clip_soot(b, Ff, up)
+        clip_soot(b, Fb, bk)
     for xc in (-5.4, 5.4):
         yf = Y0 + 1.9
         if DMG is not None:
@@ -1598,18 +1605,51 @@ def build(damaged=False, variant='a'):
             # the masonry of the collapsed corner lies in the street against the bakery front: kept inside the
             # plot's frontage (x >= X0: the neighbour's house stands beyond the firewall) and clear of the
             # bakery door, so the shop stays enterable
-            B.heap(b, X0 + 1.95, Y0 - 0.02, 1.95, 1.75, 1.35, DMG.rng, yaw=math.pi, half=True, wall=FACADE, chunks=10, timber=1, tiles=2,
+            B.heap(b, X0 + 1.95, Y0 - 0.02, 1.95, 1.75, 1.35, DMG.rng, yaw=math.pi, half=True, wall=FACADE, chunks=8, timber=1, tiles=0,
                    col=None)
             # its colliders stop at the eave line, so the damaged kit keeps the intact one's footprint (maps swap
             # them on the same plot): the low toe of the heap further out is walked over
             for (y_out, zt) in ((0.9, 0.55), (0.55, 0.95), (0.25, 1.25)):
                 b.col('brick', b.F, X0 + 0.15, X0 + 3.6 - y_out * 0.9, Y0 - y_out, Y0, 0.0, zt)
             # bricks and lumps of plaster thrown further out into the street
-            B.scatter(b, X0 + 2.6, Y0 - 3.4, 2.3, 1.2, DMG.rng, n=12, kinds=('brick', 'brick', 'plaster'))
+            B.scatter(b, X0 + 2.6, Y0 - 3.4, 2.3, 1.2, DMG.rng, n=7, kinds=('brick', 'brick', 'plaster'))
             # inside, on the second floor in the corner under the break: what came down from the third
             B.heap(b, IX0 + 1.15, IY0 + 1.15, 1.05, 1.05, 0.5, DMG.rng, z0=L[2] + 0.005, skirt=-0.01, wall=FACADE, chunks=4, timber=1, tiles=0)
         DMG.finish(b)
     return b, R
+
+
+def clip_soot(b, F, ops):
+    """Soot plumes over burnt-out windows are decals a few cm in front of the wall: where a plume rose over
+    the opening of the storey above (a balcony door, a window) it hung in the air across that opening. Cuts
+    every plume of the wall (frame F) off below the sill of the next opening above it."""
+    pl = b.uvpolys.get('bld_soot', [])
+    out = []
+    for (pts, uvs) in pl:
+        loc = [((p - F.o).dot(F.ux), (p - F.o).dot(F.uy), p.z) for p in pts]
+        if not all(abs(q[1]) < 0.08 for q in loc):
+            out.append((pts, uvs))
+            continue
+        umin, umax = min(q[0] for q in loc), max(q[0] for q in loc)
+        zmin = min(q[2] for q in loc)
+        lims = [o.zb - 0.17 for o in ops if o.u0 - 0.3 < umax and umin < o.u1 + 0.3 and o.zb > zmin + 0.25]
+        if not lims:
+            out.append((pts, uvs))
+            continue
+        zl = min(lims)
+        P = list(zip(pts, uvs))
+        C = []
+        for i in range(len(P)):
+            (a, ua), (c, uc) = P[i - 1], P[i]
+            ina, inc = a.z <= zl, c.z <= zl
+            if ina != inc:
+                t = (zl - a.z) / (c.z - a.z)
+                C.append((a.lerp(c, t), (ua[0] + (uc[0] - ua[0]) * t, ua[1] + (uc[1] - ua[1]) * t)))
+            if inc:
+                C.append((c, uc))
+        if len(C) >= 3:
+            out.append(([q[0] for q in C], [q[1] for q in C]))
+    b.uvpolys['bld_soot'] = out
 
 
 def roof_solid(b, x, y):

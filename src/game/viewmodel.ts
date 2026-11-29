@@ -13,21 +13,29 @@ import { RiggedSoldier } from '../entities/riggedSoldier';
 import type { Soldier } from '../entities/soldier';
 
 /**
- * Eye to rear sight when aiming down the sights (metres), as on the real weapons: the cheek on the comb
- * of a rifle puts the eye about a third of a metre behind the tangent sight (behind the trigger hand);
- * the MG 34 butt is longer; the MP 38 is aimed with the folding stock in the shoulder; the wz. 28
- * aperture sits close to the eye (a peep sight); a pistol is held out in front of the face; a telescope
- * is looked through at its eye relief.
+ * Eye to rear sight when aiming down the sights (metres). The MG 34 butt is long; the MP 38 is aimed
+ * with the folding stock in the shoulder; the wz. 28 aperture sits close to the eye (a peep sight); a
+ * pistol is held out in front of the face; a telescope is looked through at its eye relief. Bolt-action
+ * rifles: with the cheek on the comb the real eye is about 34 cm behind the tangent sight, 6 cm behind
+ * the cocking piece, which then fills the bottom of a magnified view with the wing safety, bolt shroud
+ * and charger guide (what a real eye, focused on the front sight, sees only as a blur). As in other
+ * shooters the eye is put a few centimetres further forward, just past the cocking piece, so the
+ * receiver ring and the tangent sight frame the picture instead; the sight picture itself (notch,
+ * barleycorn, hood) is unchanged apart from the notch looking a little wider.
  */
 const EYE_RELIEF: Record<string, number> = { rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085 };
-const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.42 : spec.scoped ? 0.085 : 0.34);
+const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.38 : spec.scoped ? 0.085 : 0.22);
 /**
  * Field of view of the weapon camera when fully aimed (vertical, degrees). The eye focuses on the
  * sights: the weapon layer is drawn magnified (as every modern shooter does) so the notch and the front
- * blade are sharp and readable, while the true perspective of the sight picture is kept. The sights lie
- * on the view axis, so the screen centre (where the bullet goes) is the same in both layers.
+ * blade are sharp and readable, while the perspective of the sight picture is kept. The values put the
+ * rear notch at some 3-6 % of the screen height (35-65 px at 1080p: rifle notch 5.4 mm at 22 cm, MG 34
+ * 5.2 mm at 38 cm, MP 38 4.6 mm at 27 cm, pistol notches 3.8 mm at 38 cm) and the whole rear sight at
+ * about a sixth of the screen width (the wz. 28 aperture disc a little more), so the sight never fills
+ * the view. The sights lie on the view axis, so the screen centre (where the bullet goes) is the same
+ * in both layers.
  */
-const ADS_FOV: Record<string, number> = { rifle: 30, smg: 33, mg: 32, lmg: 40, pistol: 44 };
+const ADS_FOV: Record<string, number> = { rifle: 24, smg: 24, mg: 20, lmg: 38, pistol: 22 };
 const FORWARD = new Vector3(0, 0, -1);
 const IDENTITY = new Quaternion();
 
@@ -311,11 +319,12 @@ export class ViewModel {
     // Aimed: the weapon layer narrows to the sight field of view (never wider than the world view).
     const adsFov = this.model && !w.spec.scoped ? Math.min(fov, ADS_FOV[w.spec.category] ?? fov) : fov;
     this.camera.fov = lerp(fov, adsFov, ease);
-    // Aimed with a shouldered weapon, the comb of the stock and the cocking piece pass a few centimetres
-    // under the eye: the near plane moves out to 3 cm so they do not smear across the bottom of the view
-    // (the rear sight stays 13 cm or more away and is never clipped).
+    // Aimed with a shouldered weapon, the comb of the stock, the cocking piece and the charger guide pass
+    // a few centimetres under and beside the eye: the near plane moves out to 4 cm so they do not smear
+    // across the bottom of the view (where the receiver is cut, it is below the bottom edge of the
+    // magnified view; the rear sight stays 13 cm or more away and is never clipped).
     const shouldered = !!this.model && w.spec.category !== 'pistol' && !w.spec.scoped;
-    this.camera.near = shouldered ? 0.01 + 0.02 * this.aim : 0.01;
+    this.camera.near = shouldered ? 0.01 + 0.03 * ease : 0.01;
     this.camera.updateProjectionMatrix();
     this.scoped = !!w.spec.scoped && this.aim > 0.9 && s.weaponInHand;
     const speed = Math.hypot(s.vel.x, s.vel.z);
@@ -407,7 +416,9 @@ export class ViewModel {
         // Rifles have no pistol grip: aimed, the trigger hand takes the lower part of the wrist of the
         // stock (palm under it, as when the cheek is down on the comb), so its knuckles stay below the
         // cocking piece and out of the sight picture.
-        const drop = pistol ? 0.018 : w.spec.category === 'rifle' ? 0.03 : 0;
+        // The MP 38 and machine-gun pistol grips sit close under the receiver: aimed, the trigger hand
+        // also settles a little lower so the top of the hand stays under the receiver, out of the sights.
+        const drop = pistol ? 0.024 : w.spec.category === 'rifle' ? 0.045 : 0.02;
         const grip = this.gun.localToWorld(this.model.points.grip.clone().add(new Vector3(0, -drop * this.aim, 0)));
         const support = this.gun.localToWorld(pistol ? this.model.points.grip.clone().add(new Vector3(-0.03, -0.01 - 0.02 * this.aim, 0)) : this.model.points.support.clone());
         this.arms.fpReach(grip, support, this.gun.getWorldQuaternion(new Quaternion()), pistol);

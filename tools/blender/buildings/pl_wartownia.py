@@ -1205,7 +1205,9 @@ def build(damaged=False):
             breach_draw(b, F, hl)
             rng = B._rng(int(hl['u'] * 313) + 5)
             # thrown out: most of it inside (the shell came from outside), some fell back outside
-            concrete_debris(b, F, hl['u'], T + 0.15, T + 1.05, 0.7, 30, rng)
+            # (MG room: kept short of the ckm tripod, whose right rear leg stands 0.9 m from the wall)
+            reach = 0.75 if hl['side'] == 'right' else 1.05
+            concrete_debris(b, F, hl['u'], T + 0.12, T + reach, 0.62, 30, rng)
             concrete_debris(b, F, hl['u'], -0.25, -0.9, 0.55, 12, rng)
         DM.finish(b)
     return b, frames
@@ -1246,7 +1248,7 @@ def interior(b):
                              (mx0 + 0.45, 0.32, 0.0, 0.0)):
         crate(b, F0, cx, cy, 0.5, 0.32, 0.3, yaw=yw, z=zz, col=(zz == 0.0))
     b.col('wood', F0, IX1 - 1.2, IX1, 0.12, PMY - PT / 2, 0.0, 0.6)
-    stool(b, F0, 3.45, IY0 + 1.75)
+    stool(b, F0, 3.95, IY0 + 1.75)        # beside the gunner, clear of the tripod's rear legs
     # --- store (x 1.55..IX1, y 0.9..IY1): shelves with boxes, stacked ammunition crates, water barrel
     sy0 = PMY + PT / 2
     B.shelves(b, F0, 3.05, IY1 - 0.21, w=2.4, d=0.38, h=2.0, n=4, seed=9)

@@ -95,7 +95,9 @@ def spec(v):
         string=dict(mat=trim, levels=[1]),
         cornice=dict(mat=trim, proj=0.3),
         quoins=trim,
-        roof=dict(kind='gable', pitch=42.0, overhang=0.45, verge=0.3, mat='bld_roof_tiles',
+        # roof colliders: 'wood' (tiles, battens and rafters can be shot through, not 5 m of brick) in
+        # 0.2 m bands, so a band's outer corner stands at most ~0.1 m proud of the tile surface
+        roof=dict(kind='gable', pitch=42.0, overhang=0.45, verge=0.3, mat='bld_roof_tiles', col='wood', band=0.2,
                   downpipes=[(X0 + 0.22, Y0), (X1 - 0.22, Y0), (X0 + 0.22, Y1), (X1 - 0.22, Y1)]),
         openings=openings,
         gable_openings=dict(left=attic, right=attic),
@@ -132,16 +134,62 @@ def curtains(b, xc, w, y_in, sgn, z0, z1):
 
 
 def sack(b, x, y, h=0.62, r=0.24, yaw=0.0):
-    """Jute sack (flour, sugar, groats) standing open, rolled rim."""
-    pts = []
-    for i in range(6):
-        a = yaw + i * math.pi / 3
-        pts.append((x + math.cos(a) * r, y + math.sin(a) * r * 0.85))
-    b.prism('bld_textile', b.F, pts, 0.0, h, top=False)
-    inner = [(x + (px - x) * 0.82, y + (py - y) * 0.82) for (px, py) in pts]
-    b.prism('bld_textile', b.F, inner, h - 0.06, h + 0.02, top=False)
-    b.fpoly('bld_floor_boards', b.F, [(px, py, h - 0.05) for (px, py) in inner], (0, 0, 1))
-    b.col('wood', b.F, x - r, x + r, y - r * 0.85, y + r * 0.85, 0.0, h)
+    """Linen sack (flour, sugar, groats) standing open: bellied sides, a pinched shoulder and a turned-down
+    rim with the goods showing inside."""
+    n = 8
+    ang = [yaw + i * 2 * math.pi / n for i in range(n)]
+    # (radius factor, height factor): bulging belly, waist under the rolled-down rim, rim flaring out
+    rings = [(0.9, 0.0), (1.05, 0.22), (1.0, 0.62), (0.8, 0.86), (0.88, 0.92), (0.86, 1.0)]
+    pts = [[(x + math.cos(a) * r * f * (1.0 + 0.06 * math.sin(3 * a + x)), y + math.sin(a) * r * f * 0.88, h * zf)
+            for a in ang] for (f, zf) in rings]
+    for k in range(len(rings) - 1):
+        lo, hi = pts[k], pts[k + 1]
+        for i in range(n):
+            j = (i + 1) % n
+            b.fpoly('bld_textile', b.F, [lo[i], lo[j], hi[j], hi[i]])
+    top = [(px + (x - px) * 0.08, py + (y - py) * 0.08, h * 0.95) for (px, py, _z) in pts[-1]]
+    b.fpoly('bld_plaster_white', b.F, top, (0, 0, 1))
+    b.col('wood', b.F, x - r * 1.05, x + r * 1.05, y - r * 0.93, y + r * 0.93, 0.0, h)
+
+
+def stock(b, x, y, w, d=0.38, h=2.4, n=5, seed=1, kind='grocer'):
+    """Goods on a wall shelving unit (B.shelves(..., goods=False) at x, y, open side toward -y): rows of
+    packets, tins and glass jars on every shelf, as a stocked 1930s shop shelf looks."""
+    rng = B._rng(seed)
+    F = b.F
+    yf, yb = y - d / 2 + 0.04, y + d / 2 - 0.05
+    for k in range(1, n):
+        z = 0.1 + (h - 0.15) * k / n + 0.025
+        zcap = (h - 0.15) / n - 0.06          # clear height to the next shelf
+        xx = x - w / 2 + 0.06
+        # one kind of goods per shelf run, as a shop sorts them
+        run = ('jars', 'tins', 'packets', 'packets')[int(rng.random() * 4)] if kind != 'bakery' else 'loaves'
+        while xx < x + w / 2 - 0.12:
+            if rng.random() < 0.08:                      # an empty place on the shelf
+                xx += 0.12
+                continue
+            if run == 'jars':
+                rr = 0.05
+                hh = min(zcap, 0.16 + 0.05 * rng.random())
+                b.cyl('glass', (xx + rr, y - 0.03, z), (xx + rr, y - 0.03, z + hh), rr, segs=6, caps=(False, True))
+                b.cyl('bld_roof_tin', (xx + rr, y - 0.03, z + hh), (xx + rr, y - 0.03, z + hh + 0.02), rr * 0.8, segs=6, caps=(False, True))
+                xx += 2 * rr + 0.025
+            elif run == 'tins':
+                rr = 0.045
+                hh = min(zcap, 0.11 + 0.04 * rng.random())
+                for zz in ((z, z + hh),) if rng.random() < 0.5 or 2 * hh > zcap else ((z, z + hh), (z + hh, z + 2 * hh)):
+                    b.cyl('bld_roof_tin', (xx + rr, y - 0.05, zz[0]), (xx + rr, y - 0.05, zz[1]), rr, segs=6, caps=(False, True))
+                xx += 2 * rr + 0.02
+            elif run == 'loaves':
+                lw = 0.26
+                b.box('bld_door', F, xx, xx + lw, yf + 0.03, yb - 0.05, z, z + 0.1, skip='-z+y')
+                xx += lw + 0.03
+            else:
+                pw = 0.08 + 0.1 * rng.random()
+                ph = min(zcap, 0.14 + 0.14 * rng.random())
+                m = ('bld_textile', 'bld_window_frame', 'bld_wood_paint', 'bld_door')[int(rng.random() * 4)]
+                b.box(m, F, xx, xx + pw, yf, yb, z, z + ph, skip='-z+y')
+                xx += pw + 0.012
 
 
 def barrel(b, x, y, h=0.82, r=0.29):
@@ -207,8 +255,11 @@ def interior(b, sh, v):
         # counter with room behind it (0.9 m to the shelves) and a way round its right end to the back-room door
         B.counter(b, b.F, 0.2, -1.27, w=2.8, d=0.62)
         counter_goods(b, -0.75, -1.3, 0.95, v['kind'])
-        B.shelves(b, b.F, -1.05, P2Y - 0.075 - 0.2, w=1.95, d=0.38, seed=3)
-        B.shelves(b, b.F, 2.3, P2Y - 0.075 - 0.2, w=1.9, d=0.38, seed=4)
+        ys = P2Y - 0.075 - 0.2
+        B.shelves(b, b.F, -1.05, ys, w=1.95, d=0.38, goods=False)
+        B.shelves(b, b.F, 2.3, ys, w=1.9, d=0.38, goods=False)
+        stock(b, -1.05, ys, 1.95, seed=3, kind=v['kind'])
+        stock(b, 2.3, ys, 1.9, seed=4, kind=v['kind'])
         if v['kind'] == 'grocer':
             # sacks of flour, sugar and groats along the hall wall, a herring and a pickle barrel by the right wall
             sack(b, -1.83, -3.2, yaw=0.3)
@@ -257,7 +308,8 @@ def interior(b, sh, v):
         B.wardrobe(b, F1, IX1 - 0.3, 2.3, yaw=-math.pi / 2)
     if Dm is None or not Dm.c:          # in the damaged house the fallen corner's rubble lies here
         B.chair(b, F1, 3.1, 3.4, yaw=2.6)
-    if not gone(1.6, 2.4, c2):
+    # (the pendant only where the whole ceiling round it is still there)
+    if not any(gone(1.6 + dx, 2.4 + dy, c2 - 0.1) for dx in (-0.8, 0.0, 0.8) for dy in (-0.8, 0.0, 0.8)):
         lamp(b, 1.6, 2.4, c2, drop=0.7)
     for c in AXES[1:]:
         if not gone(c + 0.7, IY1 - 0.1, z1 + 2.6):
@@ -272,8 +324,14 @@ def chimneys(b, sh):
     for (cx, cy, cw, cd) in CHIMNEYS:
         if Dm is not None and Dm.c and (Dm.roof_gone(cx, cy) or Dm.z_break(cx, cy) < R['z_ridge'] + 1.0):
             continue
+        z0 = sh['z_wall']
+        if Dm is not None and Dm.c and any(Dm.in_collapse(cx + sx * cw / 2, cy + sy * cd / 2, z0 + 0.05)
+                                           for sx in (-1, 1) for sy in (-1, 1)):
+            # the attic floor under it has come down with the corner: the stack (built up from the wall
+            # below) stands free from the first-floor floor
+            z0 = sh['levels'][1]
         zr = R['top_at'](min(cy - R['eave_y'][0], R['eave_y'][1] - cy))
-        B.chimney(b, cx, cy, cw, cd, sh['z_wall'], max(R['z_ridge'] + 0.6, zr + 0.9))
+        B.chimney(b, cx, cy, cw, cd, z0, max(R['z_ridge'] + 0.6, zr + 0.9))
 
 
 def exterior(b, sh, v):
@@ -346,7 +404,7 @@ if __name__ == '__main__':
     if '--no-export' in argv:
         B.build_meshes(b)
     else:
-        B.export(b, path=out_path, budget=20000 if damaged else 8000)
+        B.export(b, path=out_path, budget=20000 if damaged else 12000)
     if '--preview' in argv:
         out = argv[argv.index('--preview') + 1]
         only = set(argv[argv.index('--only') + 1].split(',')) if '--only' in argv else None

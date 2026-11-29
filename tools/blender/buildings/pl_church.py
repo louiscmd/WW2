@@ -95,15 +95,17 @@ DM = None                                     # B.Damage of the variant being bu
 # The kit keeps the whole hole (with the knocked-off ring outside and the wider scabbing inside, about 1.95 x
 # the hole) 0.12 m clear of every opening, so the narrow piers between the nave windows only take small holes.
 HOLES = {
-    'nave_S': [(11.5, 4.7, 0.44, 0.44), (19.35, 4.3, 0.5, 0.46)],
-    'nave_N': [(14.4, 5.2, 0.5, 0.48)],
+    # (the low ones, centre below DADO, are breaches under a window: chest high firing holes into the aisle)
+    'nave_S': [(11.5, 4.7, 0.44, 0.44), (19.35, 4.3, 0.5, 0.46), (17.9, 1.4, 0.8, 0.56)],
+    'nave_N': [(14.52, 5.2, 0.46, 0.46), (17.9, 1.38, 0.76, 0.54)],
     'nave_W': [(1.55, 3.0, 0.82, 0.72), (10.3, 2.75, 0.7, 0.62)],
     'nave_E': [(1.0, 5.2, 0.62, 0.56)],
     'tower_front': [(1.45, 8.8, 0.6, 0.56), (3.0, 12.95, 0.5, 0.46)],
     'tower_south': [(4.1, 9.0, 0.8, 0.7)],
     'tower_north': [(1.15, 9.3, 0.85, 0.74)],
 }
-SPIRE_BREAK = 25.4                            # the spire was shot off above this height (z)
+LOW_TOP = 2.12                                # top of the dado-coloured column round a low breach (windows from 2.4)
+SPIRE_BREAK = 25.4                           # the spire was shot off above this height (z)
 
 
 def roofz(hw, zc, pitch=PITCH, ov=OV, cpr=CPR, rth=RTH):
@@ -323,7 +325,46 @@ class Wall:
         return self
 
     def part_dado(self, ua, ub, z0, z1, zd, **kw):
-        """Two parts split at the dado height zd: darker plaster (lamperia) below on the inner face."""
+        """Two parts split at the dado height zd: darker plaster (lamperia) below on the inner face.
+        Damaged variant: a shell hole whose centre lies below zd (a low breach under a window) cannot sit in either
+        part, so its stretch of wall is built as its own column: a dado-coloured part from z0 up to just above the
+        hole (LOW_TOP) that takes the hole, and the upper part above it."""
+        holes = kw.get('holes')
+        low = sorted(h for h in (holes or []) if DM is not None and h[1] < zd and ua < h[0] < ub)
+        if low:
+            caps = kw.pop('caps', (False, False))
+            top = kw.pop('top', False)
+            inn = kw.pop('inn', INN)
+            kw.pop('holes', None)
+            rest = [h for h in holes if h not in low]
+            klo = dict(kw)                                # lower parts keep out_from / in_from
+            kup = dict(kw)
+            kup.pop('out_from', None)
+            kup.pop('in_from', None)
+            gry = GRY if inn == INN else inn
+            cols = []
+            for h in low:
+                hw = 0.975 * h[2] + 0.35                  # the hole, its scabbing inside and the kit's edge margin
+                cols.append((h[0] - hw, h[0] + hw, h))
+            cur = ua
+            pieces = []
+            for (a, c, h) in cols:
+                if a - cur > 0.05:
+                    pieces.append((cur, a, None))
+                pieces.append((a, c, h))
+                cur = c
+            if ub - cur > 0.05:
+                pieces.append((cur, ub, None))
+            for k, (a, c, h) in enumerate(pieces):
+                cp = (caps[0] if k == 0 else False, caps[1] if k == len(pieces) - 1 else False)
+                if h is None:
+                    self.part(a, c, z0, zd, inn=gry, top=False, caps=cp, **klo)
+                    self.part(a, c, zd, LOW_TOP, inn=inn, top=False, caps=cp, **kup)
+                else:
+                    self.part(a, c, z0, LOW_TOP, inn=gry, top=False, caps=cp, holes=[h], **klo)
+                    self.b.cover(self.F, h[0], self.t + 0.55, 0.0)      # firing position at the breach
+            self.part(ua, ub, LOW_TOP, z1, inn=inn, top=top, caps=caps, holes=rest, **kup)
+            return self
         top = kw.pop('top', False)
         inn = kw.pop('inn', INN)
         holes = kw.pop('holes', None)

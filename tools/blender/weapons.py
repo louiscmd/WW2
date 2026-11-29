@@ -262,9 +262,44 @@ def scope(metal, x0, x1, z, r=0.013):
     turret = W.cyl('turret', 0.0095, 0.016, ((x0 + x1) / 2 - 0.01, 0, z + r + 0.006), axis='Z', segs=18)
     metal.append(turret)
     metal.append(W.cyl('turret_side', 0.008, 0.014, ((x0 + x1) / 2 - 0.01, -(r + 0.006), z), axis='Y', segs=16))
-    for k, x in enumerate((x0 + 0.075, x1 - 0.085)):
-        metal.append(W.box(f'mount{k}', (0.018, 0.020, z - 0.012), (x, 0, (z - 0.012) / 2 + 0.006), bevel=0.002))
-        metal.append(W.cyl(f'ring{k}', r + 0.0025, 0.014, (x, 0, z), segs=24))
+    # German claw mount (Klauenmontage, the commercial sniper mount of 1939): the rear base on the rear
+    # bridge (clear of the turned-down bolt handle) with its release lever, the front base on the
+    # receiver ring; each scope ring stands on a waisted stem with claws hooked into its base.
+    claw_mount(metal, 'rear', 0.449, 0.0150, z, r, lever=True)
+    claw_mount(metal, 'front', x1 - 0.087, 0.0172, z, r)
+
+
+def claw_mount(metal, name, x, rr, z, r, lever=False):
+    """One claw mount at x: saddle base on a receiver of radius rr, stem and split ring round the scope
+    tube (radius r, axis at height z) with its clamping lugs and screw."""
+    zt = rr + 0.0048  # top of the base
+    L = 0.018
+    # Base: a saddle hugging the receiver, flat on top, with chamfered sides (profile across the bore)
+    base = prism(f'{name}_base', [(-0.0085, rr - 0.002), (0.0085, rr - 0.002), (0.0090, zt - 0.0012), (0.0078, zt), (-0.0078, zt), (-0.0090, zt - 0.0012)], x - L / 2, x + L / 2, 'X', bevel=0.0006)
+    metal.append(base)
+    # Claws: hooks at the front and rear foot of the stem, gripping the ends of the base
+    zr = z - r - 0.0016  # bottom of the ring
+    for s in (-1, 1):
+        hook = [(x + s * 0.0042, zt), (x + s * L / 2, zt), (x + s * L / 2, zt - 0.0030), (x + s * (L / 2 + 0.0016), zt - 0.0030),
+                (x + s * (L / 2 + 0.0016), zt + 0.0018), (x + s * 0.0042, zt + 0.0030)]
+        if s < 0:
+            hook = hook[::-1]
+        metal.append(prism(f'{name}_claw{s}', hook, -0.0052, 0.0052, 'Y', bevel=0.0003))
+    # Stem: waisted post from the foot up into the ring
+    stem = [(-0.0060, zt), (0.0060, zt), (0.0060, zt + 0.0040), (0.0040, zt + 0.0090), (0.0040, zr - 0.004), (0.0058, zr + 0.002), (-0.0058, zr + 0.002), (-0.0040, zr - 0.004), (-0.0040, zt + 0.0090), (-0.0060, zt + 0.0040)]
+    metal.append(prism(f'{name}_stem', stem, x - 0.0055, x + 0.0055, 'X', bevel=0.0005))
+    # Split ring round the tube, with the clamping lugs on the right and their screw
+    ring = W.lathe(f'{name}_ring', [(x - 0.006, r - 0.0002), (x - 0.006, r + 0.0018), (x - 0.005, r + 0.0026), (x + 0.005, r + 0.0026), (x + 0.006, r + 0.0018), (x + 0.006, r - 0.0002), (x - 0.006, r - 0.0002)], segs=32, closed=False)
+    ring.location.z = z
+    metal.append(ring)
+    for s in (-1, 1):
+        metal.append(W.box(f'{name}_lug{s}', (0.010, 0.0060, 0.0030), (x, -(r + 0.0045), z + s * 0.0022), bevel=0.0006))
+    metal.append(W.cyl(f'{name}_screw', 0.0017, 0.0110, (x, -(r + 0.0045), z), axis='Z', segs=12))
+    if lever:
+        # Release lever on the left of the rear base: pivot, arm forward and the chequered thumb button
+        metal.append(W.cyl(f'{name}_pivot', 0.0022, 0.0030, (x - 0.004, 0.0092, zt - 0.0030), axis='Y', segs=12))
+        metal.append(W.box(f'{name}_lever', (0.022, 0.0020, 0.0034), (x + 0.006, 0.0095, zt - 0.0030), bevel=0.0006))
+        metal.append(W.cyl(f'{name}_button', 0.0034, 0.0030, (x + 0.016, 0.0104, zt - 0.0030), axis='Y', segs=14, bevel=0.0004))
 
 
 def mauser(name='kar98k', polish=False, long=False, scoped=False):
@@ -288,11 +323,14 @@ def mauser(name='kar98k', polish=False, long=False, scoped=False):
     wood.append(hg)
     # Barrel (stepped profile) and receiver
     metal.append(W.lathe('barrel', [(0.595, 0), (0.595, 0.0150), (0.625, 0.0150), (0.632, 0.0133), (0.700, 0.0126), (0.820, 0.0116),
-                                    (0.960, 0.0106), (1.060, 0.0099), (1.106, 0.0095), (1.110, 0.0088), (1.110, 0)], segs=28))
+                                    (0.960, 0.0106), (1.060, 0.0099), (1.106, 0.0095), (1.110, 0.0088), (1.110, 0)], segs=40))
     metal.append(W.cyl('bore', 0.0040, 0.004, (1.1105, 0, 0), segs=16))
     metal.append(W.lathe('receiver', [(0.418, 0), (0.418, 0.0152), (0.448, 0.0158), (0.452, 0.0148), (0.552, 0.0148),
-                                      (0.556, 0.0176), (0.596, 0.0176), (0.598, 0)], segs=28))
-    metal.append(W.box('clip_guide', (0.012, 0.022, 0.006), (0.433, 0, 0.016), bevel=0.0008))
+                                      (0.556, 0.0176), (0.596, 0.0176), (0.598, 0)], segs=44))
+    # Charger (stripper-clip) guide on the rear bridge: two cheeks with the clip slot between them,
+    # the slot open to the rear, as seen past the cocking piece in the aimed view.
+    metal.append(prism('clip_guide', [(-0.0110, 0.0120), (0.0110, 0.0120), (0.0110, 0.0172), (0.0098, 0.0190), (0.0052, 0.0190), (0.0048, 0.0150),
+                                      (-0.0048, 0.0150), (-0.0052, 0.0190), (-0.0098, 0.0190), (-0.0110, 0.0172)], 0.427, 0.439, 'X', bevel=0.0005))
     # Barrel bands, nose cap with bayonet lug, cleaning rod
     band = [(0.790, 0.017, -0.034, 0.034), (0.796, 0.0175, -0.0345, 0.0345), (0.812, 0.0175, -0.0345, 0.0345), (0.818, 0.017, -0.034, 0.034)]
     metal.append(W.loft('band_lower', band, ring=24, power=2.4))
@@ -317,11 +355,13 @@ def mauser(name='kar98k', polish=False, long=False, scoped=False):
     # Bolt: body, cocking piece with safety, turned-down handle with the knurled ball
     bolt = [
         W.cyl('bolt_body', 0.0092, 0.115, (0.470, 0, 0.0035), segs=20),
-        W.lathe('shroud', [(0.360, 0), (0.360, 0.0080), (0.372, 0.0112), (0.418, 0.0112), (0.420, 0)], segs=22),
+        W.lathe('shroud', [(0.360, 0), (0.360, 0.0080), (0.372, 0.0112), (0.418, 0.0112), (0.420, 0)], segs=36),
         # Wing safety on the cocking piece, in the fire position: the flag turned flat to the left
         # (turned up it would block the sight line, which is how the "safe" position is recognised).
         W.cyl('safety_hub', 0.0042, 0.010, (0.385, 0, 0.0100), segs=14),
-        W.box('safety', (0.010, 0.016, 0.0030), (0.385, 0.0105, 0.0105), bevel=0.0008),
+        # Flag: a flat lever with a rounded, dished thumb piece (profile in x-y, 3 mm thick)
+        prism('safety', [(0.3805, 0.0030), (0.3895, 0.0030), (0.3895, 0.0150)] + [(0.385 + 0.0045 * math.cos(math.radians(a)), 0.0150 + 0.0045 * math.sin(math.radians(a))) for a in range(15, 180, 15)] + [(0.3805, 0.0150)],
+              0.0092, 0.0120, 'Z', bevel=0.0006),
     ]
     # The Kar98k handle leaves the bolt to the right and is bent down along the stock.
     bolt.append(W.rod('bolt_root', (0.430, -0.004, 0.006), (0.430, -0.030, 0.002), 0.0052))
@@ -405,7 +445,11 @@ def mg34():
     metal.append(W.loft('buttplate', [(-0.004, 0.012, -0.112, 0.038), (0.003, 0.0125, -0.113, 0.041)], ring=24, power=2.6))
     # Receiver, feed cover and feed tray (the belt runs left to right across the top)
     metal.append(W.lathe('receiver', [(0.262, 0), (0.262, 0.020), (0.270, 0.0235), (0.555, 0.0235), (0.562, 0.021), (0.562, 0)], segs=28))
-    metal.append(W.box('feed_cover', (0.140, 0.052, 0.022), (0.485, 0, 0.026), bevel=0.004))
+    # Feed cover: pressed steel with a crowned top and rolled edges (seen from behind it frames the
+    # bottom of the sight picture), a raised stiffening rib along the middle.
+    crown = [(-0.0260, 0.0150), (0.0260, 0.0150), (0.0260, 0.0295)] + [(0.0260 * math.cos(math.radians(a)) * (1.0 if a < 90 else 1.0), 0.0295 + 0.0072 * math.sin(math.radians(a))) for a in range(15, 180, 15)] + [(-0.0260, 0.0295)]
+    metal.append(prism('feed_cover', crown, 0.415, 0.555, 'X', bevel=0.0012))
+    metal.append(prism('cover_rib', [(-0.0045, 0.0350), (0.0045, 0.0350), (0.0035, 0.0378), (-0.0035, 0.0378)], 0.422, 0.548, 'X', bevel=0.0005))
     metal.append(W.box('cover_hinge', (0.016, 0.040, 0.012), (0.412, 0, 0.026), bevel=0.003))
     metal.append(W.box('feed_tray', (0.085, 0.112, 0.012), (0.492, 0, 0.010), bevel=0.002))
     metal.append(W.box('cover_latch', (0.010, 0.030, 0.012), (0.553, 0, 0.034), bevel=0.002))

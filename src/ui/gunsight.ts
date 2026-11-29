@@ -169,8 +169,9 @@ function germanGraticule(
   const strich = ((2 * Math.PI) / 6400) * pxPerRad;
   // At true angular scale the 4-Strich aiming triangle is only ~5 px tall on a laptop screen. The pattern
   // keeps its proportions (side triangles every 4 units, half the size of the centre one) but its unit grows
-  // to a minimum so the main triangle is at least 3.5 % of the field radius tall.
-  const unit = Math.max(strich, (0.035 * R) / 4);
+  // to a minimum so the main triangle is at least 7 % of the field radius tall (the side row then spans about
+  // 40 % of the field, as in photographs of the T.Z.F. graticule).
+  const unit = Math.max(strich, (0.07 * R) / 4);
   const tri = (x: number, h: number, w: number): void => {
     g.beginPath();
     g.moveTo(x, cy);
