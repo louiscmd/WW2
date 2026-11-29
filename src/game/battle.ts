@@ -29,6 +29,7 @@ import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
 import { buildBzura, buildCountryside, buildKock, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps/index';
 import { World } from '../world/world';
+import { knockBuildingDebris } from '../world/buildingDamage';
 import { SupplyCrate } from '../entities/crate';
 import { NetSync } from './netSync';
 import type { Room } from '../online/room';
@@ -203,6 +204,7 @@ export class Battle implements BattleContext {
     if (!this.netClient) {
       this.populate();
       this.populateVehicles();
+      this.stockBikes();
     }
     this.events = new EventDirector(this.netClient ? [] : [...(scenario.baseEvents === false ? [] : eventsFor(this)), ...(scenario.extraEvents ?? [])]);
     const up = new Vector3(0, 0.4, 0);
@@ -240,6 +242,8 @@ export class Battle implements BattleContext {
     if (this.simDepth === 0) this.net?.onBoom(point, explosiveKg);
     this.effects.explosion(point, explosiveKg);
     audio.explosion(point, explosiveKg);
+    // roof tiles, bricks and plaster knocked off nearby houses
+    knockBuildingDebris(this.world, this.debris.rubble, this.effects, point, explosiveKg);
     for (const c of [...this.combatants()]) {
       if (!c.alive && c.kind !== 'tank') continue;
       if (c.center.distanceTo(point) < 60 && this.ownsDamage(c)) c.onBlast(point, explosiveKg, source, this);
@@ -794,6 +798,51 @@ export class Battle implements BattleContext {
   // Wheeled vehicles
   // ------------------------------------------------------------------------------------------
   /** Nearest spot near (x, z) where a vehicle of this size fits. */
+  private bikeCheckT = 10;
+
+  /**
+   * Time to fun: every spawn point keeps two motorcycles ready (a fast solo machine and a sidecar
+   * combination of its side), facing the front, so a player can spawn, jump on and ride to the fight.
+   * A bike taken or wrecked is replaced within 10 seconds. Deliberately generous, not a historical
+   * allocation (the owner's choice).
+   */
+  private stockBikes(): void {
+    const bikes = this.vehicles.filter((v) => v.alive && v.spec.kind === 'motorcycle');
+    if (bikes.length > this.spawns.length * 2 + 12) return;
+    const front = this.scenario.zones[0];
+    for (const s of this.spawns) {
+      if (s.def.kind === 'airfield') continue;
+      const f = s.def.faction;
+      const ready = bikes.filter((v) => v.faction === f && !v.seats.some((x) => x) && Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) < 30).length;
+      if (ready >= 2) continue;
+      const ids = f === Faction.Poland ? ['sokol600', 'sokol1000'] : ['dkwnz350', 'bmwr12'];
+      const to = front ? { x: front.x - s.pos.x, z: front.z - s.pos.z } : { x: 1, z: 0 };
+      const yaw = Math.atan2(-to.x, -to.z);
+      for (let i = ready; i < 2; i++) {
+        const p = this.bikeSpot(s.pos.x, s.pos.z, i);
+        if (p) bikes.push(this.spawnVehicle(f, ids[i % 2], p.x, p.z, yaw));
+      }
+    }
+  }
+
+  /** Open ground 6-14 m from a spawn: walkable, not in a building, clear of colliders and other vehicles. */
+  private bikeSpot(x: number, z: number, n: number): { x: number; z: number } | null {
+    const w = this.world;
+    for (let r = 6; r <= 14; r += 2) {
+      for (let k = 0; k < 12; k++) {
+        const a = ((k + n * 6) / 12) * Math.PI * 2 + r * 0.3;
+        const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+        if (w.nav && !w.nav.isFree(px, pz)) continue;
+        if (w.insideBuilding(px, pz, 1.5) || w.heightAt(px, pz) < w.terrain.waterLevel + 0.3) continue;
+        const g = w.col.heightAt(px, pz);
+        if (w.col.overlapsFootprint(px, pz, 0.6, 1.3, a, g + 0.3, g + 1.4, true)) continue;
+        if (this.vehicles.some((v) => v.alive && Math.hypot(v.pos.x - px, v.pos.z - pz) < 3.5)) continue;
+        return { x: px, z: pz };
+      }
+    }
+    return null;
+  }
+
   private vehicleSpot(x: number, z: number, w: number, l: number, yaw: number): { x: number; z: number } {
     const col = this.world.col;
     for (let r = 0; r < 40; r += 3) {
@@ -1204,6 +1253,11 @@ export class Battle implements BattleContext {
   // ------------------------------------------------------------------------------------------
   update(dt: number): void {
     this.time += dt;
+    this.bikeCheckT -= dt;
+    if (this.bikeCheckT <= 0 && !this.netClient) {
+      this.bikeCheckT = 10;
+      this.stockBikes();
+    }
     this.hitMarker = Math.max(0, this.hitMarker - dt);
     const sc = this.scenario;
 

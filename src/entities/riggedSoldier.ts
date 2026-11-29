@@ -15,7 +15,9 @@ import type { SoldierLook } from '../core/settings';
 import { Faction } from '../sim/ballistics';
 import { FACES, HEADGEAR, pickIndex, UNIFORMS } from '../sim/uniforms';
 import { PALETTE } from '../world/assets';
+import type { CollisionWorld } from '../world/collision';
 import { soldierAsset, weaponModel, WeaponModel } from '../world/models';
+import { DeathHit, Ragdoll } from './ragdoll';
 
 /** Metres travelled per second by each clip at its natural rate (printed by the Blender script). */
 const NATURAL: Record<string, number> = { walk: 1.009, run: 2.343, sprint: 3.288, crouch_walk: 0.774, prone_crawl: 0.443 };
@@ -150,6 +152,10 @@ export class RiggedSoldier {
   private phase = 0;
   private idleT = Math.random() * 2;
   private dead = false;
+  /** The body after death (null while alive, or before the owner starts it). */
+  ragdoll: Ragdoll | null = null;
+  /** Local bone transforms when the ragdoll took over, restored if the soldier comes back (online respawn). */
+  private saved: { b: Bone; p: Vector3; q: Quaternion }[] = [];
   /** Set by the owner: false skips IK (distant soldiers). */
   ik = true;
   /** What the hands are doing besides holding the weapon (third person), and how far through it (0..1). */
@@ -343,12 +349,44 @@ export class RiggedSoldier {
     this.animate(0.016, 0, 'stand', -0.35, true, 0, false);
   }
 
+  /**
+   * Starts the ragdoll from the pose of the moment: the body falls under the hit's impulse and its own
+   * momentum, collides with the terrain and the collision boxes, and the weapon drops from the hands.
+   */
+  startRagdoll(hit: DeathHit, vel: Vector3, col: CollisionWorld): void {
+    if (this.ragdoll || this.fp) return;
+    this.dead = true;
+    this.root.updateMatrixWorld(true);
+    this.saved = Object.values(this.bones).map((b) => ({ b, p: b.position.clone(), q: b.quaternion.clone() }));
+    const wm = this.weapon;
+    this.ragdoll = new Ragdoll(this.bones, wm ? this.gun : null, wm ? { muzzle: wm.points.muzzle, length: wm.length } : null, col, vel, hit);
+  }
+
+  /** Advances the body after death (does nothing once it has come to rest). */
+  stepRagdoll(dt: number, lod: number): void {
+    this.ragdoll?.update(dt, lod);
+  }
+
+  get ragdolling(): boolean {
+    return this.ragdoll !== null;
+  }
+
   animate(dt: number, speed: number, stance: 'stand' | 'crouch' | 'prone', aimPitch: number, alive: boolean, _deathT: number, sprint: boolean): void {
     const A = this.actions;
     const set = (name: string, w: number): void => {
       const a = A[name];
       if (a) a.setEffectiveWeight(w);
     };
+    if (!alive && this.ragdoll) return; // the ragdoll owns the skeleton
+    if (alive && this.ragdoll) {
+      // back from the dead (online respawn of a puppet): the animation takes the skeleton back
+      for (const s of this.saved) {
+        s.b.position.copy(s.p);
+        s.b.quaternion.copy(s.q);
+      }
+      this.ragdoll = null;
+      this.saved = [];
+    }
     if (!alive) {
       if (!this.dead) {
         this.dead = true;

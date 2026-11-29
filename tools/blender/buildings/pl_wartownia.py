@@ -31,7 +31,11 @@ COVER_: a point there gets a sideways outward direction from the game's position
 near the corner) and is reachable only about half the time. The store door gets no DOOR_ point (its
 lane would run along the partition, into the wall).
 
-    blender -b --factory-startup --python tools/blender/buildings/pl_wartownia.py -- [--preview <dir>] [--only a,b] [--no-export]
+    blender -b --factory-startup --python tools/blender/buildings/pl_wartownia.py -- [--damaged] [--preview <dir>] [--only a,b] [--no-export]
+
+--damaged builds pl_wartownia_damaged (same footprint, front, doors and cover points): the concrete shell after
+the September 1939 shelling - two breaches through the walls with the torn reinforcement, heavy scarring,
+a holed roof with battens and rafters showing, hanging gutters, broken windows, concrete and plaster debris.
 
 Frame: origin at the ground-floor floor level in the middle of the footprint, front (door) toward -Y.
 """
@@ -117,6 +121,16 @@ IRON = 'bld_iron'
 WOOD = 'bld_door'
 
 WIN = dict(kind='window', w=1.0, h=1.3, sill=0.85, style='cross', surround=TRIM)
+
+# ---- battle-damaged variant (pl_wartownia_damaged: build(damaged=True)) ------------------------------
+DM = None   # the B.Damage shared by roof, gutters and windows while the damaged variant is built
+# Shell breaches through the 0.9 m reinforced concrete (centre along the side in building coordinates,
+# height of the centre, half width, half height). Placed above the dado, clear of the openings, into the
+# MG room (right) and the front of the guard room (left), where nothing stands against the wall inside.
+BREACHES = {
+    'right': [(-2.9, 2.02, 0.38, 0.28)],
+    'left': [(-2.8, 2.0, 0.36, 0.27)],
+}
 
 
 def U(side, c):
@@ -372,6 +386,16 @@ def texture_spalls(b, F, L, z0, z1, ops, mat, zclip=None, zbox=False):
             clips = [(-1.0, 0.0, 0.0), (1.0, 0.0, L)] + ([(0.0, -1.0, -z0), (0.0, 1.0, z1)] if zbox else [])
             for o in ops:
                 if o.u0 - rx < uw < o.u1 + rx and o.zb - rz < z < o.zt + rz:
+                    if o.get('so'):
+                        # breach (damaged variant): its fill is plastered too, so cover up to the line
+                        # tangent to the knocked-off plaster outline So on the patch's side
+                        hu, hz = o.get('c')
+                        dx, dz = uw - hu, z - hz
+                        ln = math.hypot(dx, dz) or 1.0
+                        dx, dz = dx / ln, dz / ln
+                        h = max(p[0] * dx + p[1] * dz for p in o.get('so'))
+                        clips.append((-dx, -dz, -h))
+                        continue
                     side = max(((o.u0 - uw), (1.0, 0.0, o.u0)), ((uw - o.u1), (-1.0, 0.0, -o.u1)),
                                ((o.zb - z), (0.0, 1.0, o.zb)), ((z - o.zt), (0.0, -1.0, -o.zt)), key=lambda s: s[0])
                     clips.append(side[1])
@@ -452,9 +476,12 @@ def _brick_spall(mat):
 
 
 def damage(b, frames, ops_by_side):
-    """Light battle damage: a couple of shell scars, spalled plaster, bullet pocks round the openings."""
+    """Battle damage of the walls: shell scars, spalled plaster, bullet pocks round the openings (light in
+    the intact model, heavy in the damaged variant, whose breaches are drawn by breach_draw)."""
     rng = B._rng(1939)
     plan = {'front': (2, 4, 1.0), 'right': (2, 3, 1.0), 'left': (1, 3, 0.6), 'back': (1, 2, 0.4)}
+    if DM is not None:
+        plan = {'front': (4, 7, 2.2), 'right': (3, 6, 2.0), 'left': (3, 5, 1.5), 'back': (3, 5, 1.2)}
     for side, (n_scar, n_spall, pk) in plan.items():
         F = frames[side]
         L = F.length
@@ -463,7 +490,7 @@ def damage(b, frames, ops_by_side):
         tries = 0
         while placed < n_scar and tries < 200:
             tries += 1
-            rx = 0.32 + 0.3 * rng.random()
+            rx = (0.32 + 0.3 * rng.random()) * (1.3 if DM is not None else 1.0)
             rz = rx * (0.7 + 0.3 * rng.random())
             u = rng.random() * L
             z = PL_TOP + 0.3 + rng.random() * (ZWT - PL_TOP - 0.9)
@@ -497,6 +524,162 @@ def damage(b, frames, ops_by_side):
                     if clear_of(ops, pu, pz, 0.04, 0.04, L, PL_TOP + 0.03, ZWT - 0.3, pad=0.17):
                         pock(b, F, pu, pz, 0.01 + 0.022 * rng.random(), rng)
                         break
+
+
+# ---- shell breaches through the concrete (damaged variant) -----------------------------------------
+def _scaled(poly, u, z, k):
+    return [(u + (p[0] - u) * k, z + (p[1] - z) * k) for p in poly]
+
+
+def _line_hits(poly, axis, val):
+    """Intervals of the line (u = val for axis 0, z = val for axis 1) inside the polygon (u, z): returns
+    (start, end) along the other coordinate."""
+    hits = []
+    n = len(poly)
+    for i in range(n):
+        a, c = poly[i], poly[(i + 1) % n]
+        if (a[axis] > val) != (c[axis] > val):
+            t = (val - a[axis]) / (c[axis] - a[axis])
+            hits.append(a[1 - axis] + (c[1 - axis] - a[1 - axis]) * t)
+    hits.sort()
+    return [(hits[k], hits[k + 1]) for k in range(0, len(hits) - 1, 2)]
+
+
+K_OUT, K_IN = 1.25, 1.4      # crater mouth on the outer face / scabbing cone on the inner face, x the bore
+
+
+def breach_plan(side):
+    """Breaches of one wall: ragged bore H through the concrete, a crater cone to K_OUT x H at the outer
+    face with the plaster knocked off round it (So), a wider scabbing cone on the inside (K_IN x H, plaster
+    off out to Si). R: the wall rectangle left out of the wall (filled here); core: open part (colliders
+    round it)."""
+    out = []
+    rng = B._rng(4401 + len(side) * 17)
+    for (c, z, rx, rz) in BREACHES.get(side, ()):
+        u = U(side, c)
+        H = B._star(u, z, rx, rz, rng, n=18, jit=0.28, spikes=0.22)
+        Ho, Hi = _scaled(H, u, z, K_OUT), _scaled(H, u, z, K_IN)
+        So = B._around(Ho, u, z, rng, 1.12, 1.3, n=15, jit=0.2)
+        Si = B._around(Hi, u, z, rng, 1.08, 1.22, n=14, jit=0.2)
+        bx = B._bbox(So + Si)
+        R = (bx[0] - 0.03, bx[1] + 0.03, bx[2] - 0.03, bx[3] + 0.03)
+        assert R[2] > DADO_Z and R[3] < H1 - 0.1, ('breach outside the plain plaster band', side, R)
+        core = (u - rx * 0.38, u + rx * 0.38, z - rz * 0.38, z + rz * 0.38)
+        out.append(dict(H=H, Ho=Ho, Hi=Hi, So=So, Si=Si, R=R, core=core, u=u, z=z, rx=rx, rz=rz, side=side,
+                        op=B.Opening('hole', R[0], R[1], R[2], R[3], filled=True, so=So, c=(u, z))))
+    return out
+
+
+def _cone(b, F, outer, inner, y_out, y_in, mat, inward):
+    """Sloped ring between two corresponding loops (outer at depth y_out, inner at y_in), facing the
+    hole's axis and the open side (inward = +1: toward +y, the room; -1: toward -y, outside)."""
+    n = len(outer)
+    for i in range(n):
+        a, c = outer[i], outer[(i + 1) % n]
+        ai, ci = inner[i], inner[(i + 1) % n]
+        du, dz = c[0] - a[0], c[1] - a[1]
+        ln = math.hypot(du, dz) or 1.0
+        nrm = (-dz / ln, inward * -0.8, du / ln)
+        b.fpoly(mat, F, [(a[0], y_out, a[1]), (c[0], y_out, c[1]), (ci[0], y_in, ci[1]), (ai[0], y_in, ai[1])], nrm)
+
+
+def _rebar(b, F, hole, u, z, y, outward, rng):
+    """One layer of the reinforcement mesh (bars 12 mm, 0.2 m apart both ways) at depth y where it crosses
+    the hole: cut bars sticking out of the broken edge, bent toward the open side by the blast (outward =
+    -1: out of the building, +1: into the room); some bars still span the hole, bowed."""
+    x0, x1, z0, z1 = B._bbox(hole)
+    for axis in (0, 1):
+        lo, hi = (x0, x1) if axis == 0 else (z0, z1)
+        ph = rng.random() * 0.2
+        v = lo - (lo % 0.2) + ph
+        while v < hi:
+            for (s0, s1) in _line_hits(hole, axis, v):
+                span = s1 - s0
+                if span < 0.05:
+                    continue
+
+                def P(s, dy, _v=v, _axis=axis):
+                    return F.p(_v, y + dy, s) if _axis == 0 else F.p(s, y + dy, _v)
+                if span < 0.32 and rng.random() < 0.45:
+                    # still whole, bowed by the blast
+                    m = (s0 + s1) / 2
+                    bow = outward * (0.05 + 0.1 * rng.random())
+                    b.cyl(IRON, P(s0 - 0.02, 0.0), P(m, bow), 0.007, segs=4, caps=(False, False))
+                    b.cyl(IRON, P(m, bow), P(s1 + 0.02, 0.0), 0.007, segs=4, caps=(False, False))
+                    continue
+                for (e, sg) in ((s0, 1), (s1, -1)):
+                    if rng.random() < 0.25:
+                        continue          # broken off flush
+                    L = min(span * 0.45, 0.08 + 0.22 * rng.random())
+                    k = 0.03 + 0.04 * rng.random()
+                    ang = math.radians(20 + 45 * rng.random())
+                    p0 = P(e - sg * 0.02, 0.0)
+                    p1 = P(e + sg * k, 0.0)
+                    q = P(e + sg * (k + (L - k) * math.cos(ang)), outward * (L - k) * math.sin(ang))
+                    b.cyl(IRON, p0, p1, 0.007, segs=4, caps=(False, False))
+                    b.cyl(IRON, p1, q, 0.007, segs=4, caps=(False, True))
+            v += 0.2
+
+
+def breach_draw(b, F, hl):
+    """Fill of one breach: outer plaster face round it, the plaster knocked off (grey base coat edge,
+    concrete behind) and the crater cone, the bore, the scabbed cone on the inside and the plaster off
+    round it, the torn reinforcement, colliders round the open core."""
+    rng = B._rng(int(hl['u'] * 1000 + hl['z'] * 77))
+    H, Ho, Hi, So, Si, R = hl['H'], hl['Ho'], hl['Hi'], hl['So'], hl['Si'], hl['R']
+    u, z = hl['u'], hl['z']
+    rect = [(R[0], R[2]), (R[1], R[2]), (R[1], R[3]), (R[0], R[3])]
+    dp, yo = 0.025, 0.24          # plaster coat; depth where the crater cone reaches the bore
+    di, yi = 0.015, T - 0.3       # inner plaster; depth where the scabbing cone reaches the bore
+    B._tess_face(b, WALL, F, [rect, So], 0.0, -1)
+    B._tess_face(b, CONC, F, [So, Ho], dp, -1)
+    B._loop_wall(b, F, So, 0.0, dp, PLINTH)
+    _cone(b, F, Ho, H, dp, yo, CONC, -1)
+    B._loop_wall(b, F, H, yo, yi, CONC)
+    _cone(b, F, Hi, H, T - di, yi, CONC, 1)
+    B._tess_face(b, CONC, F, [Si, Hi], T - di, 1)
+    B._loop_wall(b, F, Si, T - di, T, INNER)
+    B._tess_face(b, INNER, F, [rect, Si], T, 1)
+    _rebar(b, F, _scaled(H, u, z, 1.0 + (K_OUT - 1.0) * (1 - 0.07 / yo)), u, z, 0.07, -1, rng)
+    _rebar(b, F, _scaled(H, u, z, 1.0 + (K_IN - 1.0) * (1 - 0.07 / 0.3)), u, z, T - 0.07, 1, rng)
+    c = hl['core']
+    b.col('concrete', F, R[0], c[0], 0.0, T, R[2], R[3])
+    b.col('concrete', F, c[1], R[1], 0.0, T, R[2], R[3])
+    b.col('concrete', F, c[0], c[1], 0.0, T, R[2], c[2])
+    b.col('concrete', F, c[0], c[1], 0.0, T, c[3], R[3])
+
+
+def concrete_debris(b, F, u, y0, y1, spread, n, rng, z0=0.0):
+    """What a breach threw out: concrete lumps (some with a bar sticking out), slabs of plaster, grit, a
+    dust patch, on the ground in frame F between depths y0 and y1 (negative: outside), round u."""
+    ym = (y0 + y1) / 2
+    k = 12
+    dust = [F.p(u + math.cos(2 * math.pi * i / k) * spread * (0.8 + 0.4 * rng.random()),
+                ym + math.sin(2 * math.pi * i / k) * abs(y1 - y0) / 2 * (0.8 + 0.4 * rng.random()), z0 + 0.004) for i in range(k)]
+    b.poly(CONC, dust, normal=(0, 0, 1))
+    for i in range(n):
+        uu = u + (rng.random() - 0.5) * 2 * spread * 0.9
+        yy = y0 + (y1 - y0) * rng.random()
+        r = rng.random()
+        if r < 0.62:
+            sx, sy, sz = 0.07 + 0.26 * rng.random(), 0.06 + 0.18 * rng.random(), 0.05 + 0.14 * rng.random()
+            rot = B._rot(rng.random() * 6.283, (rng.random() - 0.5) * 0.5, (rng.random() - 0.5) * 0.5)
+            cz = z0 + sz * 0.42
+            B._piece(b, CONC, F.p(uu, yy, cz), (sx, sy, sz), rot, off=(rng.random() * 3, rng.random() * 3), skip=('-z',))
+            if sx > 0.24 and rng.random() < 0.6:
+                d = rot.col[0]
+                p0 = F.p(uu, yy, cz) + d * sx * 0.4
+                p1 = p0 + (d + Vector((0, 0, 0.6 * rng.random()))).normalized() * (0.12 + 0.25 * rng.random())
+                b.cyl(IRON, p0, p1, 0.007, segs=4, caps=(False, True))
+        elif r < 0.85:
+            sx, sy = 0.12 + 0.22 * rng.random(), 0.1 + 0.16 * rng.random()
+            rot = B._rot(rng.random() * 6.283, (rng.random() - 0.5) * 0.2, (rng.random() - 0.5) * 0.2)
+            B._piece(b, WALL if rng.random() < 0.7 else PLINTH, F.p(uu, yy, z0 + 0.016), (sx, sy, 0.028), rot,
+                     off=(rng.random() * 3, rng.random() * 3), skip=('-z',))
+        else:
+            s = 0.03 + 0.04 * rng.random()
+            B._piece(b, CONC, F.p(uu, yy, z0 + s * 0.4), (s, s * 0.8, s * 0.7), B._rot(rng.random() * 6.283, 0.3, 0.2),
+                     off=(rng.random() * 3, rng.random() * 3), skip=('-z',))
 
 
 # ---- roof ------------------------------------------------------------------------------------------
@@ -576,10 +759,40 @@ def main_roof(b):
         clip(front, [(-1, 0, -DWO)]),
     ]
     fparts = fix_tjunctions([p for p in fparts if p])
-    bparts = fix_tjunctions(minus_convex(back, ROOF_HOLE))
+    bparts = fix_tjunctions(minus_convex(back, ROOF_HOLE)) if DM is None else [back]
     slopes = [('front', p) for p in fparts] + [('back', p) for p in bparts] + [('left', left), ('right', right)]
     for kind, poly in slopes:
         top = [Vector((x, y, slope_z(kind, x, y))) for (x, y) in poly]
+        if DM is not None:
+            # damaged variant: the kit tears holes along the tile courses (battens and rafters showing,
+            # some broken, slipped tiles, fallen tiles below the eaves) in every slope that reaches the
+            # eave; the slope polygon is passed with its eave edge first
+            k = next((i for i in range(len(top)) if abs(top[i].z - ZE) < 1e-4 and abs(top[(i + 1) % len(top)].z - ZE) < 1e-4), None)
+            if k is not None:
+                rot = top[k:] + top[:k]
+                flags = [None] * len(rot)          # the fascia boards are drawn below, as in the intact roof
+                # record the hole centres the kit draws (slope coordinates, same frame as _damaged_slope)
+                # so the tiles and battens that fell through can lie on the attic floor below them
+                e = Vector((rot[1].x - rot[0].x, rot[1].y - rot[0].y, 0.0)).normalized()
+                n = B._newell(rot).normalized()
+                n = -n if n.z < 0 else n
+                v = n.cross(e)
+                v = -v if v.z < 0 else v
+                found, star = [], B._star
+
+                def rec(cx, cz, rx, rz, rng, *a, _f=found, **kw):
+                    _f.append((cx, cz, max(rx, rz)))
+                    return star(cx, cz, rx, rz, rng, *a, **kw)
+                B._star = rec
+                try:
+                    hit = B._damaged_slope(b, rot, VT, flags, DM, TILES, UNDER, None)
+                finally:
+                    B._star = star
+                for (cu, cv, rr) in found:
+                    p = rot[0] + e * cu + v * cv
+                    attic_fall(b, p.x, p.y, rr)
+                if hit:
+                    continue
         b.poly(TILES, top, normal=(0, 0, 1))
         b.poly(UNDER, [p - Vector((0, 0, VT)) for p in top], normal=(0, 0, -1))
     # fascia along the eaves (front interrupted by the dormer) and the cut eave ends beside the dormer
@@ -603,6 +816,9 @@ def main_roof(b):
                    ((EX0 - gr, EY1 + gr), (EX1 + gr, EY1 + gr)), ((EX0 - gr, EY0 - gr), (EX0 - gr, EY1 + gr)),
                    ((EX1 + gr, EY0 - gr), (EX1 + gr, EY1 + gr))):
         pa, pc = Vector((a[0], a[1], zg)), Vector((c[0], c[1], zg))
+        if DM is not None:
+            B._gutter_damaged(b, DM, TIN, pa, pc, gr)     # lengths hanging down or fallen
+            continue
         b.cyl(TIN, pa, pc, gr, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False))
         b.cyl(TIN, pa, pc, gr - 0.006, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False), inside=True)
     for sx in (-1, 1):   # end caps of the front gutter beside the dormer (half discs)
@@ -620,8 +836,10 @@ def main_roof(b):
         for zz in (1.2, 2.6):
             y_in = Y0 if side < 0 else Y1
             b.box(IRON, b.F, px - 0.06, px + 0.06, min(yw, y_in), max(yw, y_in), zz, zz + 0.025, skip='-z')
+    roof_colliders(b)
+    if DM is not None:
+        return
     # shell hole in the back slope: broken edge of the boarding, two snapped battens, loose tiles round it
-    n_back = Vector((0, TM, 1)).normalized()
     hp = ROOF_HOLE
     for i in range(len(hp)):
         a, c = hp[i], hp[(i + 1) % len(hp)]
@@ -643,7 +861,28 @@ def main_roof(b):
         rot = n.to_track_quat('Z', 'Y').to_matrix() @ Matrix.Rotation(rng.random() * 1.4 - 0.7, 3, 'Z')
         rot = rot @ Matrix.Rotation(rng.random() * 0.3 - 0.15, 3, 'X')
         b.obox(TILES, (x, y, z), (0.18, 0.38, 0.016), rot)
-    # colliders: stepped thin bands following the slopes (the attic stays walkable), with the dormer opening
+
+
+def attic_fall(b, x, y, r):
+    """Damaged variant: tiles, broken battens and dust that fell through a roof hole onto the concrete attic
+    floor (kept on the floor, off the stair hole and the chimney; no collider)."""
+    rx = min(0.45 + 0.35 * r, 0.9)
+    m = rx * 1.2 + 0.25                       # the spread and the battens lying on it stay off the knee walls
+    x = min(max(x, IX0 + m), IX1 - m)
+    y = min(max(y, IY0 + m), IY1 - m)
+    x0, x1, y0, y1 = HOLE
+    if x0 - 0.7 < x < x1 + 0.7 and y0 - 0.7 < y < y1 + 0.7:
+        return
+    if math.hypot(x - (PLX - PT / 2 - 0.33), y - 0.35) < 0.9:
+        return
+    rng = B._rng(int(abs(x * 977 + y * 131)) + 3)
+    B.scatter(b, x, y, rx, rx * 0.8, rng, yaw=rng.random() * 3.14, z0=ZA + 0.004, n=int(10 + 6 * r),
+              kinds=('tile', 'tile', 'tile', 'batten'), skirt=0.0)
+
+
+def roof_colliders(b):
+    """Stepped thin bands following the slopes (the attic stays walkable), with the dormer opening and
+    (intact model) the shell hole in the back slope."""
     h = 0.35
     z = ZE - VT
     while z < ZR - 0.02:
@@ -667,7 +906,7 @@ def main_roof(b):
         hx0, hx1 = min(p[0] for p in ROOF_HOLE), max(p[0] for p in ROOF_HOLE)
         hy0, hy1 = min(p[1] for p in ROOF_HOLE), max(p[1] for p in ROOF_HOLE)
         ov_y = min(EY1 - sa, hy1) - max(EY1 - sb, hy0)
-        if ov_y > 0.5 * (sb - sa):
+        if ov_y > 0.5 * (sb - sa) and DM is None:
             b.col('brick', b.F, EX0 + sa, hx0, EY1 - sb, EY1 - sa, za, zb)
             b.col('brick', b.F, hx1, EX1 - sa, EY1 - sb, EY1 - sa, za, zb)
         else:
@@ -684,7 +923,8 @@ def dormer(b):
     ops = [B.Opening('window', DWO - 0.55, DWO + 0.55, 4.15, 5.4, frame_y=0.12, reveal_mat=WALL, reveal_mat_in=CONC)]
     Fd = B.wall(b, (-DWO, Y0), (DWO, Y0), T, ZWT, dund(0.0) + 0.01, ops, out=WALL, inn=CONC, caps=(False, False), top=True,
                 clip=[(-TM, 1.0, ZDW), (TM, 1.0, ZDW + 2 * DWO * TM)], col=None)
-    B.window(b, Fd, DWO - 0.55, DWO + 0.55, 4.15, 5.4, T, style='cross', surround=TRIM, cover_z=None, transom=0.28, inner_sill=None)
+    B.window(b, Fd, DWO - 0.55, DWO + 0.55, 4.15, 5.4, T, style='cross', surround=TRIM, cover_z=None, transom=0.28, inner_sill=None,
+             damage=DM)
     steel_shutters(b, Fd, DWO - 0.55, DWO + 0.55, 4.15, 5.4)
     surround_spalls(b, Fd, DWO - 0.55, DWO + 0.55, 4.15, 5.4)
     reveal_spalls(b, Fd, ops[0], 0.12)
@@ -866,11 +1106,20 @@ def telephone(b, F, x, y, z, yaw=0.0):
 
 
 # ---- building --------------------------------------------------------------------------------------
-def build():
-    b = B.Building(ID, seed=31)
+def build(damaged=False):
+    """The guardhouse, or (damaged=True) its battle-damaged variant pl_wartownia_damaged: same footprint,
+    front, doors, cover points and rooms, so maps can swap one for the other. The concrete shell held
+    (as the Westerplatte guardhouses did): two shell breaches through the 0.9 m walls with the torn
+    reinforcement, heavy scarring and pocking, the roof holed by the kit's damage (battens and rafters
+    showing, fallen tiles), gutters hanging, nearly every pane gone, concrete lumps and plaster below."""
+    global DM
+    DM = B.Damage('heavy', seed=39, collapse=False, holes=0, roof=2.4, roof_size=1.45, glass=0.95, doors=0.0,
+                  rubble=0, inside=False) if damaged else None
+    b = B.Building(ID + ('_damaged' if damaged else ''), seed=31)
     F0 = b.F
     sides = openings()
     frames, ops_by_side, fits = {}, {}, []
+    breaches = []
     # --- exterior walls: ground floor part (plaster outside, dado + plaster inside), attic knee wall
     for side, (p0, p1) in SIDES.items():
         long_side = side in ('front', 'back')
@@ -889,13 +1138,16 @@ def build():
                 op = B.Opening(o['kind'], uc - o['w'] / 2, uc + o['w'] / 2, zb, zb + o['h'], **kw)
             op.spec = o
             ops.append(op)
-        F = B.wall(b, p0, p1, T, -0.6, H1, ops, out=WALL, inn=INNER, caps=caps, top=False, out_from=PL_TOP, in_from=0.0,
-                   col='concrete')
+        hls = breach_plan(side) if damaged else []
+        hops = [hl['op'] for hl in hls]
+        F = B.wall(b, p0, p1, T, -0.6, H1, ops + hops, out=WALL, inn=INNER, caps=caps, top=False, out_from=PL_TOP,
+                   in_from=0.0, col='concrete')
+        breaches += [(F, hl) for hl in hls]
         B.wall(b, p0, p1, T, H1, ZWT, [], out=WALL, inn=CONC, caps=caps, top=True, col='concrete')
         L = F.length
-        dado(b, F, L, ops, T, 1, u0=T, u1=L - T)
+        dado(b, F, L, ops + hops, T, 1, u0=T, u1=L - T)
         frames[side] = F
-        ops_by_side[side] = ops
+        ops_by_side[side] = ops + hops
         # plinth band (grey cement plaster) with the doorway
         pr = 0.04
         dvec = Vector((p1[0] - p0[0], p1[1] - p0[1], 0)).normalized()
@@ -906,7 +1158,7 @@ def build():
         pops = [B.Opening(o.kind, o.u0 + ext, o.u1 + ext, o.zb, o.zt, reveal_mat=PLINTH, sill_mat=PLINTH) for o in ops if o.zb < PL_TOP]
         Fp = B.wall(b, (q0.x, q0.y), (q1.x, q1.y), pr, -0.6, PL_TOP, pops, out=PLINTH, inn=None, caps=(long_side, long_side), col=None,
                     inner=False)
-        texture_spalls(b, F, L, PL_TOP, ZWT - 0.3, ops, WALL)
+        texture_spalls(b, F, L, PL_TOP, ZWT - 0.3, ops + hops, WALL)
         texture_spalls(b, Fp, Fp.length, 0.0, PL_TOP, pops, PLINTH)
         for o in ops:
             fits.append((side, F, o))
@@ -916,7 +1168,7 @@ def build():
         if o.kind == 'window':
             glass = s.get('glass', True)
             B.window(b, F, o.u0, o.u1, o.zb, o.zt, T, style=s.get('style', 'cross'), surround=s.get('surround'),
-                     glass=(glass is True), cover_z=None, bars=1, transom=0.3, inner_sill=None)
+                     glass=(glass is True), cover_z=None, bars=1, transom=0.3, inner_sill=None, damage=DM)
             if s.get('cover'):
                 # firing position: on the cross lane for the side windows, a little back from the front one
                 b.cover(F, (o.u0 + o.u1) / 2, T + s.get('cover_depth', 0.55), 0.0)
@@ -948,6 +1200,14 @@ def build():
     porch(b, frames['front'])
     attic(b)
     damage(b, frames, ops_by_side)
+    if damaged:
+        for (F, hl) in breaches:
+            breach_draw(b, F, hl)
+            rng = B._rng(int(hl['u'] * 313) + 5)
+            # thrown out: most of it inside (the shell came from outside), some fell back outside
+            concrete_debris(b, F, hl['u'], T + 0.15, T + 1.05, 0.7, 30, rng)
+            concrete_debris(b, F, hl['u'], -0.25, -0.9, 0.55, 12, rng)
+        DM.finish(b)
     return b, frames
 
 
@@ -1115,12 +1375,13 @@ def attic(b):
 
 if __name__ == '__main__':
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    b, frames = build()
+    damaged = '--damaged' in argv
+    b, frames = build(damaged=damaged)
     out_path = argv[argv.index('--out') + 1] if '--out' in argv else None
     if '--no-export' in argv:
         B.build_meshes(b)
     else:
-        B.export(b, path=out_path, budget=12000)
+        B.export(b, path=out_path, budget=22000 if damaged else 12000)
     if '--preview' in argv:
         out = argv[argv.index('--preview') + 1]
         only = set(argv[argv.index('--only') + 1].split(',')) if '--only' in argv else None
@@ -1147,6 +1408,14 @@ if __name__ == '__main__':
             ('int_dormer_view', (0.0, -2.5, ZA + 1.64), (0.0, -6.0, ZA + 1.1), 24),
             ('aerial', (14.0, -16.0, 16.0), (0.0, 0.0, 3.0), 30),
         ]
+        if damaged:
+            extra += [
+                ('breach_right', (8.0, -4.2, 1.6), (5.5, -2.9, 1.9), 30),
+                ('breach_left', (-8.0, -1.6, 1.5), (-5.5, -2.8, 1.9), 30),
+                ('int_breach_right', (1.9, -1.4, 1.5), (4.6, -2.9, 1.4), 26),
+                ('int_breach_left', (-1.9, -1.0, 1.5), (-4.6, -2.8, 1.3), 26),
+                ('roof_back', (2.0, 13.0, 9.0), (0.0, 1.5, 5.0), 30),
+            ]
         for (name, loc, tgt, lens) in extra:
             if only and name not in only:
                 continue

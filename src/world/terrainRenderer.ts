@@ -184,7 +184,9 @@ export class TerrainRenderer {
     const cell = this.t.cell * step;
     const ox = this.x0 + ix * this.chunkSize, oz = this.z0 + iz * this.chunkSize;
     const vRow = n + 1;
-    const skirt = 4 * n + 4;
+    // the border ring (n + 1 north, n east, n south, n - 1 west) has exactly 4n vertices; spare vertices
+    // would stay at the origin and blow the bounding sphere up to include it (no chunk was ever culled)
+    const skirt = 4 * n;
     const count = vRow * vRow + skirt;
     const pos = new Float32Array(count * 3);
     const nrm = new Float32Array(count * 3);
@@ -275,7 +277,9 @@ export class TerrainRenderer {
     const q = quality();
     const L = this.chunkSize;
     const far = Math.min(this.viewDistance, Math.max(L * 6, this.t.margin * 2 + Math.max(this.t.maxX - this.t.minX, this.t.maxZ - this.t.minZ)));
-    const lodD = [L * 1.6 * q.terrainLod, L * 3.2 * q.terrainLod, L * 6.5 * q.terrainLod];
+    // LOD by distance from the chunk's nearest edge: full grid only within ~160 m, then 2x, 4x, 8x coarser
+    // (the skirts hide the seams). Beyond 160 m a 2x grid is not visible on the ground's gentle relief.
+    const lodD = [160 * q.terrainLod, 450 * q.terrainLod, 1100 * q.terrainLod];
     const altitudeBoost = Math.max(0, camera.y - (this.t.waterLevel + 300)) * 1.5;
     const wanted: { key: number; ix: number; iz: number; lod: number; d: number }[] = [];
     for (let iz = 0; iz < this.nz; iz++) {

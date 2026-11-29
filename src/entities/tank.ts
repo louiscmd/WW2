@@ -774,12 +774,14 @@ export class Tank implements Combatant {
     const newYaw = this.yaw - this.drive.yawRate * dt;
     const nx = this.pos.x + -Math.sin(newYaw) * this.drive.speed * dt;
     const nz = this.pos.z + -Math.cos(newYaw) * this.drive.speed * dt;
-    const blocked = col.overlapsFootprint(nx, nz, this.spec.width / 2, this.spec.length / 2, newYaw, this.pos.y, this.pos.y + this.spec.height, true)
+    // A 3-20 t tank climbs or crushes a sandbag pile, a fence or a timber pile; walls and buildings still stop it.
+    const climbTop = this.pos.y + Math.min(1.1, Math.max(0.6, this.spec.height * 0.55));
+    const blocked = col.overlapsFootprint(nx, nz, this.spec.width / 2, this.spec.length / 2, newYaw, this.pos.y, this.pos.y + this.spec.height, true, climbTop)
       || col.heightAt(nx, nz) < ctx.world.terrain.waterLevel - 0.8
       || this.blockedByVehicle(nx, nz, ctx);
     if (blocked) {
       this.drive.speed *= -0.2;
-      if (!col.overlapsFootprint(this.pos.x, this.pos.z, this.spec.width / 2, this.spec.length / 2, newYaw, this.pos.y, this.pos.y + this.spec.height, true)) this.yaw = newYaw;
+      if (!col.overlapsFootprint(this.pos.x, this.pos.z, this.spec.width / 2, this.spec.length / 2, newYaw, this.pos.y, this.pos.y + this.spec.height, true, climbTop)) this.yaw = newYaw;
     } else {
       this.pos.x = nx;
       this.pos.z = nz;

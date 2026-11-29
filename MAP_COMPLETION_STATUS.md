@@ -139,6 +139,54 @@ enterable building entered; AI watched attacking and defending each objective; o
 4. Battles 4-27 in historical order, each finished before the next starts.
 
 
+## Next small step (right after the current workflow and its push): friends' nicknames in multiplayer
+
+Nickname above every teammate in an online battle, visible at any distance (scaled, with the distance; pinned to the
+screen edge pointing the way when off-screen or behind cover), friends marked by name on the tactical map (M); own side
+only. Done directly and tested with two game windows in one room; about 20-30 minutes.
+
+## Later step: realistic reaction physics (owner, 29 Nov; NOT part of the running workflow)
+
+Includes the battle debris step below, plus:
+- **Dynamic debris:** explosions and fire knock tiles, brick and plaster off buildings with physics; debris pieces
+  placed in the maps (see below).
+- **Blood and bullet impacts on people:** hit effects at the wound, blood on uniforms and on the ground where men fall
+  (restrained, not gore), reactions to hits.
+- **Bullet holes in buildings and objects:** impact decals that match the material (plaster chips showing brick, wood
+  splinters, metal sparks and dents, broken glass), staying on the walls.
+
+## Later step: named soldiers, squads and command (owner, 29 Nov; NOT part of the running workflow)
+
+- Every AI soldier has a name and rank shown in the game (names already exist in the kill feed), organised in real
+  squads (sekcja / Gruppe) with a squad leader, not a crowd of individuals: squads move and fight together.
+- The player is the top commander: a command tab in the HUD and the tactical map (M) to select squads and point where
+  they go (move, attack, defend, hold), with squad status (men, ammunition, casualties).
+
+## Later step: battle debris (moved out of the 28-29 Nov work by the owner)
+
+- **Debris pieces** exist in the kit but are not placed in any map: debris_rubble, debris_roof_tiles, debris_timber,
+  debris_wall_chunk (tools/blender/props/debris.py).
+- **Falling roof debris** (explosions knock tiles and brick off nearby houses, src/world/buildingDamage.ts and
+  src/entities/debris.ts) was built by an agent but **not independently reviewed or verified**.
+- To do: review and fix the falling debris, place the debris pieces in the maps (fallen tiles under damaged eaves,
+  rubble in streets as cover, timber by burnt houses), verify performance.
+
+## Next step: redesign maps like a real game (owner's feedback, 28 Nov)
+
+The owner's verdict on Warsaw: one tenement model copied in identical rows on a regular grid; it looks like "the
+backrooms", not a WW2 city. Every map from now on is designed the way a professional level designer would, and maps are
+added one at a time:
+1. **Layout first:** a real or plausible street plan for the place (Wola/Ochota: the avenue, irregular blocks of
+   different sizes, side streets at angles, courtyards, open lots, a market, a church, factories, the barracks
+   compound), with sight lines, flanks and cover planned for the fight, not filled in by a loop.
+2. **Variety:** several building types and many variants of each (tenements of 2-5 storeys and different widths,
+   facades, plaster colours, shop signs, corner buildings, older low houses, workshops, a factory, a school, the
+   barracks), plus damaged variants; no two neighbours identical.
+3. **Life and history:** street furniture, trams, barricades where they really were, signs in Polish, landmarks.
+4. **Review for repetition:** street-level and aerial screenshots checked for clones and grid patterns before the map
+   counts as done.
+First map to redo this way: **Warsaw Barricades**, including the Polish barracks compound.
+
 ## Historical reference sheets
 
 Written before the environments are finalised (quality standard: "nothing on the map that was not there in that place

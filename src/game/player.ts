@@ -14,6 +14,9 @@ import { InteractOption, pickInteraction } from './interact';
 import { cannotTake } from '../sim/items';
 import type { Battle } from './battle';
 import { ViewModel } from './viewmodel';
+import type { Tank } from '../entities/tank';
+import { Faction, zeroElevation } from '../sim/ballistics';
+import { sightFor, SightSpec, sightVerticalFov } from '../ui/gunsight';
 
 export type TankCam = 'third' | 'gunner' | 'driver' | 'commander';
 export type PlayerRequest = { kind: 'crate'; crate: SupplyCrate } | { kind: 'map' };
@@ -48,6 +51,19 @@ export class PlayerController {
   private request: PlayerRequest | null = null;
   /** Distance to the aim point (tank sight range readout). */
   aimRange = 0;
+  /** Tank gunner's telescope in use (right mouse or the gunner camera). */
+  sighting = false;
+  sight: SightSpec | null = null;
+  /** Range set on the sight's drum, metres (used when the gun does not range itself). */
+  setRange = 400;
+  /** Distance to what is under the aiming mark of the sight. */
+  reticleRange = 0;
+  /** Where the player wants the gun laid (the view follows the gun, which lags at the traverse rate). */
+  readonly intentPoint = new Vector3();
+  gunLaid = true;
+  /** Own tank hidden while looking through its sight (the camera sits in the mantlet). */
+  private hiddenTank: Tank | null = null;
+  private readonly zeroCache = new Map<string, number>();
   private readonly tmp = new Vector3();
 
   constructor(camera: PerspectiveCamera) {
@@ -64,7 +80,30 @@ export class PlayerController {
     this.camYaw = 0;
     this.camPitch = -0.1;
     this.sightZoom = false;
+    this.sighting = false;
     this.camOwner = null;
+    this.showOwnTank();
+  }
+
+  private showOwnTank(): void {
+    if (this.hiddenTank) this.hiddenTank.model.visible = true;
+    this.hiddenTank = null;
+  }
+
+  /** Superelevation (rad) the gun needs for a round at a range, as the tank's own ranging computes it. */
+  zero(t: Tank, mg: boolean, range: number): number {
+    const m = mg ? t.mgMunition : t.currentMunition ?? t.mgMunition;
+    const r = Math.round(range / 50) * 50;
+    if (r < 30) return 0;
+    // The tank ranges its gun (and an MG-only vehicle its MG) with the hull's quoted muzzle velocity; a coaxial MG has its own.
+    const mv = mg && t.spec.gunName ? t.mg.muzzleVelocity : t.spec.muzzleVelocity;
+    const key = `${m.id}@${r}@${mv}`;
+    let z = this.zeroCache.get(key);
+    if (z === undefined) {
+      z = zeroElevation(m, mv, r);
+      this.zeroCache.set(key, z);
+    }
+    return z;
   }
 
   update(dt: number, b: Battle, input: Input): void {
@@ -72,6 +111,9 @@ export class PlayerController {
     this.interaction = null;
     this.healOption = null;
     this.binocularView = false;
+    this.camera.zoom = 1;
+    if (this.hiddenTank && this.hiddenTank !== b.playerTank) this.showOwnTank();
+    if (!b.playerTank) this.sighting = false;
     if (b.playerSoldier && !b.playerSoldier.inVehicle) this.soldier(dt, b, input, b.playerSoldier);
     else if (b.playerVehicle) this.wheeled(dt, b, input);
     else if (b.playerTank) this.tank(dt, b, input);
@@ -155,10 +197,16 @@ export class PlayerController {
     // Camera
     const eye = s.eye();
     if (!s.alive) {
-      // Death cam: slowly rise above the body.
+      // Death cam: starts outside the body (never inside the head or helmet) behind where he was looking,
+      // then rises and backs away from the ragdoll pelvis, the body that actually fell.
       const t = Math.min(1, s.deathTime / 3);
-      this.camera.position.set(s.pos.x, s.pos.y + 1 + t * 5, s.pos.z + t * 4);
-      this.camera.lookAt(s.pos);
+      const m = s.model;
+      const rd = 'ragdoll' in m ? m.ragdoll : null;
+      const p = rd ? rd.pelvis(new Vector3()) : s.pos.clone();
+      const bx = -Math.sin(s.yaw), bz = -Math.cos(s.yaw);
+      const back = 2 + t * 3;
+      this.camera.position.set(p.x + bx * back, p.y + 1.6 + t * 4, p.z + bz * back);
+      this.camera.lookAt(p);
       s.model.root.visible = true;
       this.binocularView = false;
       return;
@@ -408,8 +456,12 @@ export class PlayerController {
 
   // -------------------------------------------------------------------------------------------
   private aimPointFromCamera(b: Battle, ignore: unknown): Vector3 {
-    const origin = this.camera.position.clone();
-    const dir = this.camera.getWorldDirection(new Vector3());
+    return this.aimPointAlong(b, ignore, this.camera.position, this.camera.getWorldDirection(new Vector3()));
+  }
+
+  private aimPointAlong(b: Battle, ignore: unknown, from: Vector3, direction: Vector3, hitDist?: { d: number }): Vector3 {
+    const origin = from.clone();
+    const dir = direction.clone().normalize();
     let best = 1500;
     const hit = b.world.col.raycast(origin, dir, best);
     if (hit) best = hit.distance;
@@ -418,6 +470,7 @@ export class PlayerController {
       const h = c.raycast(origin, dir, best);
       if (h && h.t < best) best = h.t;
     }
+    if (hitDist) hitDist.d = best < 1500 ? best : 0;
     return origin.addScaledVector(dir, Math.max(best, 20));
   }
 
@@ -458,39 +511,98 @@ export class PlayerController {
     }
     this.sightZoom = input.isDown('Mouse2');
     const cam = this.sightZoom ? 'gunner' : this.tankCam;
+    const sight = sightFor(t.spec.id, t.faction === Faction.Germany ? 'de' : 'pl');
+    this.sight = sight;
+    // Range drum: the wheel sets the sight range in 100 m steps (the gun superelevates for it).
+    if (input.wheel !== 0 && !t.autoRange) {
+      const max = Math.max(sight.gunMaxM, sight.mgMaxM);
+      this.setRange = clamp(this.setRange + (input.wheel < 0 ? 100 : -100), 0, max);
+    }
     const pivot = t.turretPivot();
     const look = new Quaternion().setFromEuler(new Euler(this.camPitch, this.camYaw, 0, 'YXZ'));
+    const lookDir = new Vector3(0, 0, -1).applyQuaternion(look);
+    const mgOnly = !t.spec.gunName;
     let fov = settings.fov;
-    if (cam === 'third') {
-      const dist = 7 + t.spec.length;
-      const back = new Vector3(0, 0, dist).applyQuaternion(look);
-      this.camera.position.copy(pivot).add(back).add(new Vector3(0, 1.5, 0));
-      const g = b.world.col.heightAt(this.camera.position.x, this.camera.position.z) + 0.8;
-      if (this.camera.position.y < g) this.camera.position.y = g;
-      this.camera.quaternion.copy(look);
-    } else if (cam === 'gunner') {
-      const { pos } = t.muzzle();
-      this.camera.position.copy(pos).lerp(pivot, 0.75).add(new Vector3(0, 0.15, 0));
-      this.camera.quaternion.copy(look);
-      fov = 18;
-    } else if (cam === 'driver') {
-      const f = t.forward();
-      this.camera.position.copy(t.pos).addScaledVector(f, t.spec.length * 0.32).add(new Vector3(0, t.spec.height * 0.55, 0));
-      const hullYaw = t.yaw;
-      this.camera.quaternion.setFromEuler(new Euler(t.pitch + clamp(this.camPitch, -0.2, 0.2), hullYaw + clamp(wrapRad(this.camYaw - hullYaw), -0.5, 0.5), 0, 'YXZ'));
-      fov = 60;
+    this.sighting = cam === 'gunner' && t.alive;
+    if (this.sighting) {
+      // The telescope sits in the mantlet beside the gun and moves with it: the view follows the gun as the turret
+      // traverses, its line of sight is the bore minus the superelevation set for the range.
+      const { pos: muzzle, dir: bore } = t.muzzle();
+      const gq = t.gun.getWorldQuaternion(new Quaternion());
+      const left = new Vector3(-1, 0, 0).applyQuaternion(gq);
+      const up = new Vector3(0, 1, 0).applyQuaternion(gq);
+      const eye = muzzle.clone().addScaledVector(bore, -t.spec.barrelLength).addScaledVector(left, mgOnly ? 0.12 : 0.24).addScaledVector(up, 0.05);
+      const sup = t.autoRange ? this.zero(t, mgOnly, t.aimPoint.distanceTo(pivot)) : this.zero(t, mgOnly, this.setRange);
+      this.camera.position.copy(eye);
+      this.camera.quaternion.copy(gq).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -sup));
+      // Own hull and turret would fill the view from inside the mantlet.
+      if (this.hiddenTank !== t) {
+        this.showOwnTank();
+        this.hiddenTank = t;
+      }
+      t.model.visible = false;
+      // Same projection as a narrow fov, but a camera zoom also keeps level-of-detail models at full detail.
+      fov = settings.fov;
+      const want = sightVerticalFov(sight);
+      this.camera.fov = fov;
+      this.camera.zoom = Math.tan((fov / 2) * DEG) / Math.tan((want / 2) * DEG);
     } else {
-      this.camera.position.copy(pivot).add(new Vector3(0, t.spec.turret[2] * 0.6 + 0.5, 0));
-      this.camera.quaternion.copy(look);
+      this.showOwnTank();
+      if (cam === 'third') {
+        const dist = 7 + t.spec.length;
+        const back = new Vector3(0, 0, dist).applyQuaternion(look);
+        this.camera.position.copy(pivot).add(back).add(new Vector3(0, 1.5, 0));
+        const g = b.world.col.heightAt(this.camera.position.x, this.camera.position.z) + 0.8;
+        if (this.camera.position.y < g) this.camera.position.y = g;
+        this.camera.quaternion.copy(look);
+      } else if (cam === 'gunner') {
+        // Knocked-out tank: look out from the turret.
+        this.camera.position.copy(pivot).add(new Vector3(0, 0.6, 0));
+        this.camera.quaternion.copy(look);
+      } else if (cam === 'driver') {
+        const f = t.forward();
+        this.camera.position.copy(t.pos).addScaledVector(f, t.spec.length * 0.32).add(new Vector3(0, t.spec.height * 0.55, 0));
+        const hullYaw = t.yaw;
+        this.camera.quaternion.setFromEuler(new Euler(t.pitch + clamp(this.camPitch, -0.2, 0.2), hullYaw + clamp(wrapRad(this.camYaw - hullYaw), -0.5, 0.5), 0, 'YXZ'));
+        fov = 60;
+      } else {
+        this.camera.position.copy(pivot).add(new Vector3(0, t.spec.turret[2] * 0.6 + 0.5, 0));
+        this.camera.quaternion.copy(look);
+      }
+      this.camera.fov = lerp(this.camera.fov, fov, Math.min(1, dt * 10));
     }
-    this.camera.fov = lerp(this.camera.fov, fov, Math.min(1, dt * 10));
     this.camera.updateProjectionMatrix();
-    // The gun lays toward whatever the camera centre points at (except from the driver's seat).
+    // The gun lays toward whatever the player points at (except from the driver's seat).
     if (cam !== 'driver') {
-      const aim = this.aimPointFromCamera(b, t);
+      // Through the sight the wanted direction is taken from the turret pivot: the eye moves with the gun, and a ray
+      // from it would chase its own depression into the ground in front.
+      const aim = this.sighting
+        ? this.aimPointAlong(b, t, pivot, lookDir)
+        : this.aimPointFromCamera(b, t);
+      this.intentPoint.copy(aim);
+      this.aimRange = aim.distanceTo(pivot);
+      // Without automatic ranging the gun takes the superelevation set on the sight's drum.
+      if (!t.autoRange) {
+        const sup = this.zero(t, mgOnly, this.setRange);
+        const to = aim.clone().sub(pivot);
+        const axis = to.clone().cross(new Vector3(0, 1, 0));
+        if (axis.lengthSq() > 1e-8) aim.copy(pivot).add(to.applyAxisAngle(axis.normalize(), sup));
+      }
       t.aimPoint.copy(aim);
       t.hasAim = true;
-      this.aimRange = aim.distanceTo(pivot);
+    }
+    if (this.sighting) {
+      const hit = { d: 0 };
+      const fwd = this.camera.getWorldDirection(new Vector3());
+      this.aimPointAlong(b, t, this.camera.position, fwd, hit);
+      this.reticleRange = hit.d;
+      // Laid when the aiming mark is on the wanted point (allowing for the sight's offset from the bore at short range).
+      const to = this.intentPoint.clone().sub(this.camera.position);
+      const tol = Math.max(0.6 * DEG, Math.atan2(0.45, Math.max(1, to.length())));
+      this.gunLaid = to.normalize().dot(fwd) > Math.cos(tol);
+    } else {
+      this.reticleRange = this.aimRange;
+      this.gunLaid = true;
     }
   }
 

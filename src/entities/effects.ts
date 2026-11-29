@@ -243,6 +243,35 @@ export class Effects {
     this.pulseLight(pos.clone().setY(pos.y + 2), 20 * s, 0.18);
   }
 
+  /** Small puff where a falling brick or tile hits the ground. */
+  rubbleImpact(pos: Vector3, color: number, scale = 1): void {
+    const s = 0.4 + scale * 0.6;
+    for (let i = 0; i < 2; i++) this.spawn(pos, this.rv(1.2 * s, 0.6 * s), 0.8 + Math.random() * 0.6, 0.15 * s, 0.9 * s, color, 0.45, -0.2);
+    if (scale > 0.5) this.spawn(pos, this.rv(3, 2.5), 0.5, 0.05, 0.05, 0x5a4a3a, 0.9, 9.8); // grit
+  }
+
+  /**
+   * Dust shaken out of a wall or roof by a blast: a slow, heavy cloud of lime and brick dust that rolls
+   * off the facade (out along n) and sifts down. color: plaster, brick or wood dust.
+   */
+  buildingDust(pos: Vector3, nx: number, nz: number, color: number, scale = 1): void {
+    const s = scale;
+    for (let i = 0; i < 5; i++) {
+      const v = this.rv(1.2 * s, 0.8 * s);
+      v.x += nx * (0.8 + Math.random() * 1.4) * s;
+      v.z += nz * (0.8 + Math.random() * 1.4) * s;
+      v.y -= 0.6 * s;
+      this.spawn(pos.clone().add(this.rv(1.5 * s, 0)), v, 3.5 + Math.random() * 3, 0.8 * s, 4.5 * s, color, 0.42, 0.25);
+    }
+    // fine grit pattering down the wall
+    for (let i = 0; i < 6; i++) {
+      const v = this.rv(1, 0.5);
+      v.x += nx * 1.2;
+      v.z += nz * 1.2;
+      this.spawn(pos.clone().add(this.rv(2 * s, 0)), v, 1.2 + Math.random(), 0.05, 0.07, 0x6b5d4c, 0.9, 9.8);
+    }
+  }
+
   /** Anti-aircraft shell burst: a flash and a lingering black puff. */
   flakBurst(pos: Vector3): void {
     this.spawn(pos, this.rv(1, 1), 0.12, 2, 4, 0xffc070, 1, 0, true);

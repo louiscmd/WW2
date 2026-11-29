@@ -37,6 +37,16 @@ function place(b: Builder, id: string, x: number, z: number, yaw: number, fallba
   if (!b.building(id, x, z, yaw)) fallback(b, x, z, yaw);
 }
 
+/**
+ * A kit building, shell-damaged (its _damaged variant: holes, broken roof, scorching) when `damaged`; the
+ * intact model if the damaged one is missing, the procedural stand-in if neither is loaded. Both variants
+ * share the footprint, doors and floor, so the street plan and the AI routes do not change.
+ */
+function placeKit(b: Builder, id: string, damaged: boolean, x: number, z: number, yaw: number, fallback: Fallback): void {
+  if (damaged && b.building(`${id}_damaged`, x, z, yaw)) return;
+  place(b, id, x, z, yaw, fallback);
+}
+
 const fbCottage: Fallback = (b, x, z, yaw) => b.house(x, z, yaw, 10, 6.6, 2.8, 0xcfc7b0, PALETTE.roofThatch, 'wood');
 const fbBrick: Fallback = (b, x, z, yaw) => b.house(x, z, yaw, 11, 7.5, 3, PALETTE.plaster, PALETTE.roofTile, 'brick');
 const fbBarn: Fallback = (b, x, z, yaw) => b.house(x, z, yaw, 14, 8, 4.2, PALETTE.wood, PALETTE.roofThatch, 'wood');
@@ -93,38 +103,147 @@ function haystack(b: Builder, x: number, z: number, scale = 1): void {
   b.col.addBox(x, g + 1.4 * scale, z, 1.7 * scale, 1.4 * scale, 1.7 * scale, 0, 'earth', true, true);
 }
 
-/** Stacked firewood against a wall. */
+/** Split firewood stacked against a wall: rows of log ends between two posts, boards on top against the rain. */
 function woodpile(b: Builder, x: number, z: number, yaw: number): void {
   const g = b.ground(x, z);
-  b.box(x, g, z, 2.6, 1.1, 0.8, yaw, 0x7a5f40, 'wood');
-  b.box(x, g + 1.1, z, 2.4, 0.08, 1.0, yaw, 0x4a3b2a, null); // planks on top against the rain
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const len = 2.6, depth = 0.8, r = 0.1, rows = 5;
+  const tones = [0x7a5f40, 0x8a6c48, 0x6c5236, 0x947652];
+  for (let row = 0; row < rows; row++) {
+    const n = Math.floor(len / (2 * r)) - (row % 2);
+    for (let i = 0; i < n; i++) {
+      const lx = -len / 2 + r + (row % 2) * r + i * 2 * r;
+      // the logs lie across the stack, so their ends show on the long side; some stick out a little
+      b.add(new CylinderGeometry(r * b.rng.range(0.82, 1), r * b.rng.range(0.82, 1), depth + b.rng.range(-0.06, 0.12), 6),
+        mat(tones[(row * 7 + i * 3) % tones.length]), x + lx * c, g + r + row * r * 1.75, z - lx * s, yaw, Math.PI / 2, 0);
+    }
+  }
+  for (const e of [-1, 1]) {
+    b.add(new BoxGeometry(0.09, 1.25, 0.09), mat(PALETTE.woodDark), x + e * (len / 2 + 0.06) * c, g + 0.62, z - e * (len / 2 + 0.06) * s, yaw);
+  }
+  b.add(new BoxGeometry(len + 0.3, 0.04, depth + 0.3), mat(0x4a3b2a), x, g + rows * r * 1.75 + 0.06, z, yaw, 0, 0.05);
+  b.col.addBox(x, g + 0.5, z, len / 2, 0.5, depth / 2, yaw, 'wood', true, true);
 }
 
 /**
- * Burnt-down cottage (spalenisko): only the brick stove and chimney stand, with charred sill beams,
- * a few wall stubs and the ash of the roof. The chimney is solid cover; the rest is low.
+ * Burnt-down timber cottage (spalenisko): the thatch and the log walls have burnt away. What stands is the
+ * fieldstone foundation with the charred bottom log course on it, one corner of the log crib, and the
+ * brick stove with its chimney, blackened at the top. Fallen rafters, ash and the household iron inside.
+ * The foundation is low enough to step over (cover for a man lying down); the stove and chimney are solid.
  */
 function burntCottage(b: Builder, x: number, z: number, yaw: number, w: number, d: number): void {
   b.footprint(x, z, w, d, yaw);
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
-  const g = b.ground(x, z);
-  b.add(new BoxGeometry(w, 0.06, d), mat(0x2a2622), x, g + 0.04, z, yaw); // ash and cinders
-  const [cx, cz] = at(-w * 0.12, 0);
-  b.box(cx, g - 0.2, cz, 1.6, 1.4, 1.9, yaw, 0xb8ad98, 'brick'); // the stove
-  b.box(cx, g, cz, 0.8, 6.2, 0.8, yaw, 0x8f5a44, 'brick'); // chimney
-  const charred = 0x231d18;
-  for (const [lx, lz, ww, dd] of [[0, -d / 2, w, 0.3], [0, d / 2, w, 0.3], [-w / 2, 0, 0.3, d], [w / 2, 0, 0.3, d]] as const) {
-    const [px, pz] = at(lx, lz);
-    b.box(px, g - 0.1, pz, ww, 0.35, dd, yaw, charred, 'wood'); // sill beams
+  const charred = 0x1f1b17, charred2 = 0x2e251d, stone = 0x46433d, ash = 0x3a3733;
+  const hw = w / 2 - 0.3, hd = d / 2 - 0.3;
+  // scorched earth round the site, ash and cinders in patches that follow the ground
+  b.add(new CylinderGeometry(Math.max(w, d) * 0.6, Math.max(w, d) * 0.62, 0.03, 14), mat(0x2f2a24), x, b.ground(x, z) + 0.012, z);
+  for (let i = 0; i < 6; i++) {
+    const [px, pz] = at(b.rng.range(-hw * 0.6, hw * 0.6), b.rng.range(-hd * 0.5, hd * 0.5));
+    b.add(new BoxGeometry(b.rng.range(2.2, 4), 0.02, b.rng.range(1.6, 2.6)), mat(i % 2 ? 0x262220 : ash),
+      px, b.ground(px, pz) + 0.02 + i * 0.004, pz, yaw + b.rng.range(-0.4, 0.4));
+  }
+  // the fieldstone foundation (podmurówka) with the charred bottom log on it, open where the doors were
+  // and where the walls fell outward
+  const walls: [number, number, number, number][] = [[-hw, -hd, hw, -hd], [-hw, hd, hw, hd], [-hw, -hd, -hw, hd], [hw, -hd, hw, hd]];
+  const gaps: [number, number][][] = [[[0.3, 0.46]], [[0.5, 0.68]], [], [[0.34, 0.64]]];
+  walls.forEach(([ax, az, bx, bz], wi) => {
+    const L = Math.hypot(bx - ax, bz - az);
+    const along = Math.abs(bx - ax) > Math.abs(bz - az);
+    const wy = yaw + (along ? 0 : Math.PI / 2);
+    let t = 0;
+    for (const [g0, g1] of [...gaps[wi], [1, 1] as [number, number]]) {
+      if (g0 - t > 0.02) {
+        const m = (t + g0) / 2, len = (g0 - t) * L;
+        const mx = ax + (bx - ax) * m, mz = az + (bz - az) * m;
+        const [px, pz] = at(mx, mz);
+        const gy = b.ground(px, pz);
+        b.add(new BoxGeometry(len + 0.45, 0.6, 0.5), mat(stone), px, gy - 0.05, pz, wy); // 0.25 m of stone shows
+        let u = 0;
+        while (u < len - 0.3) {
+          const seg = Math.min(len - u, b.rng.range(1.4, 3.2));
+          const mid = -len / 2 + u + seg / 2;
+          const [qx, qz] = along ? at(mx + mid, mz) : at(mx, mz + mid);
+          b.add(new CylinderGeometry(0.13, 0.14, seg - 0.1, 7), mat(b.rng.next() < 0.5 ? charred : charred2),
+            qx, gy + 0.37, qz, wy + b.rng.range(-0.04, 0.04), 0, Math.PI / 2);
+          u += seg + b.rng.range(0, 0.5);
+        }
+        b.col.addBox(px, gy + 0.2, pz, (len + 0.45) / 2, 0.25, 0.25, wy, 'brick', true, true);
+      }
+      t = Math.max(t, g1);
+    }
+  });
+  // one corner of the log crib still stands: interlocked logs, burnt down at a slant
+  const ks = b.rng.next() < 0.5 ? -1 : 1, kz = b.rng.next() < 0.5 ? -1 : 1;
+  const kg = b.ground(...at(ks * hw, kz * hd));
+  for (let k = 0; k < 6; k++) {
+    const y = kg + 0.62 + k * 0.24;
+    if (k % 2 === 0) {
+      const lenX = Math.max(0.6, 2.6 - k * 0.38 + b.rng.range(-0.2, 0.2));
+      const [px, pz] = at(ks * (hw - lenX / 2 + 0.2), kz * hd);
+      b.add(new CylinderGeometry(0.13, 0.13, lenX, 7), mat(charred2), px, y, pz, yaw, 0, Math.PI / 2);
+    } else {
+      const lenZ = Math.max(0.5, 2.0 - k * 0.33 + b.rng.range(-0.2, 0.2));
+      const [px, pz] = at(ks * hw, kz * (hd - lenZ / 2 + 0.2));
+      b.add(new CylinderGeometry(0.13, 0.13, lenZ, 7), mat(charred), px, y, pz, yaw + Math.PI / 2, 0, Math.PI / 2);
+    }
+  }
+  {
+    const [p1x, p1z] = at(ks * (hw - 0.6), kz * hd), [p2x, p2z] = at(ks * hw, kz * (hd - 0.5));
+    b.col.addBox(p1x, kg + 0.95, p1z, 0.75, 0.55, 0.15, yaw, 'wood', true, true);
+    b.col.addBox(p2x, kg + 0.95, p2z, 0.15, 0.55, 0.6, yaw, 'wood', true, true);
+    // two rafters fell inward off the corner and lie propped on it, burnt through at the ends
+    // (each rests its top end on the highest log still standing at that distance from the corner)
+    for (const [o, cy, p] of [[1.2, 0.72, 0.3], [2.1, 0.5, 0.16]] as const) {
+      const [rx, rz] = at(ks * (hw - o), kz * (hd - 1.55));
+      b.add(new BoxGeometry(0.14, 0.14, 3.4), mat(o < 2 ? charred : charred2), rx, kg + cy, rz, yaw, -kz * p, 0);
+    }
+  }
+  // the brick stove and kitchen range, whitewash gone grey and sooted above the fire doors, an iron hob,
+  // and the chimney stack standing free above it
+  const sx = -w * 0.12, sz = -d * 0.08;
+  const [cx, cz] = at(sx, sz);
+  const sg = b.ground(cx, cz);
+  b.box(cx, sg - 0.3, cz, 2.0, 1.95, 1.5, yaw, 0x706b63, 'brick');
+  b.add(new BoxGeometry(2.04, 0.55, 1.54), mat(0x3b3732), cx, sg + 1.35, cz, yaw); // the soot band
+  {
+    const [hx, hz] = at(sx + 0.35, sz);
+    b.add(new BoxGeometry(0.95, 0.04, 0.62), mat(0x1c1c1c, { metalness: 0.5, roughness: 0.6 }), hx, sg + 1.67, hz, yaw);
+  }
+  for (const [ox, oy, ow, oh] of [[-0.45, 0.55, 0.32, 0.26], [0.35, 0.4, 0.62, 0.48]] as const) {
+    // the fire door and the bread-oven mouth on the yard side: dark openings in iron frames
+    const [fx, fz] = at(sx + ox, sz + 0.76), [ix, iz] = at(sx + ox, sz + 0.775);
+    b.add(new BoxGeometry(ow + 0.08, oh + 0.08, 0.03), mat(0x2b2b2b, { metalness: 0.4 }), fx, sg + oy, fz, yaw);
+    b.add(new BoxGeometry(ow, oh, 0.01), mat(0x0d0b0a), ix, sg + oy, iz, yaw);
+  }
+  const chH = 5.4;
+  const [chx, chz] = at(sx - 0.55, sz);
+  b.box(chx, sg + 1.6, chz, 0.64, chH - 1.6, 0.64, yaw, 0x6c3f31, 'brick');
+  b.add(new BoxGeometry(0.67, 0.9, 0.67), mat(0x2a211c), chx, sg + chH - 0.45, chz, yaw); // blackened top
+  b.add(new BoxGeometry(0.8, 0.14, 0.8), mat(0x3a2a22), chx, sg + chH + 0.02, chz, yaw); // the cap course
+  b.add(new BoxGeometry(0.76, 0.12, 0.76), mat(0x6e4232), chx, sg + chH - 1.3, chz, yaw); // a corbel where the roof was
+  // fallen charred rafters and beams: one leaning on the stove, the rest across the floor
+  {
+    const [rx, rz] = at(sx + 1.6, sz + 0.4);
+    b.add(new BoxGeometry(0.16, 0.16, 4.2), mat(charred), rx, sg + 1.0, rz, yaw + 1.2, 0.5, 0);
   }
   for (let i = 0; i < 5; i++) {
-    const [px, pz] = at(b.rng.range(-w / 2, w / 2), b.rng.next() < 0.5 ? -d / 2 : d / 2);
-    b.box(px, g, pz, 0.28, b.rng.range(0.6, 1.6), 0.28, yaw, charred, 'wood'); // stubs of the corner posts
-  }
-  for (let i = 0; i < 4; i++) {
     const [px, pz] = at(b.rng.range(-w / 3, w / 3), b.rng.range(-d / 3, d / 3));
-    b.add(new BoxGeometry(b.rng.range(2, 4), 0.22, 0.22), mat(charred), px, g + 0.3, pz, b.rng.range(0, 3), 0, b.rng.range(-0.3, 0.3));
+    b.add(new BoxGeometry(b.rng.range(1.8, 4.2), 0.18, 0.2), mat(i % 2 ? charred : charred2), px, b.ground(px, pz) + 0.14, pz,
+      b.rng.range(0, Math.PI), 0, b.rng.range(-0.08, 0.08));
+  }
+  // posts of the door frame and the porch, burnt to stumps
+  for (let i = 0; i < 3; i++) {
+    const [px, pz] = at(b.rng.range(-hw, hw), hd + 0.05);
+    b.box(px, b.ground(px, pz), pz, 0.2, b.rng.range(0.5, 1.3), 0.2, yaw + b.rng.range(-0.1, 0.1), charred, 'wood');
+  }
+  // the household iron that survived: a cooking pot and a tipped wash tub by the stove
+  {
+    const [px, pz] = at(sx + 1.4, sz + 1.1);
+    b.cylinder(px, b.ground(px, pz) + 0.02, pz, 0.24, 0.18, 0.3, 0x262422, null, 10);
+    const [tx, tz] = at(sx - 1.8, sz + 1.4);
+    b.add(new CylinderGeometry(0.42, 0.34, 0.3, 12), mat(0x4a4c4a, { metalness: 0.4 }), tx, b.ground(tx, tz) + 0.17, tz, 0, 0.3, 0.2);
   }
 }
 
@@ -204,14 +323,16 @@ function cartBarricade(b: Builder, x: number, z: number, threat: { x: number; z:
  * yard side (south), the yard behind a fence with a gate, a barn across the back of the yard, a well,
  * a woodpile, the orchard behind. side = +1 east of the road, -1 west.
  */
-function farmstead(b: Builder, z: number, side: 1 | -1, opts: { burnt?: boolean; brick?: boolean; orchard?: boolean; barn?: boolean } = {}): void {
+function farmstead(b: Builder, z: number, side: 1 | -1,
+  opts: { burnt?: boolean; damaged?: boolean; barnDamaged?: boolean; brick?: boolean; orchard?: boolean; barn?: boolean } = {}): void {
   const rx = kockRoadX(z);
   const cid = opts.brick ? 'pl_cottage_brick' : 'pl_cottage_wood';
   const h = half(cid, opts.brick ? 5.5 : 5, opts.brick ? 3.75 : 3.3);
   // the cottage: long axis across the plot (x), front (door) facing south into the yard
   const cx = rx + side * (2.6 + 2.5 + h.x);
-  if (opts.burnt) burntCottage(b, cx, z, 0, h.x * 2, h.z * 2);
-  else place(b, cid, cx, z, 0, opts.brick ? fbBrick : fbCottage);
+  // a burnt cottage is the size of the log walls (the kit's footprint takes in the eaves and the porch)
+  if (opts.burnt) burntCottage(b, cx, z, 0, Math.min(h.x * 2, 10.6), Math.min(h.z * 2, 7));
+  else placeKit(b, cid, !!opts.damaged, cx, z, 0, opts.brick ? fbBrick : fbCottage);
   // fence along the road with a gate into the yard (south of the cottage)
   const fx = rx + side * 3.2;
   b.fence(fx, z - 12, fx, z + h.z + 2);
@@ -219,7 +340,7 @@ function farmstead(b: Builder, z: number, side: 1 | -1, opts: { burnt?: boolean;
   // the barn closes the yard at the back of the plot, its doors facing the yard (toward the road)
   const bh = half('pl_barn', 7, 4);
   const barnX = cx + side * (h.x + 7 + bh.z);
-  if (opts.barn !== false) place(b, 'pl_barn', barnX, z + 3, side > 0 ? -Math.PI / 2 : Math.PI / 2, fbBarn);
+  if (opts.barn !== false) placeKit(b, 'pl_barn', !!opts.barnDamaged, barnX, z + 3, side > 0 ? -Math.PI / 2 : Math.PI / 2, fbBarn);
   // well and woodpile in the yard
   if (b.rng.next() < 0.6) sweepWell(b, cx + side * b.rng.range(-1, 3), z + h.z + 6.5, side > 0 ? 0 : Math.PI);
   if (!opts.burnt) woodpile(b, cx + side * (h.x - 1.5), z - h.z - 0.6, 0);
@@ -242,7 +363,14 @@ export function buildKock(w: World): MapLayout {
   const b = new Builder(w.scene, w.col, 1939_10_05);
 
   // ---- The street village: plots both sides of the road from the north end to the south end ----
+  // Battle damage follows the fighting: the German guns ranged on the trench across the north end of the
+  // village and on the church on its rise, so the north plots (z < 40) are burnt or shell-holed, round the
+  // church lane a few houses are hit, and the south half of the village, which the Germans never reached,
+  // stands nearly whole (one cottage burnt by a stray shell, one barn holed). Plot n counts west/east pairs
+  // from the north end: z = -20 + 27 * floor((n - 1) / 2), odd n west of the road, even n east.
   const burnt = new Set([1, 6, 11, 16]);
+  const damaged = new Set([2, 3, 4, 5, 10, 12]); // plot 12 is the cottage still smoking (campaign kk-smoke)
+  const barnDamaged = new Set([1, 2, 4, 5, 6, 9, 21]);
   let n = 0;
   for (let z = -20; z <= 350; z += 27) {
     for (const side of [-1, 1] as const) {
@@ -250,7 +378,9 @@ export function buildKock(w: World): MapLayout {
       // keep the mouth of the church lane and the village pond clear
       if (side > 0 && z > 40 && z < 80) continue;
       if (side < 0 && z > 150 && z < 200) continue;
-      farmstead(b, z, side, { burnt: burnt.has(n), brick: n % 7 === 3, orchard: n % 5 !== 2 });
+      farmstead(b, z, side, {
+        burnt: burnt.has(n), damaged: damaged.has(n), barnDamaged: barnDamaged.has(n), brick: n % 7 === 3, orchard: n % 5 !== 2,
+      });
     }
   }
   // the village pond (a dip with willows) on the west side
@@ -264,7 +394,7 @@ export function buildKock(w: World): MapLayout {
     }
   }
   // a shop and the village hall (brick) at the crossing of the church lane
-  place(b, 'pl_cottage_brick', kockRoadX(40) - 13, 40, 0, fbBrick);
+  placeKit(b, 'pl_cottage_brick', true, kockRoadX(40) - 13, 40, 0, fbBrick); // hit by the guns ranging on the church
   shrine(b, kockRoadX(58) + 4, 64, Math.PI / 2);
   waysideCross(b, kockRoadX(-45) - 5, -45, 0);
   waysideCross(b, kockRoadX(385) + 5, 385, 0);
@@ -274,8 +404,10 @@ export function buildKock(w: World): MapLayout {
 
   // ---- The church on the rise, the walled churchyard, the parish cemetery ----
   const C = K.church;
-  // the church: tower front to the west, toward the lane and the churchyard gate (kit model if loaded)
-  place(b, 'pl_church', C.x - 1, C.z, -Math.PI / 2, (bb) => bb.church(C.x, C.z, Math.PI / 2));
+  // the church: tower front to the west, toward the lane and the churchyard gate (kit model if loaded).
+  // A strongpoint of the defence and a landmark for the German guns: the tower and the roof are shot
+  // through, as were the churches of the villages round Kock after the battle.
+  placeKit(b, 'pl_church', true, C.x - 1, C.z, -Math.PI / 2, (bb) => bb.church(C.x, C.z, Math.PI / 2));
   const cy0 = C.z - 27, cy1 = C.z + 27, cx0 = C.x - 30, cx1 = C.x + 26;
   const wallC = 0x9c5a44;
   b.wall(cx0, cy0, cx1, cy0, 1.7, 0.55, wallC, 'brick', [[40, 44]]); // north wall, a side gate
@@ -283,7 +415,16 @@ export function buildKock(w: World): MapLayout {
   b.wall(cx0, cy0, cx0, cy1, 1.7, 0.55, wallC, 'brick', [[23, 31]]); // west wall, the main gate on the lane
   b.wall(cx1, cy0, cx1, cy1, 1.7, 0.55, wallC, 'brick', [[20, 25]]); // east wall, gate to the cemetery
   // gate piers of the main gate
-  for (const dz of [-4.4, 4.4]) b.box(cx0, b.ground(cx0, C.z + dz) - 0.2, C.z + dz, 1.1, 3.2, 1.1, 0, 0xd2c7ae, 'brick');
+  // brick piers with a plinth, a plastered cornice and a little pyramid cap
+  for (const dz of [-4.4, 4.4]) {
+    const pz = C.z + dz, pg = b.ground(cx0, pz);
+    b.box(cx0, pg - 0.3, pz, 1.1, 3.2, 1.1, 0, wallC, 'brick');
+    b.add(new BoxGeometry(1.24, 0.5, 1.24), mat(0x7e4a38), cx0, pg + 0.15, pz); // plinth
+    b.add(new BoxGeometry(1.26, 0.16, 1.26), mat(0xb9ae98), cx0, pg + 2.62, pz); // plastered cornice
+    b.add(new BoxGeometry(1.18, 0.12, 1.18), mat(0xb9ae98), cx0, pg + 2.95, pz);
+    b.add(new CylinderGeometry(0.02, 0.8, 0.7, 4), mat(0x6e6a62), cx0, pg + 3.36, pz, Math.PI / 4); // stone cap
+    b.add(new BoxGeometry(0.12, 0.42, 0.12), mat(0x3a3a38, { metalness: 0.4 }), cx0, pg + 3.85, pz); // iron finial
+  }
   coverLine(b, cx0 + 2, cy0 + 1, cx1 - 2, cy0 + 1, NORTH); // behind the north wall
   coverLine(b, cx0 + 1, cy0 + 2, cx0 + 1, C.z - 5, { x: -200, z: C.z });
   coverLine(b, cx0 + 1, C.z + 5, cx0 + 1, cy1 - 2, { x: -200, z: C.z });
@@ -312,8 +453,9 @@ export function buildKock(w: World): MapLayout {
 
   // ---- North farms where the sunken lane comes out of the gully ----
   const F = K.northFarms;
-  place(b, 'pl_cottage_wood', F.x - 16, F.z - 4, 0, fbCottage);
-  place(b, 'pl_barn', F.x - 32, F.z + 8, Math.PI / 2, fbBarn);
+  // fought over for days: the front cottage and its barn are shell-holed, one cottage burnt down
+  placeKit(b, 'pl_cottage_wood', true, F.x - 16, F.z - 4, 0, fbCottage);
+  placeKit(b, 'pl_barn', true, F.x - 32, F.z + 8, Math.PI / 2, fbBarn);
   burntCottage(b, F.x + 18, F.z - 10, 0, 10, 6.6);
   place(b, 'pl_barn', F.x + 34, F.z + 6, -Math.PI / 2, fbBarn);
   place(b, 'pl_cottage_wood', F.x + 16, F.z + 22, 0, fbCottage);

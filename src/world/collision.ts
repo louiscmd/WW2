@@ -35,6 +35,8 @@ export interface RayHit {
 }
 
 const HASH = 16;
+/** Materials a tank can roll over or crush when they are low enough (sandbag piles, fences, timber, earth). */
+const CRUSHABLE = new Set<SurfaceMaterial>(['sandbag', 'wood', 'earth', 'sand', 'foliage']);
 
 export class CollisionWorld {
   readonly terrain: TerrainDef;
@@ -345,8 +347,13 @@ export class CollisionWorld {
     });
   }
 
-  /** Oriented rectangle (vehicle footprint) overlap test against solid boxes in its height range. */
-  overlapsFootprint(cx: number, cz: number, hx: number, hz: number, yaw: number, y0: number, y1: number, ignoreThin = false): Collider | null {
+  /**
+   * Oriented rectangle (vehicle footprint) overlap test against solid boxes in its height range.
+   * `climbTop`: soft obstacles (sandbags, timber, fences, earth) whose top is at or below this height do
+   * not block: a tank rolls over them like terrain (groundAt lifts the hull onto them).
+   */
+  overlapsFootprint(cx: number, cz: number, hx: number, hz: number, yaw: number, y0: number, y1: number, ignoreThin = false,
+    climbTop = -Infinity): Collider | null {
     const r = Math.hypot(hx, hz);
     let found: Collider | null = null;
     const ca = Math.cos(yaw), sa = Math.sin(yaw);
@@ -355,6 +362,7 @@ export class CollisionWorld {
       if (found || !c.solid) return;
       if (ignoreThin && ((c.hx < 0.45 && c.hz < 0.45) || c.material === 'foliage')) return; // trees, posts, wire
       if (c.cy + c.hy < y0 + 0.5 || c.cy - c.hy > y1) return;
+      if (c.cy + c.hy <= climbTop && CRUSHABLE.has(c.material)) return;
       const axesB: [number, number][] = [[c.cos, -c.sin], [c.sin, c.cos]];
       const dx = c.cx - cx, dz = c.cz - cz;
       for (const [ax, az] of [...axesA, ...axesB]) {

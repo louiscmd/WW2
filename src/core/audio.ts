@@ -43,7 +43,13 @@ export class AudioSystem {
   /** Must be called from a user gesture (click) because of browser autoplay rules. */
   init(): void {
     if (this.ctx) {
-      void this.ctx.resume();
+      let off = false;
+      try {
+        off = localStorage.getItem('ww2-mute') === '1';
+      } catch {
+        off = false;
+      }
+      if (!off) void this.ctx.resume();
       return;
     }
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -58,6 +64,25 @@ export class AudioSystem {
     }
     this.master = this.ctx.createGain();
     this.master.gain.value = this.volume;
+    // Development switch: localStorage 'ww2-mute' = '1' silences every tab of this origin (used while
+    // automated test tabs run battles in the background).
+    const muted = (): boolean => {
+      try {
+        return localStorage.getItem('ww2-mute') === '1';
+      } catch {
+        return false;
+      }
+    };
+    // Silent whenever the game's tab is not visible (background tabs, minimised window, hidden panes).
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden || muted()) void this.ctx.suspend();
+      else void this.ctx.resume();
+    });
+    window.setInterval(() => {
+      if (this.ctx && muted() && this.ctx.state === 'running') void this.ctx.suspend();
+    }, 300);
+    if (document.hidden || muted()) void this.ctx.suspend();
     const comp = this.ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 5;
@@ -405,20 +430,28 @@ export class AudioSystem {
 
   /** Starter whine, then the engine coughs and catches. */
   engineStart(pos: Vector3): void {
-    if (!this.ctx) return;
+    // A suspended context has currentTime 0: scheduling there would throw (negative times) and the
+    // sound would be inaudible anyway.
+    if (!this.ctx || this.ctx.state !== 'running') return;
     const [out, t] = this.chain(pos, 8);
     const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // the cranking starts up to 2.5 s before the catch, but never before now
+    const t0 = Math.max(now, t - 2.5);
+    const t1 = Math.max(t0 + 0.01, t - 1.5);
+    const t2 = Math.max(t1 + 0.01, t - 0.3);
+    const t3 = Math.max(t2 + 0.01, t + 0.2);
     const o = ctx.createOscillator();
     o.type = 'sawtooth';
-    o.frequency.setValueAtTime(60, t - 2.5);
-    o.frequency.linearRampToValueAtTime(380, t - 0.3);
+    o.frequency.setValueAtTime(60, t0);
+    o.frequency.linearRampToValueAtTime(380, t2);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, Math.max(ctx.currentTime, t - 2.5));
-    g.gain.exponentialRampToValueAtTime(0.12, t - 1.5);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.12, t1);
+    g.gain.exponentialRampToValueAtTime(0.0001, t3);
     o.connect(g).connect(out);
-    o.start(Math.max(ctx.currentTime, t - 2.5));
-    o.stop(t + 0.3);
+    o.start(t0);
+    o.stop(t3 + 0.1);
     for (let i = 0; i < 4; i++) this.thump(out, t + i * 0.18 + Math.random() * 0.05, 90, 40, 0.5, 0.12);
     this.burst(out, t, 'lowpass', 800, 0.7, 0.4, 0.01, 0.4);
   }

@@ -8,6 +8,11 @@ import { canDrive, canFire, crewAlive } from '../sim/armor';
 import type { Battle } from '../game/battle';
 import type { PlayerController } from '../game/player';
 import type { Soldier } from '../entities/soldier';
+import type { Combatant } from '../entities/types';
+import type { KillEvent } from '../game/battle';
+import { factionName } from '../sim/ballistics';
+import { findGrenade, rankName } from '../sim/infantry';
+import { drawGunsight } from './gunsight';
 
 const FONT = '"Courier New", Courier, monospace';
 const INK = 'rgba(236, 228, 204, 0.95)';
@@ -15,6 +20,23 @@ const DIM = 'rgba(236, 228, 204, 0.55)';
 const PL_COL = '#d9d4c7';
 const DE_COL = '#9aa59a';
 const RED = '#c8433a';
+const GOLD = '#f0d38a';
+
+/** One enemy the player put out of action, shown at the bottom centre. */
+interface KillNotice {
+  time: number;
+  title: string;
+  name: string;
+  detail: string;
+  icon: 'rifle' | 'head' | 'blast' | 'tank' | 'plane';
+}
+
+/** A hit the player took: where it came from, for the red direction marks. */
+interface DamageMark {
+  time: number;
+  dir: Vector3;
+  dmg: number;
+}
 
 export class Hud {
   private readonly canvas: HTMLCanvasElement;
@@ -23,6 +45,19 @@ export class Hud {
   private h = 0;
   private dpr = 1;
   fps = 0;
+  private readonly seenKills = new WeakSet<KillEvent>();
+  private readonly notices: KillNotice[] = [];
+  private lastKillAt = -99;
+  private killBattle: Battle | null = null;
+  /** Health bar: the health shown a moment ago (the lost part drains away in red), the hit flash. */
+  private shownHealth = -1;
+  private lagHealth = -1;
+  private flash = 0;
+  private flashTime = -99;
+  private hurtSoldier: Soldier | null = null;
+  private readonly marks: DamageMark[] = [];
+  private lastMarkTime = -99;
+  private lastDrawTime = -1;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -77,16 +112,20 @@ export class Hud {
     this.clear();
     const g = this.g;
     const W = this.w, H = this.h;
+    this.collectKills(b);
+    this.trackHealth(b);
     if (b.net) {
       const r = b.net.room;
       this.text(`ONLINE  ${r.code}  ·  ${r.players.size} player${r.players.size === 1 ? '' : 's'}${r.isHost ? '  ·  HOST' : ''}`, 20, 22, 11, '#cfe3b0', 'left', true);
     }
+    // Looking through the tank's telescope: no compass, objective strip or world markers over the optic.
+    const sight = pc.sighting && !!b.playerTank && !(b.playerSoldier && !b.playerSoldier.inVehicle);
     // Compass
     const fwd = cam.getWorldDirection(new Vector3());
     const heading = compassHeadingDeg(fwd.clone().setY(0).normalize());
-    g.fillStyle = 'rgba(0,0,0,0.35)';
-    g.fillRect(W / 2 - 220, 10, 440, 26);
-    for (let d = -110; d <= 110; d += 5) {
+    if (!sight) g.fillStyle = 'rgba(0,0,0,0.35)';
+    if (!sight) g.fillRect(W / 2 - 220, 10, 440, 26);
+    for (let d = -110; d <= 110 && !sight; d += 5) {
       const hd = Math.round((heading + d) / 5) * 5;
       const x = W / 2 + (hd - heading) * 2;
       if (x < W / 2 - 215 || x > W / 2 + 215) continue;
@@ -95,32 +134,348 @@ export class Hud {
       g.fillRect(x, 12, 1, n % 15 === 0 ? 8 : 4);
       if (n % 45 === 0) this.text(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][n / 45], x, 28, 12, INK, 'center', true);
     }
-    this.text(`${Math.round(heading).toString().padStart(3, '0')}`, W / 2, 46, 12, INK, 'center');
-
-    this.objectives(b, cam);
+    if (!sight) {
+      this.text(`${Math.round(heading).toString().padStart(3, '0')}`, W / 2, 46, 12, INK, 'center');
+      this.objectives(b, cam);
+    }
     this.killFeed(b);
-    this.radioLog(b);
+    // The radio log would run across the optic field.
+    if (!sight) this.radioLog(b);
     if (b.playerSoldier && !b.playerSoldier.inVehicle) this.infantry(b, pc);
     else if (b.playerVehicle) this.vehicleHud(b, pc);
     else if (b.playerTank) this.tankHud(b, pc);
     else if (b.playerAircraft) this.airHud(b, pc, cam);
 
-    if (b.hitMarker > 0) {
-      g.strokeStyle = `rgba(255,255,255,${b.hitMarker * 4})`;
-      g.lineWidth = 2;
-      for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-        g.beginPath();
-        g.moveTo(W / 2 + dx * 6, H / 2 + dy * 6);
-        g.lineTo(W / 2 + dx * 13, H / 2 + dy * 13);
-        g.stroke();
-      }
-      g.lineWidth = 1;
-    }
+    this.damageFlash(b);
+    this.hitMarker(b);
+    this.killNotices(b);
     if (b.time - b.hitTextTime < 1.6 && b.hitText) this.text(b.hitText.toUpperCase(), W / 2, H / 2 + 60, 16, '#f0d38a', 'center', true);
-    if (pc.interactHint) this.text(pc.interactHint, W / 2, H * 0.68, 15, INK, 'center', true);
+    if (pc.interactHint && !sight) this.text(pc.interactHint, W / 2, H * 0.68, 15, INK, 'center', true);
     if (pc.interaction) this.prompt(keyName('interact'), pc.interaction.label, pc.interaction.enabled, pc.interaction.reason, H * 0.66);
     if (pc.healOption) this.prompt(keyName('heal'), pc.healOption.label, pc.healOption.enabled, pc.healOption.reason, H * 0.66 + (pc.interaction ? 38 : 0));
     if (settings.showFps) this.text(`${this.fps.toFixed(0)} FPS  ${b.projectiles.count} proj`, W - 10, H - 14, 12, DIM, 'right');
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Kills by the player: hit marker at the crosshair, notices at the bottom centre
+  // ---------------------------------------------------------------------------------------------
+  private collectKills(b: Battle): void {
+    if (this.killBattle !== b) {
+      this.killBattle = b;
+      this.notices.length = 0;
+      this.lastKillAt = -99;
+      this.hurtSoldier = null;
+      this.marks.length = 0;
+      this.lastDrawTime = -1;
+    }
+    const mine = [b.playerSoldier, b.playerTank, b.playerAircraft, b.playerVehicle].filter((c): c is NonNullable<typeof c> => !!c);
+    for (const k of b.kills) {
+      if (this.seenKills.has(k)) continue;
+      this.seenKills.add(k);
+      if (!k.player || b.time - k.time > 1) continue;
+      for (const c of mine) {
+        // Battle.reportKill writes "<killer> (<side>)  →  <victim>  [<how>]".
+        const prefix = `${c.name} (${factionName(c.faction)})  →  `;
+        if (!k.text.startsWith(prefix)) continue;
+        const rest = k.text.slice(prefix.length);
+        const cut = rest.lastIndexOf('  [');
+        this.addNotice(b, c, cut >= 0 ? rest.slice(0, cut) : rest, cut >= 0 ? rest.slice(cut + 3, -1) : '', k.time);
+        break;
+      }
+    }
+    while (this.notices.length && b.time - this.notices[0].time > 4.6) this.notices.shift();
+  }
+
+  private addNotice(b: Battle, killer: Combatant, victimName: string, how: string, time: number): void {
+    const pp = b.playerPosition() ?? killer.center;
+    let victim: Combatant | null = null;
+    let best = Infinity;
+    const pools: Combatant[][] = [b.soldiers, b.tanks, b.vehicles, b.aircraft, b.aaGuns];
+    for (const pool of pools) {
+      for (const c of pool) {
+        if (c.alive || c.name !== victimName) continue;
+        const d = c.center.distanceTo(pp);
+        if (d < best) {
+          best = d;
+          victim = c;
+        }
+      }
+    }
+    if (victim && victim.faction === killer.faction) return; // own side: not a kill
+    const dist = victim ? `${Math.round(best)} m` : '';
+    const weapon = this.killWeapon(b, killer, how);
+    const HOW = how.toUpperCase();
+    let n: KillNotice;
+    if (!victim || victim.kind === 'soldier') {
+      const s = victim as Soldier | null;
+      const rank = s ? rankName(s.faction, s.cls) : '';
+      const icon = how === 'headshot' ? 'head' : how === 'explosion' ? 'blast' : 'rifle';
+      const tag = how === 'headshot' ? 'HEADSHOT' : how === 'explosion' ? 'EXPLOSION' : how === 'shot' ? '' : HOW;
+      n = { time, title: 'ELIMINATED', name: `${rank} ${victimName}`.trim().toUpperCase(), detail: [weapon, tag, dist].filter(Boolean).join('  ·  '), icon };
+    } else if (victim.kind === 'tank') {
+      n = { time, title: 'TANK DESTROYED', name: victim.name.toUpperCase(), detail: [weapon, HOW, dist].filter(Boolean).join('  ·  '), icon: 'tank' };
+    } else if (victim.kind === 'aircraft') {
+      n = { time, title: 'AIRCRAFT DOWN', name: victim.name.toUpperCase(), detail: [weapon, dist].filter(Boolean).join('  ·  '), icon: 'plane' };
+    } else {
+      const gun = victim.kind === 'emplacement';
+      n = { time, title: gun ? 'GUN POSITION DESTROYED' : 'VEHICLE DESTROYED', name: victim.name.toUpperCase(), detail: [weapon, HOW, dist].filter(Boolean).join('  ·  '), icon: gun ? 'blast' : 'tank' };
+    }
+    this.notices.push(n);
+    if (this.notices.length > 6) this.notices.shift();
+    this.lastKillAt = b.time;
+  }
+
+  /** The weapon that did it, as far as the kill report tells. */
+  private killWeapon(b: Battle, killer: Combatant, how: string): string {
+    const t = b.playerTank;
+    if (t && killer === t) {
+      if (how === 'shot' || how === 'headshot' || !t.spec.gunName) return t.mg.name;
+      return t.currentMunition?.name ?? t.spec.gunName;
+    }
+    const s = b.playerSoldier;
+    if (s && killer === s) {
+      if (how === 'explosion') return findGrenade(s.grenadeId).name;
+      return s.weapon.spec.name;
+    }
+    const v = b.playerVehicle;
+    if (v && killer === v) return how === 'run over' ? v.spec.name : '';
+    return '';
+  }
+
+  private hitMarker(b: Battle): void {
+    const kill = b.time - this.lastKillAt < 0.45;
+    if (b.hitMarker <= 0 && !kill) return;
+    const g = this.g;
+    const W = this.w, H = this.h;
+    const a = kill ? 1 - (b.time - this.lastKillAt) / 0.45 : Math.min(1, b.hitMarker * 5);
+    const r0 = kill ? 7 : 6, r1 = kill ? 17 : 12;
+    g.lineCap = 'round';
+    for (const pass of [0, 1]) {
+      g.lineWidth = pass === 0 ? (kill ? 5 : 4) : kill ? 2.6 : 2;
+      g.strokeStyle = pass === 0 ? `rgba(0,0,0,${0.55 * a})` : kill ? `rgba(214,52,40,${a})` : `rgba(245,240,225,${a})`;
+      g.beginPath();
+      for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        g.moveTo(W / 2 + dx * r0, H / 2 + dy * r0);
+        g.lineTo(W / 2 + dx * r1, H / 2 + dy * r1);
+      }
+      g.stroke();
+    }
+    g.lineCap = 'butt';
+    g.lineWidth = 1;
+  }
+
+  private killNotices(b: Battle): void {
+    if (!this.notices.length) return;
+    const g = this.g;
+    const W = this.w, H = this.h;
+    const base = Math.max(H * 0.8, H - 150);
+    const pw = Math.min(460, W - 40), ph = 42;
+    const shown = this.notices.slice(-4);
+    // Several kills in quick succession: a count above the stack.
+    const burst = this.notices.filter((n) => b.time - n.time < 4).length;
+    let top = base;
+    shown.forEach((n, i) => {
+      const age = b.time - n.time;
+      const inA = Math.min(1, age / 0.18);
+      const outA = age > 3.6 ? Math.max(0, 1 - (age - 3.6) / 0.8) : 1;
+      const a = inA * outA;
+      if (a <= 0) return;
+      const y = base - (shown.length - 1 - i) * (ph + 6) + (1 - inA) * 14;
+      top = Math.min(top, y);
+      const x = W / 2 - pw / 2;
+      g.globalAlpha = a;
+      g.fillStyle = 'rgba(16,16,12,0.7)';
+      g.fillRect(x, y - ph / 2, pw, ph);
+      g.strokeStyle = 'rgba(240,211,138,0.45)';
+      g.strokeRect(x + 0.5, y - ph / 2 + 0.5, pw - 1, ph - 1);
+      g.fillStyle = n.icon === 'head' ? RED : GOLD;
+      g.fillRect(x, y - ph / 2, 4, ph);
+      this.killIcon(n.icon, x + 30, y);
+      g.font = `bold 12px ${FONT}`;
+      const tw = g.measureText(n.title).width;
+      this.text(n.title, x + 58, y - 8, 12, n.icon === 'head' ? '#e8806f' : GOLD, 'left', true);
+      this.text(n.name, x + 58 + tw + 10, y - 8, 15, INK, 'left', true);
+      this.text(n.detail, x + 58, y + 11, 11, DIM);
+      g.globalAlpha = 1;
+    });
+    if (burst >= 2) {
+      const newest = this.notices[this.notices.length - 1];
+      const age = b.time - newest.time;
+      g.globalAlpha = age > 3.6 ? Math.max(0, 1 - (age - 3.6) / 0.8) : 1;
+      this.text(`${burst} ENEMIES OUT OF ACTION`, W / 2, top - ph / 2 - 12, 13, GOLD, 'center', true);
+      g.globalAlpha = 1;
+    }
+  }
+
+  private killIcon(kind: KillNotice['icon'], cx: number, cy: number): void {
+    const g = this.g;
+    g.fillStyle = 'rgba(236,228,204,0.9)';
+    g.strokeStyle = 'rgba(236,228,204,0.9)';
+    g.lineWidth = 2;
+    if (kind === 'rifle') this.iconGun(cx, cy, 'rifle');
+    else if (kind === 'head') {
+      g.strokeStyle = '#e8806f';
+      g.beginPath();
+      g.arc(cx, cy, 9, 0, Math.PI * 2);
+      g.moveTo(cx - 14, cy); g.lineTo(cx - 4, cy);
+      g.moveTo(cx + 4, cy); g.lineTo(cx + 14, cy);
+      g.moveTo(cx, cy - 14); g.lineTo(cx, cy - 4);
+      g.moveTo(cx, cy + 4); g.lineTo(cx, cy + 14);
+      g.stroke();
+    } else if (kind === 'blast') {
+      g.beginPath();
+      for (let i = 0; i < 16; i++) {
+        const r = i % 2 ? 5 : 13;
+        const a = (i / 16) * Math.PI * 2;
+        if (i === 0) g.moveTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        else g.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      }
+      g.closePath();
+      g.fill();
+    } else if (kind === 'tank') {
+      g.fillRect(cx - 14, cy, 26, 7);
+      g.fillRect(cx - 7, cy - 6, 12, 6);
+      g.fillRect(cx + 5, cy - 4, 11, 2);
+      g.fillStyle = 'rgba(16,16,12,0.9)';
+      for (let i = 0; i < 4; i++) g.fillRect(cx - 11 + i * 6, cy + 3, 3, 3);
+    } else {
+      g.fillRect(cx - 14, cy - 1.5, 28, 3);
+      g.fillRect(cx - 2, cy - 10, 4, 20);
+      g.fillRect(cx - 6, cy + 9, 12, 2);
+    }
+    g.lineWidth = 1;
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Damage to the player: bar, flash, direction of fire
+  // ---------------------------------------------------------------------------------------------
+  private trackHealth(b: Battle): void {
+    const s = b.playerSoldier;
+    const dt = this.lastDrawTime < 0 ? 0 : Math.max(0, b.time - this.lastDrawTime);
+    this.lastDrawTime = b.time;
+    if (!s) {
+      this.hurtSoldier = null;
+      return;
+    }
+    const h = s.alive ? s.injury.health : 0;
+    if (s !== this.hurtSoldier) {
+      this.hurtSoldier = s;
+      this.shownHealth = this.lagHealth = h;
+      this.marks.length = 0;
+      this.lastMarkTime = b.time;
+      this.flash = 0;
+      return;
+    }
+    if (h < this.shownHealth - 0.75) {
+      // A hit (bleeding takes well under a point per frame).
+      this.flash = Math.min(1, 0.45 + (this.shownHealth - h) / 40);
+      this.flashTime = b.time;
+    }
+    this.shownHealth = h;
+    if (h > this.lagHealth) this.lagHealth = h;
+    else if (b.time - this.flashTime > 0.5) this.lagHealth = Math.max(h, this.lagHealth - dt * 60);
+    for (const e of s.hitLog) {
+      if (e.time <= this.lastMarkTime) continue;
+      this.marks.push({ time: e.time, dir: e.dir.clone(), dmg: e.dmg });
+      this.lastMarkTime = e.time;
+    }
+    while (this.marks.length && (b.time - this.marks[0].time > 2.2 || this.marks.length > 6)) this.marks.shift();
+  }
+
+  /** Red edge flash on every hit and the direction marks round the crosshair. */
+  private damageFlash(b: Battle): void {
+    const s = b.playerSoldier;
+    if (!s) return;
+    const g = this.g;
+    const W = this.w, H = this.h;
+    const age = b.time - this.flashTime;
+    if (age < 0.9 && this.flash > 0) {
+      const a = this.flash * Math.exp(-age * 4);
+      const grad = g.createRadialGradient(W / 2, H / 2, H * 0.25, W / 2, H / 2, Math.hypot(W, H) * 0.55);
+      grad.addColorStop(0, 'rgba(150,10,5,0)');
+      grad.addColorStop(1, `rgba(150,10,5,${0.75 * a})`);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, W, H);
+    }
+    if (!s.alive || s.inVehicle) return;
+    const fwd = s.forwardFlat();
+    for (const m of this.marks) {
+      const t = b.time - m.time;
+      const a = Math.max(0, 1 - t / 2.2) * Math.min(1, 0.55 + m.dmg / 40);
+      if (a <= 0) continue;
+      const d = m.dir;
+      // 0 = straight ahead, positive = to the right (canvas rotation is clockwise).
+      const ang = Math.atan2(-(d.x * fwd.z - d.z * fwd.x), d.x * fwd.x + d.z * fwd.z);
+      const r = Math.min(W, H) * 0.17;
+      const span = 0.32;
+      g.save();
+      g.translate(W / 2, H / 2);
+      g.rotate(ang);
+      g.lineWidth = 9;
+      g.strokeStyle = `rgba(0,0,0,${0.35 * a})`;
+      g.beginPath();
+      g.arc(0, 0, r, -Math.PI / 2 - span, -Math.PI / 2 + span);
+      g.stroke();
+      g.lineWidth = 6;
+      g.strokeStyle = `rgba(205,38,28,${0.95 * a})`;
+      g.beginPath();
+      g.arc(0, 0, r, -Math.PI / 2 - span, -Math.PI / 2 + span);
+      g.stroke();
+      g.fillStyle = `rgba(205,38,28,${0.95 * a})`;
+      g.beginPath();
+      g.moveTo(-10, -r - 6);
+      g.lineTo(10, -r - 6);
+      g.lineTo(0, -r - 20);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+    g.lineWidth = 1;
+  }
+
+  /** Health bar, bottom left: drops at once, the lost part drains away in red, flashes on a hit. */
+  private healthBlock(b: Battle, s: Soldier): void {
+    const g = this.g;
+    const H = this.h;
+    const inj = s.injury;
+    const max = inj.maxHealth;
+    const h = s.alive ? Math.max(0, inj.health) : 0;
+    const x = 24, y = H - 82, w = 240, bh = 14;
+    this.text(`${s.name.toUpperCase()}  —  ${s.cls !== undefined ? ['RIFLEMAN', 'MEDIC', 'MACHINE GUNNER', 'SNIPER', 'ENGINEER', 'ANTI-TANK', 'SQUAD LEADER'][s.cls] : ''}`, x, y - 13, 13, DIM);
+    g.fillStyle = 'rgba(0,0,0,0.55)';
+    g.fillRect(x, y, w, bh);
+    const lag = Math.max(h, Math.min(max, this.lagHealth));
+    if (lag > h) {
+      g.fillStyle = 'rgba(232,70,52,0.95)';
+      g.fillRect(x + (w * h) / max, y, (w * (lag - h)) / max, bh);
+    }
+    const bleeding = inj.bleedPerSecond > 0 && s.alive;
+    g.globalAlpha = bleeding ? 0.75 + 0.25 * Math.sin(b.time * 7) : 1;
+    g.fillStyle = h < 35 ? RED : h < 60 ? '#cfa052' : '#b9b08f';
+    g.fillRect(x, y, (w * h) / max, bh);
+    g.globalAlpha = 1;
+    g.strokeStyle = 'rgba(0,0,0,0.5)';
+    for (let i = 1; i < 4; i++) {
+      const tx = Math.round(x + (w * i) / 4) + 0.5;
+      g.beginPath();
+      g.moveTo(tx, y + 2);
+      g.lineTo(tx, y + bh - 2);
+      g.stroke();
+    }
+    const hitA = Math.max(0, 1 - (b.time - this.flashTime) / 0.6);
+    g.strokeStyle = hitA > 0 ? `rgba(255,${Math.round(220 - 170 * hitA)},${Math.round(200 - 160 * hitA)},${0.55 + 0.45 * hitA})` : DIM;
+    g.lineWidth = hitA > 0 ? 2 : 1;
+    g.strokeRect(x + 0.5, y + 0.5, w - 1, bh - 1);
+    g.lineWidth = 1;
+    this.text(`${Math.ceil(h)}`, x + w + 10, y + bh / 2 + 1, 16, h < 35 ? RED : INK, 'left', true);
+    const status: string[] = [];
+    if (bleeding) status.push(`BLEEDING  [${keyName('bandage')}] bandage (${s.bandages})`);
+    if (inj.legWound) status.push('LEG WOUND');
+    if (inj.armWound) status.push('ARM WOUND');
+    if (s.stance === 'crouch') status.push('CROUCHED');
+    if (s.stance === 'prone') status.push('PRONE');
+    if (s.busy > 0) status.push(`${s.busyLabel.toUpperCase()}...`);
+    this.text(status.join('   '), x, y + bh + 14, 12, bleeding ? RED : DIM, 'left', true);
   }
 
   /** "PRESS F – OPEN WEAPON CRATE" box with a key cap. */
@@ -339,7 +694,11 @@ export class Hud {
       this.text(label, 16, y, 13, mine ? INK : DIM);
       y += 18;
     }
-    // World markers for zones
+    // World markers for zones. While aiming down the sights, a label near the screen centre would sit on
+    // the front post: it fades out within ~60 px of the centre.
+    const ps = b.playerSoldier;
+    const aiming = !!ps && ps.alive && !ps.inVehicle && ps.aiming;
+    const H = this.h;
     for (const o of m.captures) {
       const z = o.zone!;
       if (z.locked && !o.done && o !== m.activeCapture) continue;
@@ -350,8 +709,18 @@ export class Hud {
       const dist = pp ? Math.round(pp.distanceTo(p)) : 0;
       const attack = b.playerFaction === b.scenario.attacker;
       const verb = o === m.activeCapture ? (attack ? 'ATTACK' : 'DEFEND') : '';
+      let alpha = 1;
+      if (aiming) {
+        // distance from the centre to the label block (name line to distance line)
+        const dx = Math.max(0, Math.abs(s.x - W / 2) - 70);
+        const dy = Math.max(0, Math.abs(s.y + 7 - H / 2) - 10);
+        alpha = Math.min(1, Math.max(0.0, (Math.hypot(dx, dy) - 30) / 30));
+        if (alpha <= 0.01) continue;
+      }
+      g.globalAlpha = alpha;
       this.text(`◆ ${z.def.name}`, s.x, s.y, 13, z.contested ? RED : INK, 'center', true);
       this.text(`${verb} ${dist} m`, s.x, s.y + 15, 11, DIM, 'center');
+      g.globalAlpha = 1;
     }
     // Friendly markers (realism option)
     if (settings.realismOptions.friendlyMarkers) {
@@ -445,7 +814,10 @@ export class Hud {
     const s = b.playerSoldier!;
     const g = this.g;
     const W = this.w, H = this.h;
-    if (!s.alive) return;
+    if (!s.alive) {
+      this.healthBlock(b, s);
+      return;
+    }
     // Binoculars: two overlapping circles and a mil scale
     if (pc.binocularView) {
       g.fillStyle = '#000';
@@ -482,19 +854,7 @@ export class Hud {
       g.fillStyle = 'rgba(236,228,204,0.8)';
       g.fillRect(W / 2 - 1, H / 2 - 1, 2, 2);
     }
-    // Health and status
     const inj = s.injury;
-    this.text(`${s.name.toUpperCase()}  —  ${s.cls !== undefined ? ['RIFLEMAN', 'MEDIC', 'MACHINE GUNNER', 'SNIPER', 'ENGINEER', 'ANTI-TANK', 'SQUAD LEADER'][s.cls] : ''}`, 24, H - 92, 13, DIM);
-    this.bar(24, H - 78, 220, 12, inj.health / inj.maxHealth, inj.health < 35 ? RED : '#b9b08f');
-    this.text(`${Math.ceil(inj.health)}`, 252, H - 72, 13, INK);
-    const status: string[] = [];
-    if (inj.bleedPerSecond > 0) status.push(`BLEEDING [B] bandage (${s.bandages})`);
-    if (inj.legWound) status.push('LEG WOUND');
-    if (inj.armWound) status.push('ARM WOUND');
-    if (s.stance === 'crouch') status.push('CROUCHED');
-    if (s.stance === 'prone') status.push('PRONE');
-    if (s.busy > 0) status.push(`${s.busyLabel.toUpperCase()}...`);
-    this.text(status.join('   '), 24, H - 54, 12, inj.bleedPerSecond > 0 ? RED : DIM, 'left', true);
     this.inventory(b, pc, s);
     // Suppression and damage vignette
     const sup = inj.suppression;
@@ -504,22 +864,6 @@ export class Hud {
       grad.addColorStop(1, inj.health < 40 ? `rgba(90,0,0,${0.5 - inj.health / 100})` : `rgba(0,0,0,${sup * 0.6})`);
       g.fillStyle = grad;
       g.fillRect(0, 0, W, H);
-    }
-    // Damage direction indicator
-    if (b.time - s.lastHitTime < 1.5) {
-      const fwd = s.forwardFlat();
-      const d = s.lastDamageDir;
-      const ang = Math.atan2(d.x * fwd.z - d.z * fwd.x, d.x * fwd.x + d.z * fwd.z);
-      g.save();
-      g.translate(W / 2, H / 2);
-      g.rotate(-ang);
-      g.fillStyle = `rgba(200,40,30,${0.8 - (b.time - s.lastHitTime) / 2})`;
-      g.beginPath();
-      g.moveTo(-18, -110);
-      g.lineTo(18, -110);
-      g.lineTo(0, -128);
-      g.fill();
-      g.restore();
     }
     // Scope overlay
     if (pc.viewmodel.scoped) {
@@ -540,42 +884,37 @@ export class Hud {
       g.stroke();
       g.lineWidth = 1;
     }
+    this.healthBlock(b, s);
   }
 
   private tankHud(b: Battle, pc: PlayerController): void {
     const t = b.playerTank!;
     const g = this.g;
     const W = this.w, H = this.h;
-    const gunner = pc.sightZoom || pc.tankCam === 'gunner';
-    if (gunner) {
-      // Gunner's sight: circular vignette, reticle with range marks.
-      g.fillStyle = 'rgba(0,0,0,0.92)';
-      g.beginPath();
-      g.rect(0, 0, W, H);
-      g.arc(W / 2, H / 2, H * 0.45, 0, Math.PI * 2, true);
-      g.fill();
-      g.strokeStyle = 'rgba(20,20,20,0.9)';
-      g.lineWidth = 2;
-      g.beginPath();
-      g.moveTo(W / 2 - 120, H / 2);
-      g.lineTo(W / 2 - 12, H / 2);
-      g.moveTo(W / 2 + 12, H / 2);
-      g.lineTo(W / 2 + 120, H / 2);
-      g.moveTo(W / 2, H / 2 - 12);
-      g.lineTo(W / 2 - 10, H / 2 - 28);
-      g.moveTo(W / 2, H / 2 - 12);
-      g.lineTo(W / 2 + 10, H / 2 - 28);
-      g.stroke();
-      for (let i = 1; i <= 6; i++) {
-        const y = H / 2 + i * 14;
-        g.beginPath();
-        g.moveTo(W / 2 - 6, y);
-        g.lineTo(W / 2 + 6, y);
-        g.stroke();
-        this.text(`${i * 2}`, W / 2 + 12, y, 10, 'rgba(20,20,20,0.9)');
+    if (pc.sighting && pc.sight) {
+      // Gunner's telescope (src/ui/gunsight.ts).
+      const mgOnly = !t.spec.gunName;
+      const m = t.currentMunition;
+      const he = !!m && (m.kind === 'shellHE' || m.kind === 'cannonHE');
+      let intent: { x: number; y: number } | null = null;
+      if (!pc.gunLaid) {
+        const p = this.project(pc.intentPoint, pc.camera);
+        intent = p.behind ? { x: W / 2, y: H } : { x: p.x, y: p.y };
       }
-      g.lineWidth = 1;
-      this.text(`${Math.round(pc.aimRange)} m`, W / 2, H / 2 + H * 0.4, 14, '#e0d8b0', 'center', true);
+      const cam = pc.camera;
+      const vfov = (2 * Math.atan(Math.tan((cam.fov * DEG) / 2) / (cam.zoom || 1))) / DEG;
+      drawGunsight(g, W, H, this.dpr, pc.sight, {
+        vfovDeg: vfov,
+        setRange: pc.setRange,
+        autoRange: t.autoRange,
+        reticleRange: pc.reticleRange,
+        ammoName: mgOnly || !m ? t.mg.name : m.name,
+        ammoScale: mgOnly || !m ? '' : he ? 'Sprgr.' : 'Pzgr.',
+        gunElev: mgOnly ? null : (r) => pc.zero(t, false, r),
+        mgElev: (r) => pc.zero(t, true, r),
+        intent,
+        ready: mgOnly ? t.mgAmmo > 0 : t.reloadProgress >= 1,
+      });
     } else {
       // Where the gun actually points
       const { pos, dir } = t.muzzle();

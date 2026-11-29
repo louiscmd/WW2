@@ -140,7 +140,7 @@ def hull(k):
 
     # Rear slope: cooling-air outlet louvres of the air-cooled Puma
     c = rsf.p(0, rsl * 0.52, 0.0)
-    T.louvre_grille(k, c, (1.30, 0.28), 5, normal=rsf.n, along=rsf.v, tilt=-30)
+    louvres(k, c, (1.30, 0.28), 4, normal=rsf.n, along=rsf.v, tilt=35)
     rear(k, rpf, rpl, lrf, lrl)
 
     # Final drive housings (sprocket hubs) and idler brackets with track adjusters
@@ -169,7 +169,7 @@ def engine_deck(k, rf):
     access hatch, a fuel filler cap on the right and the oil filler on the left."""
     yd = -1.30
     for x in (-0.53, 0.53):
-        T.louvre_grille(k, (x, yd, ROOF + 0.012), (0.36, 0.86), 9, normal=(0, 0, 1), along=(0, 1, 0), tilt=30)
+        louvres(k, (x, yd, ROOF + 0.012), (0.36, 0.86), 9, normal=(0, 0, 1), along=(0, 1, 0), tilt=-30)
     # two doors meeting on the centre line, hinged at their outer edges
     for sx in (-1, 1):
         T.hatch(k, rf, sx * 0.145, yd, 0.27, 0.86, hinge_side='right' if sx > 0 else 'left', lift=0.012, rivet=False, chamfer=0.015)
@@ -197,8 +197,56 @@ def rear(k, rpf, rpl, lrf, lrl):
     for x in (-0.58, 0.58):
         T.tow_hook(k, (x, -2.20, 0.50), facing=(0, -1, 0))
         T.tow_hook(k, (x, 2.28, 0.52), facing=(0, 1, 0))
-    k.add(box('pintle', (0.16, 0.1, 0.12), (0, -2.19, 0.46), bev=0.01), 'paint')
-    k.add(rod('pintle_pin', (0, -2.25, 0.40), (0, -2.25, 0.53), 0.014), 'steel')
+    pintle(k)
+
+
+def pintle(k):
+    """Towing pintle: a bolted mounting plate on the lower rear plate carrying a U-shaped jaw (upper and lower
+    cheek with rounded ends and a web between them) and a vertical drop pin running through both cheeks."""
+    k.add(box('pintle_mount', (0.20, 0.04, 0.17), (0, -2.168, 0.465), bev=0.006), 'paint')
+    for x in (-0.07, 0.07):
+        for z in (0.405, 0.525):
+            k.add(cyl('pintle_bolt', 0.011, 0.012, (x, -2.192, z), axis='Y', segs=6), 'steel')
+    py = -2.27                                    # pin axis
+    jaw = [(-0.055, -2.19), (0.055, -2.19), (0.055, py)] +           [(0.055 * math.cos(a), py - 0.055 * math.sin(a)) for a in (math.pi * i / 6 for i in range(1, 6))] +           [(-0.055, py)]
+    for z0 in (0.410, 0.500):                     # cheeks, 22 mm plate, 68 mm jaw opening between them
+        k.add(prism('pintle_cheek', jaw, z0, z0 + 0.022, 'Z', bev=0.003), 'paint')
+    k.add(box('pintle_web', (0.11, 0.03, 0.112), (0, -2.203, 0.466), bev=0.004), 'paint')
+    k.add(rod('pintle_pin', (0, py, 0.392), (0, py, 0.545), 0.016), 'steel')
+    k.add(cyl('pintle_pin_head', 0.03, 0.018, (0, py, 0.548), axis='Z', segs=12, bev=0.004), 'steel')
+
+
+def louvres(k, centre, size, n, normal=(0, 0, 1), along=(0, 1, 0), tilt=30, depth=0.05):
+    """Armoured louvre grille read clearly from a distance: a raised frame, a dark-lined opening (dark floor and
+    dark inner walls) and n slats tilted by `tilt` with a real gap between them (each slat covers ~68 % of the pitch
+    in plan), so the opening reads as dark lines between lit slats from above and behind. The slats run into the
+    side frames (no open ends), and the frame stands ~15 mm proud of the slat tops."""
+    c, nz, ay = V(centre), V(normal).normalized(), V(along).normalized()
+    ax = ay.cross(nz)
+    w, l = size
+    fw = 0.04
+    th = math.radians(abs(tilt))
+    pitch = l / n
+    chord = 0.68 * pitch / math.cos(th)
+    rise = chord * math.sin(th)
+    H = max(depth, rise + 0.022)                  # frame top above the plate surface
+    for sx in (-1, 1):
+        k.add(T.plate('grille_frame_s', T.rect(fw, l + 2 * fw), c + ax * sx * (w / 2 + fw / 2) + nz * H, ax, ay, H + 0.006, bev=0.003), 'paint')
+        # 15 mm retaining lip over the slat ends (the bolted cover strip of the real grilles)
+        k.add(T.plate('grille_lip', T.rect(0.015, l), c + ax * sx * (w / 2 - 0.0075) + nz * H, ax, ay, 0.012), 'paint')
+        # dark lining of the inner wall (soot / shadow inside the intake)
+        k.add(T.plate('grille_lining', T.rect(l, H - 0.01, 0, (H - 0.01) / 2), c + ax * sx * (w / 2 - 0.0005), ay, nz, 0.003), 'dark')
+    for sy in (-1, 1):
+        k.add(T.plate('grille_frame_e', T.rect(w, fw), c + ay * sy * (l / 2 + fw / 2) + nz * H, ax, ay, H + 0.006, bev=0.003), 'paint')
+        k.add(T.plate('grille_lining', T.rect(w, H - 0.01, 0, (H - 0.01) / 2), c + ay * sy * (l / 2 - 0.0005), ax, nz, 0.003), 'dark')
+    k.add(T.plate('grille_hole', T.rect(w + 0.004, l + 0.004), c + nz * 0.0015, ax, ay, 0.003), 'dark')
+    sg = 1 if tilt >= 0 else -1
+    zc = 0.004 + rise / 2 + 0.003
+    for i in range(n):
+        y = -l / 2 + pitch * (i + 0.5)
+        k.add(T.slat_bar('slat', w + fw, chord, 0.006, sg * th), 'paint', xform=(c + ay * y + nz * zc, ay, nz))
+    if w > 0.6:   # stiffening bar across the middle of wide grilles, flush with the frame
+        k.add(T.plate('grille_bar', T.rect(0.03, l), c + nz * (H - 0.004), ax, ay, H - 0.004), 'paint')
 
 
 def air_intake_box(k):
@@ -214,7 +262,7 @@ def air_intake_box(k):
     nose = [(y1, FLOOR + 0.006), (y1 + 0.10, FLOOR + 0.006), (y1, zt - 0.06)]
     k.add(prism('intake_nose', nose, x_out + 0.004, x_in, 'X', bev=0.003), 'paint')
     # louvres on the outer face
-    T.louvre_grille(k, V((x_out, (y0 + y1) / 2, 1.01)), (0.22, 0.72), 7, normal=(-1, 0, 0), along=(0, 1, 0), tilt=-35)
+    louvres(k, V((x_out, (y0 + y1) / 2, 1.01)), (0.22, 0.72), 7, normal=(-1, 0, 0), along=(0, 1, 0), tilt=-35)
     R = k.rivets
     sf = Frame((x_out, 0, 0), (0, -1, 0), (0, 0, 1))
     R.outline(sf, [(-y1, FLOOR + 0.006), (-y0, FLOOR + 0.006), (-y0, zt - 0.08), (-y1, zt - 0.08)], spacing=0.13, inset=0.025)
@@ -330,7 +378,7 @@ def turret(k):
             k.add(rod('hatch_hinge', rf.p(-0.08 + dx - 0.05, e, hz), rf.p(-0.08 + dx + 0.05, e, hz), 0.016), 'paint', group='turret')
         k.add(rod('hatch_handle', rf.p(-0.16, cy - sy * 0.08, hz + 0.012), rf.p(0.0, cy - sy * 0.08, hz + 0.012), 0.007), 'steel', group='turret')
     T.periscope_gundlach(k, rf.p(-0.33, 0.18, 0.014), group='turret')
-    vent = lathe('t_vent', [(0, 0.1), (0.02, 0.1), (0.04, 0.085), (0.055, 0.05), (0.06, 0)], axis='Z', segs=14, loc=rf.p(0.36, 0.0, 0.03))
+    vent = lathe('t_vent', [(0, 0.1), (0.02, 0.1), (0.04, 0.085), (0.055, 0.05), (0.06, 0)], axis='Z', segs=14, loc=rf.p(0.36, 0.0, 0.012))
     k.add(vent, 'paint', group='turret')
     for x, y in ((-0.44, 0.36), (0.44, 0.36), (-0.36, -0.86), (0.36, -0.86)):
         T.lifting_eye(k, rf.p(x, y, 0.014), group='turret')
@@ -368,7 +416,7 @@ def gun(k):
     # coaxial MG: armoured jacket through the drum, barrel with the muzzle booster
     m = G + V((0.215, 0, -0.01))
     k.add(lathe('mg_sleeve', [(0.15, 0), (0.15, 0.05), (0.35, 0.046), (0.37, 0.034), (0.40, 0.03), (0.40, 0)], axis='Y', segs=12, loc=m), 'paint', group='mantlet')
-    k.add(lathe('mg_barrel', [(0.39, 0.011), (0.47, 0.011), (0.475, 0.016), (0.51, 0.016), (0.51, 0.006), (0.50, 0.006)], axis='Y', segs=10, loc=m), 'dark', group='mantlet')
+    k.add(lathe('mg_barrel', [(0.39, 0.011), (0.47, 0.011), (0.475, 0.016), (0.51, 0.016), (0.51, 0.006), (0.50, 0.006), (0.50, 0)], axis='Y', segs=10, loc=m), 'dark', group='mantlet')
     # gunner's telescope aperture on the left of the gun
     s = G + V((-0.19, 0.0, 0.05))
     k.add(lathe('sight_hood', [(0.17, 0), (0.17, 0.035), (0.245, 0.032), (0.245, 0.0)], axis='Y', segs=10, loc=s), 'paint', group='mantlet')

@@ -17,7 +17,12 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from mathutils import Vector as V  # noqa: E402
 
+import bmesh  # noqa: E402
+import bpy  # noqa: E402
+from mathutils import Matrix  # noqa: E402
+
 import tank_lib as T  # noqa: E402
+import wlib as W  # noqa: E402
 from tank_lib import (arc_strip, box, cyl, edge_frame, edge_plate, lathe, leaf_spring, loft_rings, plate,  # noqa: E402
                       prism, rect, rod, side_frame, Frame)
 
@@ -31,6 +36,7 @@ SX = 0.90      # half width of the superstructure
 TX = 1.05      # track centre line
 FX = 1.20      # outer edge of the track guards
 TUR = V((0, SPEC['turretForward'], ROOF))  # turret ring centre
+WHEEL_SEGS = 16  # road-wheel sides (tyre silhouette)
 
 LOW = [(-2.20, BELLY), (2.02, BELLY), (2.17, 0.40), (2.27, 0.49), (2.31, 0.60), (2.28, 0.70), (1.82, 0.94), (1.78, FLOOR),
        (-2.24, FLOOR), (-2.22, 0.55)]
@@ -38,6 +44,115 @@ EH = 0.14     # the engine compartment stands this much above the fighting compa
 # superstructure side profile: sloped driver's plate, fighting-compartment roof, the step up behind the turret
 # (outside the turret's swept radius), the raised engine deck, the steep rear slope and the rear plate
 SUP = [(1.86, FLOOR), (1.68, ROOF), (-0.98, ROOF), (-1.10, ROOF + EH), (-1.84, ROOF + EH), (-2.22, 1.06), (-2.25, FLOOR)]
+
+
+# ------------------------------------------------------------------------------------------------
+# Budget helpers (this tank only). The contract's LOD0 budget is 30k triangles as drawn, which includes the
+# 2 x 103 instanced track links, so the rivet heads and the link template are built leaner than the kit default.
+# ------------------------------------------------------------------------------------------------
+class LeanRivets(T.Rivets):
+    """Snap-head rivets as smooth-shaded five-sided domes of 5 triangles (the kit's default has 15). Shaded smooth
+    they read as round heads at any game distance; there are about 640 of them on the 7TP."""
+
+    def __init__(self, r=0.0105, h=0.0065):
+        super().__init__(r=r, h=h, segs=5, kind='dome')
+
+    def build(self, name):
+        if not self.items:
+            return None
+        bm = bmesh.new()
+        s = self.segs
+        for p, n, r in self.items:
+            m = Matrix.Translation(p) @ n.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+            ring = [bm.verts.new(m @ V((r * 1.02 * math.cos(math.tau * i / s), r * 1.02 * math.sin(math.tau * i / s), -0.002)))
+                    for i in range(s)]
+            top = bm.verts.new(m @ V((0, 0, self.h)))
+            for i in range(s):
+                bm.faces.new((ring[i], ring[(i + 1) % s], top))
+        me = bpy.data.meshes.new(name)
+        bm.to_mesh(me)
+        bm.free()
+        ob = W.new_obj(name, me)
+        for poly in me.polygons:
+            poly.use_smooth = True
+        T.mark_round(ob)
+        return ob
+
+
+def lean_link(k, pitch, width, thick, horn, grouser):
+    """Replace the kit's track-link template (38 triangles) with a 26-triangle one of the same envelope: a
+    hexagonal shoe section (chamfered hinge ends on the inner face, the outer face rising to a flat transverse
+    grouser pad) and a wedge-shaped centre guide horn."""
+    p, t, hw = pitch, thick / 2, width / 2
+    prof = [(-0.46 * p, t), (0.46 * p, t), (0.5 * p, -t), (0.2 * p, -t - grouser), (-0.2 * p, -t - grouser),
+            (-0.5 * p, -t)]
+    bm = bmesh.new()
+    r0 = [bm.verts.new((-hw, y, z)) for y, z in prof]
+    r1 = [bm.verts.new((hw, y, z)) for y, z in prof]
+    n = len(prof)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((r0[i], r0[j], r1[j], r1[i]))
+    bm.faces.new(list(reversed(r0)))
+    bm.faces.new(r1)
+    hwid, hh = horn
+    hp = [(-0.3 * p, t - 0.002), (0.3 * p, t - 0.002), (0.0, t + hh)]
+    a = [bm.verts.new((-hwid / 2, y, z)) for y, z in hp]
+    b = [bm.verts.new((hwid / 2, y, z)) for y, z in hp]
+    bm.faces.new(list(reversed(a)))
+    bm.faces.new(b)
+    for i in (1, 2):
+        j = (i + 1) % 3
+        bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.normal_update()
+    # every face must point away from its own part's centre (the kit's orientation check runs on export)
+    faces = list(bm.faces)
+    for i, f in enumerate(faces):
+        ref = V((0, 0, -grouser / 3)) if i < n + 2 else V((0, 0, t + hh / 3))
+        if f.normal.dot(f.calc_center_median() - ref) < 0:
+            f.normal_flip()
+    tl = k.track_link
+    old = tl.data
+    me = bpy.data.meshes.new('track_link')
+    bm.to_mesh(me)
+    bm.free()
+    tl.data = me
+    bpy.data.meshes.remove(old)
+    W.assign(tl, k.mats['steel'])
+
+
+def lod1_wheels(k, wheels, tx, w, r_hub):
+    """LOD1 road wheels matching LOD0's colours: painted disc faces with a black rubber rim ring and tread band
+    (the kit's stand-ins are solid rubber cylinders, so the wheel row went black at the LOD switch)."""
+    for ob in [o for o in k.lod_parts['hull'] if o.name.split('.')[0] == 'lw']:
+        k.lod_parts['hull'].remove(ob)
+        bpy.data.objects.remove(ob)
+    paint, rubber = k.mats['paint'], k.mats['rubber']
+    for s in (-1, 1):
+        for (y, z, r) in wheels:
+            a, b = -w / 2, w / 2
+            ob = T.lathe('lwp', [(a, 0), (a, r_hub), (a, r), (b, r), (b, r_hub), (b, 0)], axis='X', segs=10, loc=(s * tx, y, z))
+            me = ob.data
+            me.materials.clear()
+            me.materials.append(paint)
+            me.materials.append(rubber)
+            for poly in me.polygons:
+                rad = min(math.hypot(me.vertices[i].co.y, me.vertices[i].co.z) for i in poly.vertices)
+                poly.material_index = 1 if rad > r_hub - 1e-4 else 0
+            k.lod_parts['hull'].append(ob)
+
+
+def driver_eye(path):
+    """Add the 'driver_eye' empty (the driver's eye at his visor slit, front right) to the exported glb: the game's
+    driver camera should sit here instead of a point derived from the hull size. It lies just outside the slit
+    plate, inside the visor box's outline, so from here every part of the own hull faces away from the camera."""
+    ff, _ = T.edge_frame(SUP[0], SUP[1], 0.008)
+    e = W.empty('driver_eye', ff.p(-0.42, 0.43, 0.075))
+    e.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_apply=True, export_extras=True,
+                              export_image_format='JPEG', export_jpeg_quality=90, export_yup=True, export_vertex_color='ACTIVE')
+    print(f'driver_eye at {tuple(round(c, 3) for c in e.location)} (Blender frame), re-exported {path}')
+    return path
 
 
 # ------------------------------------------------------------------------------------------------
@@ -73,23 +188,23 @@ def hull(k):
     # Front plate (driver's plate), glacis, nose, rear plates
     ob, ff, fl_ = edge_plate('front', SUP[0], SUP[1], -SX - 0.012, SX + 0.012, t=0.022, off=0.008, ext=(0.0, 0.012))
     k.add(ob, 'paint')
-    R.outline(ff, [(-SX - 0.012, 0), (SX + 0.012, 0), (SX + 0.012, fl_), (-SX - 0.012, fl_)], spacing=0.13, inset=0.032, h=0.0)
+    R.outline(ff, [(-SX - 0.012, 0), (SX + 0.012, 0), (SX + 0.012, fl_), (-SX - 0.012, fl_)], spacing=0.15, inset=0.032, h=0.0)
     ob, gf, gl = edge_plate('glacis', LOW[5], LOW[6], -HX - 0.01, HX + 0.01, t=0.02, off=0.007, ext=(0.01, 0.0))
     k.add(ob, 'paint')
-    R.outline(gf, [(-HX, 0), (HX, 0), (HX, gl), (-HX, gl)], spacing=0.13, inset=0.03, h=0.0)
+    R.outline(gf, [(-HX, 0), (HX, 0), (HX, gl), (-HX, gl)], spacing=0.15, inset=0.03, h=0.0)
     for i in (2, 4):  # rivets along the nose seams
         a, b = LOW[i], LOW[i + 1]
         f, L = edge_frame(a, b, 0.0)
-        R.frame_line(f, -HX + 0.05, L * 0.5, HX - 0.05, L * 0.5, 0.13)
+        R.frame_line(f, -HX + 0.05, L * 0.5, HX - 0.05, L * 0.5, 0.15)
     ob, rsf, rsl = edge_plate('rear_slope', SUP[4], SUP[5], -SX - 0.012, SX + 0.012, t=0.02, off=0.007, ext=(0.012, 0.0))
     k.add(ob, 'paint')
-    R.outline(rsf, [(-SX, 0), (SX, 0), (SX, rsl), (-SX, rsl)], spacing=0.13, inset=0.03, h=0.0)
+    R.outline(rsf, [(-SX, 0), (SX, 0), (SX, rsl), (-SX, rsl)], spacing=0.15, inset=0.03, h=0.0)
     ob, rpf, rpl = edge_plate('rear', SUP[5], SUP[6], -SX - 0.012, SX + 0.012, t=0.02, off=0.007, ext=(0.01, 0.0))
     k.add(ob, 'paint')
-    R.frame_line(rpf, -SX + 0.03, 0.03, SX - 0.03, 0.03, 0.13)
+    R.frame_line(rpf, -SX + 0.03, 0.03, SX - 0.03, 0.03, 0.15)
     ob, lrf, lrl = edge_plate('rear_low', LOW[8], LOW[0], -HX - 0.008, HX + 0.008, t=0.018, off=0.006)
     k.add(ob, 'paint')
-    R.outline(lrf, [(-HX, 0), (HX, 0), (HX, lrl), (-HX, lrl)], spacing=0.13, inset=0.03, h=0.0)
+    R.outline(lrf, [(-HX, 0), (HX, 0), (HX, lrl), (-HX, lrl)], spacing=0.15, inset=0.03, h=0.0)
 
     # Driver's visor box on the front plate (right): armoured hood with a hinged visor flap and a slit
     vf = ff
@@ -121,7 +236,7 @@ def hull(k):
         T.lifting_eye(k, (x, y, z + 0.012))
 
     # Turret ring guard
-    k.add(cyl('ring_guard', 0.56, 0.05, TUR + V((0, 0, 0.035)), axis='Z', segs=24), 'paint')
+    k.add(cyl('ring_guard', 0.56, 0.05, TUR + V((0, 0, 0.035)), axis='Z', segs=20), 'paint')
 
     # Raised engine deck over the Saurer diesel (the 7TP's rear stands above the Vickers' because the diesel is
     # taller): louvred air intakes either side of the engine access hatch
@@ -309,8 +424,8 @@ def gun(k):
     k.add(box('mantlet_l', (0.64, 0.12, 0.36), G + V((0, 0.16, 0))), 'paint', group='barrel', lod=1)
     # coaxial MG: armoured sleeve, barrel with the muzzle booster
     m = G + V((0.18, 0, -0.03))
-    k.add(lathe('mg_sleeve', [(0.12, 0), (0.12, 0.042), (0.31, 0.042), (0.33, 0.032), (0.36, 0.03), (0.36, 0)], axis='Y', segs=16, loc=m), 'paint', group='mantlet')
-    k.add(lathe('mg_barrel', [(0.35, 0.011), (0.43, 0.011), (0.435, 0.016), (0.47, 0.016), (0.47, 0.006), (0.46, 0.006)], axis='Y', segs=10, loc=m), 'dark', group='mantlet')
+    k.add(lathe('mg_sleeve', [(0.12, 0), (0.12, 0.042), (0.31, 0.042), (0.33, 0.032), (0.36, 0.03), (0.36, 0)], axis='Y', segs=12, loc=m), 'paint', group='mantlet')
+    k.add(lathe('mg_barrel', [(0.35, 0.011), (0.43, 0.011), (0.435, 0.016), (0.47, 0.016), (0.47, 0.006), (0.46, 0.006), (0.46, 0)], axis='Y', segs=10, loc=m), 'dark', group='mantlet')
     k.mg_muzzle = m + V((0, 0.47, 0))
     k.muzzle = G + V((0, L, 0))
 
@@ -318,6 +433,7 @@ def gun(k):
 # ------------------------------------------------------------------------------------------------
 def build():
     k = T.Kit('7tp', SPEC, paint=0x55593a)
+    k.rivets, k.rivets_turret, k.rivets_gun = LeanRivets(), LeanRivets(), LeanRivets()
     k.turret_origin = TUR.copy()
     k.gun_origin = TUR + V((0, 0.53, 0.34))
     t = 0.016
@@ -341,10 +457,12 @@ def build():
     turret(k)
     gun(k)
     k.running_gear(dict(track_x=TX, track_w=0.267, pitch=0.09, thick=t, horn=(0.034, 0.055), grouser=0.012,
-                        wheels=wheels, wheel_w=0.085, wheel_gap=0.07, wheel_tyre=0.032, wheel_segs=13,
+                        wheels=wheels, wheel_w=0.085, wheel_gap=0.07, wheel_tyre=0.032, wheel_segs=WHEEL_SEGS,
                         sprocket=sp, sprocket_w=0.032, sprocket_gap=0.07, idler=idl, idler_w=0.05, idler_gap=0.07,
                         rollers=rollers, roller_w=0.045, roller_gap=0.07, roller_tyre=0.018, sag=0.012))
-    return k.finish(lod1_ratio=1.0)
+    lean_link(k, k.tracks['L']['pitch'], 0.267, t, (0.034, 0.055), 0.012)
+    lod1_wheels(k, wheels, TX, 0.085 * 2 + 0.07, 0.15 - 0.032)
+    return driver_eye(k.finish(lod1_ratio=1.0))
 
 
 if __name__ == '__main__':

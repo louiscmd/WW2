@@ -27,6 +27,13 @@ def finish(name, wood_parts, metal_parts, moving, points, wood_mat, metal_mat, s
         if not parts:
             continue
         ob = W.join(label, parts)
+        if label == 'sights':
+            # Sight blades are concave outlines (notches): triangulate them here so the baked normal
+            # map and the exported triangles agree (otherwise the flat faces show diagonal shading).
+            tri = ob.modifiers.new('tri', 'TRIANGULATE')
+            tri.quad_method = 'BEAUTY'
+            tri.ngon_method = 'BEAUTY'
+            W.apply_mods(ob)
         W.shade_smooth(ob, 40)
         W.assign(ob, mat)
         W.unwrap(ob)
@@ -75,6 +82,178 @@ def stretch(objs, x0, k):
                 v.co = inv @ Vector((X(w.x), w.y, w.z))
 
 
+# ------------------------------------------------------------------------------------------------
+# Sights. Every sight is built from real profiles (notched leaves, barleycorn blades, hoods, ears,
+# apertures), not blocks, at the real sizes, and the `sight_rear` / `sight_front` points sit exactly on
+# the aiming references: the top edge (shoulders) of the rear notch or the centre of the aperture, and
+# the tip of the front blade. The German "gestrichen Korn" picture: the tip of the front sight level
+# with the shoulders of the notch, in its middle. Both points are at the same height above the bore.
+# ------------------------------------------------------------------------------------------------
+def prism(name, pts, a0, a1, axis='X', bevel=0.0):
+    """A flat 2D outline extruded from a0 to a1 along `axis`. The outline is in (y, z) for axis X, in
+    (x, z) for axis Y and in (x, y) for axis Z. Concave outlines (notches) are fine."""
+    import bmesh
+    bm = bmesh.new()
+
+    def co(p, a):
+        return (a, p[0], p[1]) if axis == 'X' else (p[0], a, p[1]) if axis == 'Y' else (p[0], p[1], a)
+    v0 = [bm.verts.new(co(p, a0)) for p in pts]
+    v1 = [bm.verts.new(co(p, a1)) for p in pts]
+    bm.faces.new(v0)
+    bm.faces.new(list(reversed(v1)))
+    n = len(pts)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((v0[i], v1[i], v1[j], v0[j]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    me = bpy.data.meshes.new(name)
+    bm.to_mesh(me)
+    bm.free()
+    ob = W.new_obj(name, me)
+    if bevel:
+        W.add_mods(ob, bevel=bevel, segments=1, weighted=False)
+    return ob
+
+
+def arc(cx, cz, r, a0, a1, n):
+    """Points on a circular arc (degrees), for outlines."""
+    return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)), cz + r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+
+
+def notch_plate(name, x, thick, width, z0, zs, kind='V', half=0.0026, depth=0.0020, flat=0.00022, bevel=0.00012, corner=0.0009):
+    """Rear sight blade seen from behind: width across, from z0 up to the shoulders zs, with a V, U or
+    square notch cut from the top and the outer top corners broken (`corner`). Thickness `thick` along
+    the bore, rear face at x."""
+    w = width / 2
+    c = min(corner, (w - half) * 0.5, (zs - z0) * 0.4)
+    if kind == 'V':
+        cut = [(half, zs), (flat, zs - depth), (-flat, zs - depth), (-half, zs)]
+    elif kind == 'U':
+        r = half
+        cut = [(half, zs)] + [(p[0], p[1]) for p in arc(0, zs - depth + r, r, 0, -180, 10)][1:-1] + [(-half, zs)]
+    else:  # square (Patridge)
+        cut = [(half, zs), (half, zs - depth), (-half, zs - depth), (-half, zs)]
+    pts = [(-w, z0), (w, z0), (w, zs - c), (w - c, zs)] + cut + [(-w + c, zs), (-w, zs - c)]
+    return prism(name, pts, x, x + thick, 'X', bevel=bevel)
+
+
+def barleycorn(name, x, thick, base_w, z0, zt, tip=0.00025, shoulder=None):
+    """Front sight blade seen from behind. Barleycorn (Dachkorn): an inverted V up to a fine tip; with
+    `shoulder` (height) the sides run parallel up to there first (post with a pointed top)."""
+    b = base_w / 2
+    if shoulder is None:
+        pts = [(-b, z0), (b, z0), (tip, zt), (-tip, zt)]
+    else:
+        pts = [(-b, z0), (b, z0), (b, shoulder), (tip, zt), (-tip, zt), (-b, shoulder)]
+    ob = prism(name, pts, x - thick / 2, x + thick / 2, 'X', bevel=0.0001)
+    return ob
+
+
+def post(name, x, thick, width, z0, zt):
+    """Flat-topped front post (blade) seen from behind."""
+    w = width / 2
+    return prism(name, [(-w, z0), (w, z0), (w, zt), (-w, zt)], x - thick / 2, x + thick / 2, 'X', bevel=0.0001)
+
+
+def hood(name, x, length, zc, r_in, t, zb, segs=16):
+    """Sheet-steel sight hood: an inverted U over the front sight, legs down to zb, open at both ends."""
+    ro = r_in + t
+    outer = arc(0, zc, ro, 0, 180, segs)
+    inner = arc(0, zc, r_in, 180, 0, segs)
+    pts = [(ro, zb)] + outer + [(-ro, zb), (-r_in, zb)] + inner + [(r_in, zb)]
+    return prism(name, pts, x - length / 2, x + length / 2, 'X', bevel=0.0002)
+
+
+def ears(name, x, length, gap, t, z0, zt):
+    """Two protective ears (wings) either side of a front blade: side plates with rounded tops."""
+    out = []
+    r = length / 2
+    prof = [(x - r, z0), (x + r, z0)] + arc(x, zt - r, r, 0, 180, 10)
+    for side in (-1, 1):
+        y0 = side * gap / 2
+        out.append(prism(f'{name}{side}', prof, min(y0, y0 + side * t), max(y0, y0 + side * t), 'Y', bevel=0.0002))
+    return out
+
+
+def tangent_rear(x, zs, barrel_r, polish=False):
+    """Mauser tangent rear sight (Kar98k Schiebevisier, wz. 29 / wz. 98a celownik krzywiznowy): a base
+    clamped on the barrel with curved cam cheeks, a leaf hinged at its front end, a spring-loaded slider
+    with its two catch buttons, and the V-notch blade at the rear end of the leaf (rear face at x)."""
+    p = []
+    L = 0.068
+    xf = x + L
+    zb = barrel_r - 0.002
+    p.append(W.cyl('rs_collar', barrel_r + 0.0022, 0.030, (x + 0.020, 0, 0), segs=28, bevel=0.0006))
+    # Base bed on the barrel and the two cam cheeks (higher at the rear: the slider lifts the leaf)
+    p.append(W.box('rs_bed', (L, 0.0175, 0.0060), (x + L / 2, 0, zb + 0.003), bevel=0.0010))
+    cheek = [(x + 0.004, zb), (xf - 0.002, zb), (xf - 0.002, zs - 0.0080)] + \
+            [(xf - 0.016 - (xf - 0.020 - x - 0.004) * i / 8, zs - 0.0075 + 0.0029 * math.sin(math.pi / 2 * i / 8)) for i in range(9)]
+    for side in (-1, 1):
+        y0 = side * 0.0076
+        p.append(prism(f'rs_cheek{side}', cheek, min(y0, y0 + side * 0.0020), max(y0, y0 + side * 0.0020), 'Y', bevel=0.0003))
+    # Hinge pin at the front, leaf, slider with catches
+    p.append(W.cyl('rs_pin', 0.0016, 0.0200, (xf - 0.005, 0, zs - 0.0068), axis='Y', segs=12))
+    lz = zs - 0.0045
+    leaf = prism('rs_leaf', [(x + 0.0010, lz - 0.0011), (xf - 0.004, zs - 0.0080), (xf - 0.004, zs - 0.0056), (x + 0.0010, lz + 0.0011)], -0.0068, 0.0068, 'Y', bevel=0.0002)
+    p.append(leaf)
+    sx = x + 0.016
+    p.append(prism('rs_slider', [(-0.0103, lz - 0.0030), (0.0103, lz - 0.0030), (0.0103, lz + 0.0019), (-0.0103, lz + 0.0019)], sx - 0.0050, sx + 0.0050, 'X', bevel=0.0005))
+    for side in (-1, 1):
+        p.append(W.cyl(f'rs_catch{side}', 0.0019, 0.0022, (sx, side * 0.0112, lz - 0.0006), axis='Y', segs=12))
+    # Notch blade standing on the rear end of the leaf
+    p.append(notch_plate('rs_notch', x, 0.0026, 0.0168, lz - 0.0010, zs, 'V', half=0.0027, depth=0.0021))
+    return p
+
+
+def lange_rear(x, zs, barrel_r):
+    """Gewehr 98 Lange-Visier ("roller-coaster" sight): a long base on the barrel whose two cheeks have
+    the humped cam profile, a long leaf hinged at the front, the slider (at its lowest, 400 m setting
+    near the rear) and the V-notch blade at the rear end of the leaf (rear face at x)."""
+    p = []
+    L = 0.094
+    xf = x + L
+    zb = barrel_r - 0.002
+    for k, cx in enumerate((x + 0.014, xf - 0.012)):
+        p.append(W.cyl(f'rs_collar{k}', barrel_r + 0.0020, 0.020, (cx, 0, 0), segs=28, bevel=0.0006))
+    p.append(W.box('rs_bed', (L, 0.0170, 0.0060), (x + L / 2, 0, zb + 0.003), bevel=0.0010))
+    n = 16
+    top = []
+    for i in range(n + 1):
+        t = i / n  # 0 at the front, 1 at the rear
+        hump = math.sin(math.pi * min(1.0, (1 - t) / 0.9) ** 0.85)
+        top.append((xf - 0.003 - (L - 0.007) * t, zs - 0.0092 + 0.0044 * hump + 0.0012 * t))
+    cheek = [(x + 0.004, zb), (xf - 0.003, zb)] + top
+    for side in (-1, 1):
+        y0 = side * 0.0074
+        p.append(prism(f'rs_cheek{side}', cheek, min(y0, y0 + side * 0.0020), max(y0, y0 + side * 0.0020), 'Y', bevel=0.0003))
+    p.append(W.cyl('rs_pin', 0.0016, 0.0196, (xf - 0.006, 0, zs - 0.0070), axis='Y', segs=12))
+    lz = zs - 0.0045
+    p.append(prism('rs_leaf', [(x + 0.0010, lz - 0.0011), (xf - 0.005, zs - 0.0082), (xf - 0.005, zs - 0.0058), (x + 0.0010, lz + 0.0011)], -0.0066, 0.0066, 'Y', bevel=0.0002))
+    sx = x + 0.015
+    p.append(prism('rs_slider', [(-0.0100, lz - 0.0036), (0.0100, lz - 0.0036), (0.0100, lz + 0.0018), (-0.0100, lz + 0.0018)], sx - 0.0055, sx + 0.0055, 'X', bevel=0.0005))
+    for side in (-1, 1):
+        p.append(W.cyl(f'rs_catch{side}', 0.0018, 0.0022, (sx, side * 0.0109, lz - 0.0008), axis='Y', segs=12))
+    p.append(notch_plate('rs_notch', x, 0.0026, 0.0160, lz - 0.0010, zs, 'V', half=0.0026, depth=0.0020))
+    return p
+
+
+def mauser_front(x, zs, barrel_r, kind):
+    """Front sight base clamped on the muzzle with a dovetail and the barleycorn blade; kind 'hood'
+    (Kar98k: the sheet-steel Kornschutz), 'ears' (wz. 29: two protective wings) or 'open' (Gew 98, wz. 98a)."""
+    p = [W.cyl('fs_collar', barrel_r + 0.0022, 0.022, (x, 0, 0), segs=28, bevel=0.0006)]
+    top = zs - 0.0085
+    # Under the Kar98k hood the base is as wide as the inside of the hood: its legs clip onto the sides.
+    sw = 0.0080 if kind == 'hood' else 0.0058
+    p.append(prism('fs_saddle', [(x - 0.011, barrel_r - 0.001), (x + 0.011, barrel_r - 0.001), (x + 0.010, top - 0.0010), (x + 0.004, top), (x - 0.006, top), (x - 0.010, top - 0.0016)], -sw, sw, 'Y', bevel=0.0004))
+    p.append(prism('fs_dovetail', [(-0.0052, top - 0.0002), (0.0052, top - 0.0002), (0.0040, top + 0.0016), (-0.0040, top + 0.0016)], x - 0.0045, x + 0.0045, 'X', bevel=0.0002))
+    p.append(barleycorn('fs_blade', x, 0.0040, 0.0030, top + 0.0012, zs, shoulder=zs - 0.0032))
+    if kind == 'hood':
+        p.append(hood('fs_hood', x - 0.0005, 0.019, zs - 0.0072, 0.0080, 0.0008, top - 0.0030))
+    elif kind == 'ears':
+        p.extend(ears('fs_ear', x, 0.0120, 0.0112, 0.0017, top - 0.0020, zs + 0.0018))
+    return p
+
+
 def scope(metal, x0, x1, z, r=0.013):
     """Telescopic sight on two mounts: ocular and objective bells, tube, turret, lens caps."""
     tube = W.lathe('scope', [(x0, 0), (x0, 0.0175), (x0 + 0.045, 0.0175), (x0 + 0.06, r), (x1 - 0.07, r), (x1 - 0.045, 0.018), (x1, 0.018), (x1, 0)], segs=28)
@@ -114,20 +293,6 @@ def mauser(name='kar98k', polish=False, long=False, scoped=False):
     metal.append(W.lathe('receiver', [(0.418, 0), (0.418, 0.0152), (0.448, 0.0158), (0.452, 0.0148), (0.552, 0.0148),
                                       (0.556, 0.0176), (0.596, 0.0176), (0.598, 0)], segs=28))
     metal.append(W.box('clip_guide', (0.012, 0.022, 0.006), (0.433, 0, 0.016), bevel=0.0008))
-    # Rear tangent sight on the barrel
-    metal.append(W.box('rs_base', (0.050, 0.024, 0.010), (0.682, 0, 0.0145), bevel=0.0015))
-    metal.append(W.box('rs_leaf', (0.048, 0.020, 0.0035), (0.680, 0, 0.0225), bevel=0.0008, rot=(0, math.radians(-3), 0)))
-    metal.append(W.box('rs_slider', (0.010, 0.026, 0.006), (0.690, 0, 0.0245), bevel=0.0008))
-    metal.append(W.box('rs_notch', (0.004, 0.018, 0.010), (0.660, 0, 0.0285), bevel=0.0005))
-    # Front sight: base ring, blade and hood (Kar98k) or protective ears (wz. 29)
-    metal.append(W.cyl('fs_base', 0.0118, 0.022, (1.094, 0, 0), segs=22))
-    metal.append(W.box('fs_blade', (0.006, 0.0025, 0.020), (1.094, 0, 0.024), bevel=0.0004))
-    if polish:
-        for side in (-1, 1):
-            metal.append(W.box(f'fs_ear{side}', (0.014, 0.003, 0.024), (1.094, side * 0.0095, 0.022), bevel=0.0006))
-    else:
-        hood = W.torus_arc('fs_hood', 0.0135, 0.0012, math.radians(0), math.radians(180), (1.094, 0, 0.022), rot=(math.radians(90), 0, math.radians(90)), segs=18, tube=6)
-        metal.append(hood)
     # Barrel bands, nose cap with bayonet lug, cleaning rod
     band = [(0.790, 0.017, -0.034, 0.034), (0.796, 0.0175, -0.0345, 0.0345), (0.812, 0.0175, -0.0345, 0.0345), (0.818, 0.017, -0.034, 0.034)]
     metal.append(W.loft('band_lower', band, ring=24, power=2.4))
@@ -153,7 +318,10 @@ def mauser(name='kar98k', polish=False, long=False, scoped=False):
     bolt = [
         W.cyl('bolt_body', 0.0092, 0.115, (0.470, 0, 0.0035), segs=20),
         W.lathe('shroud', [(0.360, 0), (0.360, 0.0080), (0.372, 0.0112), (0.418, 0.0112), (0.420, 0)], segs=22),
-        W.box('safety', (0.012, 0.022, 0.004), (0.385, 0, 0.0135), bevel=0.0008),
+        # Wing safety on the cocking piece, in the fire position: the flag turned flat to the left
+        # (turned up it would block the sight line, which is how the "safe" position is recognised).
+        W.cyl('safety_hub', 0.0042, 0.010, (0.385, 0, 0.0100), segs=14),
+        W.box('safety', (0.010, 0.016, 0.0030), (0.385, 0.0105, 0.0105), bevel=0.0008),
     ]
     # The Kar98k handle leaves the bolt to the right and is bent down along the stock.
     bolt.append(W.rod('bolt_root', (0.430, -0.004, 0.006), (0.430, -0.030, 0.002), 0.0052))
@@ -166,27 +334,36 @@ def mauser(name='kar98k', polish=False, long=False, scoped=False):
         bolt.append(W.sphere('bolt_knob', 0.0105, (0.425, -0.048, -0.031), segs=18))
     if scoped:
         scope(metal, 0.36, 0.665, 0.064)
-    if long and not polish:
-        # Lange "roller-coaster" rear sight of the Gewehr 98, a long hump on the barrel
-        metal.append(W.loft('lange', [(0.630, 0.017, 0.004, 0.024), (0.650, 0.030, 0.004, 0.028), (0.705, 0.031, 0.004, 0.028), (0.720, 0.017, 0.004, 0.022)], ring=16, power=3.0))
     # Linear colours: oiled walnut (Kar98k) or beech (wz. 29).
     wood_mat = W.wood_material('wood', base=(0.150, 0.065, 0.024) if polish else (0.105, 0.042, 0.015), dark=(0.055, 0.022, 0.008) if polish else (0.034, 0.013, 0.005))
     steel = W.steel_material('steel')
     points = {
         'grip': (0.405, 0, -0.050), 'support': (0.760, 0, -0.018), 'muzzle': (1.112, 0, 0),
-        'sight_rear': (0.660, 0, 0.033), 'sight_front': (1.094, 0, 0.034), 'ejection': (0.50, -0.016, 0.012),
+        'ejection': (0.50, -0.016, 0.012),
     }
+    X = lambda x: x
     if long:
         # 740 mm barrel instead of 600 mm: everything forward of the receiver is longer (overall 1.25 m)
         k = (1.250 - 0.60) / (1.112 - 0.60)
         stretch(wood + metal, 0.60, k)
         X = lambda x: 0.60 + (x - 0.60) * k
-        points.update({'support': (X(0.760) + 0.02, 0, -0.018), 'muzzle': (X(1.112), 0, 0), 'sight_front': (X(1.094), 0, 0.034)})
-        if not polish:
-            points['sight_rear'] = (0.712, 0, 0.0345)
+        points.update({'support': (X(0.760) + 0.02, 0, -0.018), 'muzzle': (X(1.112), 0, 0)})
+    # Sights (built after the stretch, at their final places). Sight line 24.5 mm above the bore.
+    ZS = 0.0245
+    if long and not polish:
+        xr = 0.618
+        sights = lange_rear(xr, ZS, 0.0148)
+    else:
+        xr = X(0.634)
+        sights = tangent_rear(xr, ZS, 0.0131)
+    xfs = X(1.094)
+    # Kar98k: hooded barleycorn; wz. 29: barleycorn between two ears; Gew 98 and wz. 98a: open barleycorn.
+    sights += mauser_front(xfs, ZS, 0.0097, ('ears' if not long else 'open') if polish else ('open' if long else 'hood'))
+    points.update({'sight_rear': (xr + 0.0013, 0, ZS), 'sight_front': (xfs, 0, ZS)})
     if scoped:
+        # Through the telescope: the ocular and the objective on the scope axis.
         points.update({'sight_rear': (0.37, 0, 0.064), 'sight_front': (0.66, 0, 0.064)})
-    finish(name, wood, metal, ('bolt', bolt, steel), points, wood_mat, steel)
+    finish(name, wood, metal, ('bolt', bolt, steel), points, wood_mat, steel, extra=[('sights', sights, steel)])
 
 
 def perforate(ob, holes, r=0.0055, stretch_x=1.7):
@@ -232,9 +409,7 @@ def mg34():
     metal.append(W.box('cover_hinge', (0.016, 0.040, 0.012), (0.412, 0, 0.026), bevel=0.003))
     metal.append(W.box('feed_tray', (0.085, 0.112, 0.012), (0.492, 0, 0.010), bevel=0.002))
     metal.append(W.box('cover_latch', (0.010, 0.030, 0.012), (0.553, 0, 0.034), bevel=0.002))
-    # Rear sight at the front of the receiver, cocking handle on the right
-    metal.append(W.box('rs_base', (0.034, 0.030, 0.012), (0.578, 0, 0.026), bevel=0.002))
-    metal.append(W.box('rs_leaf', (0.006, 0.022, 0.024), (0.572, 0, 0.040), bevel=0.0008))
+    # Cocking handle on the right
     metal.append(W.rod('cocking', (0.400, -0.022, -0.004), (0.400, -0.042, -0.006), 0.005))
     metal.append(W.sphere('cocking_knob', 0.008, (0.400, -0.046, -0.006), segs=14))
     # Perforated barrel jacket with the barrel inside, muzzle booster and flash hider
@@ -244,9 +419,6 @@ def mg34():
     metal.append(jacket)
     metal.append(W.lathe('barrel', [(0.560, 0), (0.560, 0.0115), (1.020, 0.0100), (1.020, 0)], segs=20))
     metal.append(W.lathe('muzzle', [(1.018, 0), (1.018, 0.0200), (1.090, 0.0175), (1.150, 0.0165), (1.160, 0.0190), (1.200, 0.0215), (1.214, 0.0215), (1.214, 0.006), (1.205, 0.0055), (1.205, 0)], segs=28))
-    # Front sight (folding post) at the front of the jacket
-    metal.append(W.box('fs_base', (0.020, 0.022, 0.008), (1.005, 0, 0.025), bevel=0.0015))
-    metal.append(W.box('fs_post', (0.004, 0.003, 0.026), (1.005, 0, 0.040), bevel=0.0005))
     # Bipod folded back under the jacket
     metal.append(W.cyl('bipod_clamp', 0.025, 0.020, (0.985, 0, 0), segs=24))
     for side in (-1, 1):
@@ -266,11 +438,28 @@ def mg34():
     metal.append(W.box('belt_entry', (0.040, 0.040, 0.020), (0.485, 0.050, 0.008), bevel=0.002))
     bake = W.plain_material('bakelite', (0.020, 0.010, 0.006), rough=0.38)
     steel = W.steel_material('steel', color=(0.032, 0.034, 0.036), rough=0.45, wear=0.4)
+    # Sights (line 52 mm above the bore). Rear: the folding tangent leaf on the front of the receiver,
+    # raised, with its V notch, slider and catches, on a base with curved cam sides. Front: the folding
+    # barleycorn post on its hinge block at the front of the jacket.
+    ZS = 0.052
+    sights = []
+    sights.append(prism('rs_base', [(0.556, 0.0195), (0.604, 0.0195), (0.604, 0.0250), (0.592, 0.0285), (0.562, 0.0285), (0.556, 0.0262)], -0.0115, 0.0115, 'Y', bevel=0.0008))
+    for side in (-1, 1):
+        y0 = side * 0.0105
+        sights.append(prism(f'rs_cam{side}', [(0.574, 0.026), (0.603, 0.026), (0.603, 0.0300)] + [(0.603 - 0.029 * i / 8, 0.0300 + 0.0060 * math.sin(math.pi / 2 * i / 8)) for i in range(1, 9)], min(y0, y0 + side * 0.0018), max(y0, y0 + side * 0.0018), 'Y', bevel=0.0003))
+    sights.append(W.cyl('rs_hinge', 0.0024, 0.0200, (0.5725, 0, 0.0290), axis='Y', segs=14))
+    sights.append(notch_plate('rs_leaf', 0.5710, 0.0030, 0.0150, 0.0270, ZS, 'V', half=0.0026, depth=0.0024))
+    sights.append(prism('rs_slider', [(-0.0088, 0.0330), (0.0088, 0.0330), (0.0088, 0.0385), (-0.0088, 0.0385)], 0.5695, 0.5755, 'X', bevel=0.0005))
+    for side in (-1, 1):
+        sights.append(W.cyl(f'rs_catch{side}', 0.0018, 0.0022, (0.5725, side * 0.0097, 0.0357), axis='Y', segs=12))
+    sights.append(prism('fs_block', [(0.992, 0.0190), (1.016, 0.0190), (1.015, 0.0262), (0.994, 0.0262)], -0.0080, 0.0080, 'Y', bevel=0.0008))
+    sights.append(W.cyl('fs_hinge', 0.0024, 0.0175, (1.004, 0, 0.0270), axis='Y', segs=14))
+    sights.append(barleycorn('fs_post', 1.004, 0.0035, 0.0042, 0.0262, ZS, shoulder=ZS - 0.0040))
     points = {
         'grip': (0.302, 0, -0.075), 'support': (0.700, 0, -0.030), 'muzzle': (1.214, 0, 0),
-        'sight_rear': (0.572, 0, 0.052), 'sight_front': (1.005, 0, 0.053), 'ejection': (0.47, 0, -0.03),
+        'sight_rear': (0.5725, 0, ZS), 'sight_front': (1.004, 0, ZS), 'ejection': (0.47, 0, -0.03),
     }
-    finish('mg34', stock, metal, None, points, bake, steel, size=1024)
+    finish('mg34', stock, metal, None, points, bake, steel, size=1024, extra=[('sights', sights, steel)])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -294,29 +483,42 @@ def bar28():
     metal.append(W.box('ejection_cover', (0.060, 0.004, 0.022), (0.445, -0.018, 0.004), bevel=0.0008))
     metal.append(W.rod('cocking', (0.500, 0.017, -0.010), (0.500, 0.036, -0.010), 0.0045))
     metal.append(W.box('cocking_tip', (0.012, 0.012, 0.010), (0.500, 0.040, -0.010), bevel=0.002))
-    # Rear sight (aperture on a ladder) at the back of the receiver
-    metal.append(W.box('rs_base', (0.030, 0.028, 0.010), (0.320, 0, 0.026), bevel=0.0015))
-    metal.append(W.box('rs_ladder', (0.008, 0.020, 0.030), (0.322, 0, 0.044), bevel=0.0008))
-    metal.append(W.cyl('rs_aperture', 0.0055, 0.004, (0.322, 0, 0.056), axis='X', segs=14))
     # Barrel above a wooden fore-end that covers the gas cylinder; gas block, bipod, flash hider
     metal.append(W.lathe('barrel', [(0.560, 0), (0.560, 0.0150), (0.600, 0.0140), (0.900, 0.0120), (1.060, 0.0108), (1.060, 0)], segs=24))
     wood.append(W.loft('forend', [(0.565, -0.016, -0.052, 0.036), (0.580, -0.012, -0.055, 0.040), (0.800, -0.012, -0.050, 0.038), (0.815, -0.016, -0.046, 0.034)], ring=20, power=2.6))
     metal.append(W.cyl('gas_tube', 0.0085, 0.130, (0.880, 0, -0.030), segs=16))
     metal.append(W.box('gas_block', (0.030, 0.030, 0.056), (0.950, 0, -0.012), bevel=0.003))
     metal.append(W.lathe('flash_hider', [(1.055, 0), (1.055, 0.0135), (1.110, 0.0165), (1.112, 0.0060), (1.100, 0.0055), (1.100, 0)], segs=24))
-    metal.append(W.box('fs_base', (0.020, 0.018, 0.010), (1.050, 0, 0.016), bevel=0.0015))
-    metal.append(W.box('fs_blade', (0.010, 0.003, 0.018), (1.050, 0, 0.028), bevel=0.0005))
     metal.append(W.cyl('bipod_clamp', 0.016, 0.020, (1.030, 0, 0), segs=20))
     for side in (-1, 1):
         metal.append(W.rod(f'leg{side}', (1.025, side * 0.012, -0.012), (0.780, side * 0.022, -0.062), 0.005, segs=10))
         metal.append(W.cyl(f'spike{side}', 0.006, 0.026, (0.770, side * 0.022, -0.066), segs=10))
     wood_mat = W.wood_material('wood', base=(0.110, 0.045, 0.017), dark=(0.040, 0.016, 0.006))
     steel = W.steel_material('steel', color=(0.034, 0.036, 0.040), rough=0.42, wear=0.38)
+    # Sights (line 50 mm above the bore). Rear: the folding leaf at the back of the receiver, raised: two
+    # side bars with a top bar, and the slide with the peep aperture (3.4 mm hole). Front: a flat-topped
+    # blade on a tall base on the muzzle, between two protective ears.
+    ZS = 0.050
+    sights = []
+    sights.append(prism('rs_base', [(0.302, 0.0185), (0.342, 0.0185), (0.342, 0.0255), (0.337, 0.0275), (0.307, 0.0275), (0.302, 0.0250)], -0.0125, 0.0125, 'Y', bevel=0.0008))
+    sights.append(W.cyl('rs_hinge', 0.0024, 0.0190, (0.3225, 0, 0.0285), axis='Y', segs=14))
+    for side in (-1, 1):
+        sights.append(W.box(f'rs_bar{side}', (0.0030, 0.0026, 0.0350), (0.3225, side * 0.0058, 0.0445), bevel=0.0003))
+    sights.append(W.box('rs_top', (0.0030, 0.0142, 0.0028), (0.3225, 0, 0.0620), bevel=0.0003))
+    ring = W.lathe('rs_aperture', [(-0.0016, 0.0017), (-0.0016, 0.0062), (0.0016, 0.0062), (0.0016, 0.0017), (-0.0016, 0.0017)], segs=28, closed=False)
+    ring.location = (0.3225, 0, ZS)
+    sights.append(ring)
+    for side in (-1, 1):
+        sights.append(W.box(f'rs_slide{side}', (0.0050, 0.0030, 0.0110), (0.3225, side * 0.0062, ZS), bevel=0.0004))
+    sights.append(W.cyl('fs_collar', 0.0132, 0.012, (1.048, 0, 0), segs=24, bevel=0.0005))
+    sights.append(prism('fs_tower', [(1.0410, 0.0090), (1.0550, 0.0090), (1.0545, 0.0370), (1.0455, 0.0375), (1.0420, 0.0340)], -0.0046, 0.0046, 'Y', bevel=0.0005))
+    sights.append(post('fs_blade', 1.0490, 0.0030, 0.0024, 0.0360, ZS))
+    sights.extend(ears('fs_ear', 1.0490, 0.0120, 0.0088, 0.0018, 0.0290, ZS + 0.0025))
     points = {
         'grip': (0.318, 0, -0.085), 'support': (0.700, 0, -0.050), 'muzzle': (1.112, 0, 0),
-        'sight_rear': (0.322, 0, 0.056), 'sight_front': (1.050, 0, 0.037), 'ejection': (0.445, -0.018, 0.004),
+        'sight_rear': (0.3225, 0, ZS), 'sight_front': (1.049, 0, ZS), 'ejection': (0.445, -0.018, 0.004),
     }
-    finish('rkm_wz28', wood, metal, None, points, wood_mat, steel, size=1024)
+    finish('rkm_wz28', wood, metal, None, points, wood_mat, steel, size=1024, extra=[('sights', sights, steel)])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -329,14 +531,14 @@ def p08():
     # Barrel (round, 102 mm) with the barrel extension (receiver) and front sight
     metal.append(W.lathe('barrel', [(0.075, 0), (0.075, 0.0105), (0.090, 0.0090), (0.205, 0.0078), (0.208, 0.0072), (0.208, 0)], segs=24))
     metal.append(W.cyl('bore', 0.0045, 0.003, (0.2085, 0, 0), segs=14))
-    metal.append(W.box('fs', (0.008, 0.003, 0.008), (0.198, 0, 0.011), bevel=0.0005))
     metal.append(W.box('receiver', (0.100, 0.0165, 0.020), (0.030, 0, 0.003), bevel=0.0035))
     metal.append(W.box('frame_ears', (0.020, 0.021, 0.022), (-0.052, 0, 0.004), bevel=0.003))
     # Toggle: two links and the knurled finger grips either side
-    metal.append(W.box('toggle_front', (0.036, 0.014, 0.012), (0.000, 0, 0.016), bevel=0.0015))
-    metal.append(W.box('toggle_rear', (0.030, 0.014, 0.012), (-0.034, 0, 0.016), bevel=0.0015))
-    metal.append(W.cyl('toggle_knobs', 0.0085, 0.036, (-0.028, 0, 0.018), axis='Y', segs=18))
-    metal.append(W.box('rs', (0.006, 0.010, 0.005), (-0.044, 0, 0.0235), bevel=0.0005))
+    metal.append(W.box('toggle_front', (0.036, 0.014, 0.011), (0.000, 0, 0.0140), bevel=0.0015))
+    metal.append(W.box('toggle_rear', (0.030, 0.014, 0.011), (-0.034, 0, 0.0140), bevel=0.0015))
+    metal.append(W.cyl('toggle_pin', 0.0042, 0.019, (-0.019, 0, 0.0140), axis='Y', segs=16))
+    for side in (-1, 1):
+        metal.append(W.cyl(f'toggle_knob{side}', 0.0085, 0.0085, (-0.028, side * 0.0132, 0.0150), axis='Y', segs=20, bevel=0.0008))
     # Frame, raked grip, trigger guard, trigger, magazine base (wooden knob)
     metal.append(W.box('frame', (0.112, 0.019, 0.016), (0.012, 0, -0.015), bevel=0.003))
     path = [(-0.020, -0.016), (-0.034, -0.045), (-0.050, -0.080), (-0.064, -0.110), (-0.068, -0.120)]
@@ -348,11 +550,18 @@ def p08():
     grips.append(W.box('mag_knob', (0.032, 0.022, 0.009), (-0.067, 0, -0.123), bevel=0.002, rot=(0, math.radians(-30), 0)))
     steel = W.steel_material('steel', color=(0.030, 0.032, 0.040), rough=0.28, wear=0.4)
     walnut = W.wood_material('walnut', base=(0.090, 0.036, 0.013), dark=(0.030, 0.011, 0.004))
+    # Sights (line 21.5 mm above the bore): the V notch on the rear toggle link, the barleycorn on a
+    # dovetailed base at the muzzle.
+    ZS = 0.0215
+    sights = [notch_plate('rs', -0.0480, 0.0035, 0.0100, 0.0180, ZS, 'V', half=0.0019, depth=0.0017)]
+    sights.append(prism('fs_base', [(0.1925, 0.0060), (0.2030, 0.0060), (0.2025, 0.0102), (0.1935, 0.0106)], -0.0034, 0.0034, 'Y', bevel=0.0004))
+    sights.append(prism('fs', [(0.1935, 0.0100), (0.2005, 0.0100), (0.1995, ZS - 0.0040), (0.1950, ZS - 0.0040)], -0.0012, 0.0012, 'Y', bevel=0.0001))
+    sights.append(barleycorn('fs_tip', 0.1972, 0.0030, 0.0024, ZS - 0.0042, ZS, shoulder=ZS - 0.0022))
     points = {
         'grip': (-0.042, 0, -0.058), 'support': (-0.045, 0.012, -0.068), 'muzzle': (0.208, 0, 0),
-        'sight_rear': (-0.044, 0, 0.0265), 'sight_front': (0.198, 0, 0.015), 'ejection': (0.020, 0, 0.014),
+        'sight_rear': (-0.0462, 0, ZS), 'sight_front': (0.1972, 0, ZS), 'ejection': (0.020, 0, 0.014),
     }
-    finish('p08', grips, metal, None, points, walnut, steel, size=1024)
+    finish('p08', grips, metal, None, points, walnut, steel, size=1024, extra=[('sights', sights, steel)])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -370,11 +579,6 @@ def mp38():
     metal.append(W.lathe('barrel', [(0.300, 0), (0.300, 0.0105), (0.330, 0.0100), (0.335, 0.0090), (0.515, 0.0090), (0.518, 0.0082), (0.518, 0)], segs=24))
     metal.append(W.cyl('bore', 0.0045, 0.003, (0.5185, 0, 0), segs=14))
     metal.append(W.box('rest_bar', (0.090, 0.016, 0.012), (0.470, 0, -0.016), bevel=0.0015))
-    metal.append(W.lathe('fs_hood', [(0.500, 0.0085), (0.500, 0.0125), (0.512, 0.0125), (0.512, 0.0085)], segs=20, closed=False))
-    metal.append(W.box('fs_post', (0.006, 0.0022, 0.012), (0.506, 0, 0.016), bevel=0.0004))
-    # Rear sight (flip) on the receiver
-    metal.append(W.box('rs_base', (0.026, 0.020, 0.008), (0.205, 0, 0.020), bevel=0.0012))
-    metal.append(W.box('rs_leaf', (0.004, 0.016, 0.012), (0.200, 0, 0.028), bevel=0.0005))
     # Magazine housing and the long 32-round box magazine
     metal.append(W.box('mag_well', (0.036, 0.028, 0.065), (0.230, 0, -0.045), bevel=0.0015))
     metal.append(W.cyl('well_hole', 0.006, 0.030, (0.230, 0, -0.045), axis='Y', segs=14))
@@ -397,12 +601,25 @@ def mp38():
     metal.append(W.sphere('cocking_knob', 0.0065, (0.180, 0.039, 0.002), segs=12))
     steel = W.steel_material('steel', color=(0.04, 0.042, 0.045), rough=0.42)
     bake = W.plain_material('bakelite', (0.014, 0.006, 0.004), rough=0.34)
+    # Sights (line 30 mm above the bore). Rear: the fixed 100 m V-notch leaf on a base on the receiver,
+    # with the 200 m flip leaf folded flat in front of it. Front: the barleycorn post on a tall base
+    # clamped to the muzzle, under its sheet-steel hood.
+    ZS = 0.030
+    sights = []
+    sights.append(prism('rs_base', [(0.186, 0.0160), (0.216, 0.0160), (0.216, 0.0215), (0.211, 0.0232), (0.190, 0.0232), (0.186, 0.0212)], -0.0085, 0.0085, 'Y', bevel=0.0007))
+    sights.append(notch_plate('rs_leaf100', 0.1975, 0.0025, 0.0140, 0.0220, ZS, 'V', half=0.0023, depth=0.0019))
+    sights.append(W.cyl('rs_hinge', 0.0016, 0.0150, (0.2015, 0, 0.0242), axis='Y', segs=12))
+    sights.append(prism('rs_leaf200', [(0.2015, 0.0232), (0.2140, 0.0232), (0.2140, 0.0252), (0.2015, 0.0255)], -0.0062, 0.0062, 'Y', bevel=0.0003))
+    sights.append(W.cyl('fs_collar', 0.0112, 0.016, (0.505, 0, 0), segs=24, bevel=0.0005))
+    sights.append(prism('fs_base', [(0.4985, 0.0080), (0.5125, 0.0080), (0.5120, 0.0200), (0.4995, 0.0200)], -0.0068, 0.0068, 'Y', bevel=0.0005))
+    sights.append(barleycorn('fs_post', 0.5060, 0.0030, 0.0028, 0.0195, ZS, shoulder=ZS - 0.0028))
+    sights.append(hood('fs_hood', 0.5058, 0.0130, 0.0240, 0.0068, 0.0009, 0.0125))
     points = {
         'grip': (0.055, 0, -0.060), 'support': (0.230, 0, -0.090), 'muzzle': (0.520, 0, 0),
-        'sight_rear': (0.200, 0, 0.0345), 'sight_front': (0.506, 0, 0.022), 'ejection': (0.235, -0.019, 0.004),
+        'sight_rear': (0.19875, 0, ZS), 'sight_front': (0.506, 0, ZS), 'ejection': (0.235, -0.019, 0.004),
     }
     bolt = [W.cyl('bolt', 0.010, 0.020, (0.235, 0, 0.0), segs=12)]
-    finish('mp38', grip, metal, ('bolt', bolt, steel), points, bake, steel, size=1024)
+    finish('mp38', grip, metal, ('bolt', bolt, steel), points, bake, steel, size=1024, extra=[('sights', sights, steel)])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -419,8 +636,6 @@ def vis():
         metal.append(W.box(f'serr{k}', (0.0018, 0.0222, 0.020), (0.012 + k * 0.0042, 0, 0.012), bevel=0.0003))
     metal.append(W.cyl('bushing', 0.0098, 0.012, (0.203, 0, 0.006), segs=20))
     metal.append(W.cyl('bore', 0.0045, 0.003, (0.2095, 0, 0.006), segs=14))
-    metal.append(W.box('rs', (0.008, 0.012, 0.006), (0.012, 0, 0.0285), bevel=0.0008))
-    metal.append(W.box('fs', (0.010, 0.0025, 0.006), (0.195, 0, 0.0285), bevel=0.0006))
     # Frame, dust cover, trigger guard, trigger, hammer, decocking lever, magazine base
     metal.append(W.box('frame', (0.150, 0.020, 0.014), (0.085, 0, -0.008), bevel=0.0015))
     path = [(0.030, -0.010), (0.022, -0.040), (0.012, -0.075), (0.002, -0.108), (-0.001, -0.118)]
@@ -428,17 +643,23 @@ def vis():
     grips.append(W.loft_path('grip_panels', [(x, z, d, 0.031) for (x, z), d in zip(path[1:-1], (0.034, 0.033, 0.031))], ring=20, power=3.0))
     metal.append(W.torus_arc('trigger_guard', 0.021, 0.0025, math.radians(190), math.radians(350), (0.078, 0, -0.016), segs=18, tube=8))
     metal.append(W.box('trigger', (0.005, 0.006, 0.014), (0.072, 0, -0.022), bevel=0.0012))
-    hammer = W.box('hammer', (0.010, 0.008, 0.016), (-0.003, 0, 0.022), bevel=0.0015, rot=(0, math.radians(20), 0))
+    hammer = W.box('hammer', (0.010, 0.008, 0.016), (-0.003, 0, 0.0160), bevel=0.0015, rot=(0, math.radians(20), 0))
     metal.append(hammer)
     metal.append(W.box('lever', (0.022, 0.003, 0.006), (0.020, 0.012, 0.010), bevel=0.0008))
     metal.append(W.box('mag_base', (0.036, 0.026, 0.006), (-0.001, 0, -0.121), bevel=0.0015, rot=(0, math.radians(16), 0)))
     steel = W.steel_material('steel', color=(0.035, 0.037, 0.042), rough=0.30, wear=0.45)
     ebonite = W.plain_material('ebonite', (0.012, 0.011, 0.010), rough=0.5)
+    # Sights (line 30.5 mm above the bore): a dovetailed rear sight with a square notch on the back of
+    # the slide and the half-moon front blade on the slide near the muzzle.
+    ZS = 0.0305
+    sights = [notch_plate('rs', 0.0060, 0.0085, 0.0125, 0.0252, ZS, 'square', half=0.0018, depth=0.0021, bevel=0.0002)]
+    sights.append(prism('rs_dovetail', [(-0.0068, 0.0252), (0.0068, 0.0252), (0.0058, 0.0262), (-0.0058, 0.0262)], 0.0060, 0.0145, 'X'))
+    sights.append(prism('fs', [(0.1865, 0.0255), (0.1995, 0.0255), (0.1990, 0.0285), (0.1965, ZS), (0.1905, ZS), (0.1875, 0.0272)], -0.00125, 0.00125, 'Y', bevel=0.0001))
     points = {
         'grip': (0.002, 0, -0.050), 'support': (0.000, 0.012, -0.060), 'muzzle': (0.210, 0, 0.006),
-        'sight_rear': (0.012, 0, 0.0315), 'sight_front': (0.195, 0, 0.0315), 'ejection': (0.120, -0.011, 0.020),
+        'sight_rear': (0.0102, 0, ZS), 'sight_front': (0.1935, 0, ZS), 'ejection': (0.120, -0.011, 0.020),
     }
-    finish('vis_wz35', grips, metal, None, points, ebonite, steel, size=1024)
+    finish('vis_wz35', grips, metal, None, points, ebonite, steel, size=1024, extra=[('sights', sights, steel)])
 
 
 BUILD = {

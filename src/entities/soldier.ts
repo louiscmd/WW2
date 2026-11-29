@@ -17,6 +17,7 @@ import { mat, PALETTE } from '../world/assets';
 import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
 import { soldierAsset, weaponModel } from '../world/models';
 import { RiggedSoldier } from './riggedSoldier';
+import type { DeathHit } from './ragdoll';
 import { WeaponState } from './weapon';
 
 let nextId = 1;
@@ -350,8 +351,12 @@ export class Soldier implements Combatant {
   busy = 0;
   busyLabel = '';
   deathTime = 0;
+  /** How the killing hit pushed the body (direction, impulse, zone); drives the ragdoll. */
+  deathHit: DeathHit | null = null;
   lastHitTime = -99;
   lastDamageDir = new Vector3();
+  /** Recent hits taken (newest last, at most 8): when, from which direction, how much health it cost. The HUD reads it. */
+  readonly hitLog: { time: number; dir: Vector3; dmg: number; zone: string; blast: boolean }[] = [];
   inVehicle = false;
   readonly model: SoldierModel | RiggedSoldier;
   readonly look: SoldierLook;
@@ -760,6 +765,22 @@ export class Soldier implements Combatant {
     } else if (!this.alive) {
       this.deathTime += dt;
     }
+    if (!this.inVehicle && !this.alive && this.model instanceof RiggedSoldier) {
+      // Dead: the ragdoll moves the body in world space; the model root stays where he fell.
+      const m = this.model;
+      if (!m.ragdolling) {
+        m.root.position.copy(this.pos);
+        m.root.rotation.y = this.yaw;
+        m.startRagdoll(this.deathHit ?? this.fallbackDeathHit(ctx), this.vel, ctx.world.col);
+      }
+      m.stepRagdoll(dt, this.isPlayer ? 0 : this.lod);
+      // the soldier's position follows the body (death camera, clean-up), the model root does not move
+      if (m.ragdoll && !this.remote) {
+        const pv = m.ragdoll.pelvis(new Vector3());
+        this.pos.set(pv.x, Math.min(this.pos.y, pv.y), pv.z);
+      }
+      return;
+    }
     if (!this.inVehicle) {
       this.model.root.position.copy(this.pos);
       this.model.root.rotation.y = this.yaw;
@@ -835,11 +856,18 @@ export class Soldier implements Combatant {
     const dmg = impactDamage(m, speed);
     const friendly = source && source.faction === this.faction && source !== this;
     const scale = friendly ? (ctx.realism === 'arcade' ? 0 : 0.5) : 1;
+    const before = this.injury.health;
     applyHit(this.injury, hit.zone as BodyZone, dmg * scale);
     this.lastHitTime = ctx.time;
     this.lastDamageDir.copy(velocity).normalize().negate();
+    this.logHit(ctx.time, this.lastDamageDir, before - this.injury.health, hit.zone, false);
     ctx.effects.blood(hit.point);
-    if (this.injury.dead && this.alive) this.die(source, hit.zone === 'head' ? 'headshot' : 'shot', ctx);
+    if (this.injury.dead && this.alive) {
+      // The body reacts to the round's momentum (exaggerated, as the eye expects): heavier and faster
+      // rounds push harder; a pistol round barely, a rifle round staggers, a heavy MG round throws.
+      const push = clamp(1.1 + m.massKg * speed * 0.09, 1.2, 4.5) * (hit.zone === 'head' ? 0.7 : hit.zone === 'leg' ? 0.6 : 1);
+      this.die(source, hit.zone === 'head' ? 'headshot' : 'shot', ctx, { dir: velocity.clone().normalize(), impulse: push, zone: hit.zone, point: hit.point.clone() });
+    }
     // Over-penetration: a full-power rifle round can pass through a limb.
     const through = penetrateMaterial(m, speed, 'flesh', hit.zone === 'torso' ? 40 : 18);
     const feedback = this.alive ? 'hit' : 'kill';
@@ -856,14 +884,38 @@ export class Soldier implements Combatant {
     if (!ctx.world.col.lineOfSight(center.clone().setY(center.y + 0.3), this.center)) dmg *= 0.25;
     if (this.stance === 'crouch') dmg *= 0.75;
     addSuppression(this.injury, 0.8);
+    const before = this.injury.health;
     applyGenericDamage(this.injury, dmg);
     this.lastHitTime = ctx.time;
     this.lastDamageDir.copy(center).sub(this.center).normalize();
-    if (this.injury.dead && this.alive) this.die(source, 'explosion', ctx);
+    this.logHit(ctx.time, this.lastDamageDir, before - this.injury.health, 'blast', true);
+    if (this.injury.dead && this.alive) {
+      const push = clamp((14 * Math.cbrt(Math.max(explosiveKg, 0.01))) / Math.max(1.2, d), 2, 9);
+      this.die(source, 'explosion', ctx, { dir: this.center.clone().sub(center).normalize(), impulse: push, zone: 'blast', point: center.clone(), blast: true });
+    }
   }
 
-  die(killer: Combatant | null, how: string, ctx: BattleContext): void {
+  /** The push when the death came without hit data (bled out, crushed, or a puppet killed on another machine). */
+  private fallbackDeathHit(ctx: BattleContext): DeathHit {
+    const recent = ctx.time - this.lastHitTime < 1.5 && this.lastDamageDir.lengthSq() > 0.5;
+    const a = Math.random() * Math.PI * 2;
+    const dir = recent ? this.lastDamageDir.clone().negate().setY(0).normalize() : new Vector3(Math.cos(a), 0, Math.sin(a));
+    return { dir, impulse: recent ? 1.2 : 0.4, zone: 'none' };
+  }
+
+  private logHit(time: number, dir: Vector3, dmg: number, zone: string, blast: boolean): void {
+    if (dmg <= 0) return;
+    this.hitLog.push({ time, dir: dir.clone(), dmg, zone, blast });
+    if (this.hitLog.length > 8) this.hitLog.shift();
+  }
+
+  /**
+   * Death. `hit` is the killing push for the ragdoll (bullet direction and impulse, or the blast); without
+   * it (bled out, vehicle deaths) the body slumps, pushed a little the way the last hit came from.
+   */
+  die(killer: Combatant | null, how: string, ctx: BattleContext, hit?: DeathHit): void {
     if (!this.alive) return;
+    this.deathHit = hit ?? null;
     this.alive = false;
     this.injury.dead = true;
     this.injury.health = 0;

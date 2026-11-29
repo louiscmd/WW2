@@ -8,11 +8,40 @@ import { World } from '../world';
 import { MapLayout, railway, flagPole, crates } from './common';
 
 
+/**
+ * Where the fighting of 1-7 September 1939 left its marks, as far as history records it (the kit buildings'
+ * _damaged variants are used only here; everything else stands intact, and the intact guardhouse model
+ * already carries light shell scars):
+ * - the barracks: shelled by the Schleswig-Holstein and hit hard by the Ju 87 raid of 2 September;
+ * - Guardhouse No. 5: destroyed by that raid (its ruin is still on the peninsula);
+ * - Guardhouse No. 2: by the canal, in the battleship's direct line of fire;
+ * - the NCO house next to the barracks: wrecked by shellfire;
+ * - the brick house outside the gate: caught in the fire on the gate on the morning of 1 September.
+ */
+export const westerplatteBuildingStats = { kit: 0, damaged: 0, fallback: 0 };
+
 // ============================================================================================
 export function buildWesterplatte(w: World): MapLayout {
   const W = WESTERPLATTE;
   const b = new Builder(w.scene, w.col, 1939);
   const south = { x: 300, z: 800 };
+  const stats = westerplatteBuildingStats;
+  stats.kit = stats.damaged = stats.fallback = 0;
+  /** A kit building (its _damaged variant if `damaged`), or the procedural fallback if the model is missing. */
+  const kit = (id: string, x: number, z: number, yaw: number, damaged: boolean, fallback: () => void): boolean => {
+    if (damaged && b.building(`${id}_damaged`, x, z, yaw)) {
+      stats.kit++;
+      stats.damaged++;
+      return true;
+    }
+    if (b.building(id, x, z, yaw)) {
+      stats.kit++;
+      return true;
+    }
+    stats.fallback++;
+    fallback();
+    return false;
+  };
 
   // Flatten pads for the main buildings.
   for (const [p, r] of [[W.barracks, 26], [W.guardhouse1, 12], [W.guardhouse2, 11], [W.guardhouse5, 11], [W.powerPlant, 16], [W.ferryPost, 8], [W.fort, 16]] as [Vec2, number][]) {
@@ -51,30 +80,38 @@ export function buildWesterplatte(w: World): MapLayout {
 
   // Guardhouses (Wartownie): reinforced-concrete posts disguised as houses (the Blender kit's pl_wartownia,
   // door on its front), or the procedural concrete blockhouse if the model is not loaded.
-  const wartownia = (x: number, z: number, yaw: number, ww: number, dd: number, door: 'n' | 's' | 'e' | 'w'): void => {
+  const wartownia = (x: number, z: number, yaw: number, ww: number, dd: number, door: 'n' | 's' | 'e' | 'w', damaged = false,
+    color = PALETTE.concrete): void => {
     const turn = { s: 0, e: Math.PI / 2, n: Math.PI, w: -Math.PI / 2 }[door];
-    if (!b.building('pl_wartownia', x, z, yaw + turn)) b.blockhouse(x, z, yaw, ww, dd, door);
+    kit('pl_wartownia', x, z, yaw + turn, damaged, () => b.blockhouse(x, z, yaw, ww, dd, door, color));
   };
   wartownia(W.guardhouse1.x, W.guardhouse1.z, 0.3, 9, 8, 'n');
-  wartownia(W.guardhouse2.x, W.guardhouse2.z, -0.2, 8, 7, 'n');
-  wartownia(W.guardhouse5.x, W.guardhouse5.z, 0.1, 8, 7, 'n');
-  b.blockhouse(W.ferryPost.x, W.ferryPost.z, 0, 7, 6, 'e', PALETTE.concreteDark);
+  wartownia(W.guardhouse2.x, W.guardhouse2.z, -0.2, 8, 7, 'n', true);
+  wartownia(W.guardhouse5.x, W.guardhouse5.z, 0.1, 8, 7, 'n', true);
+  // the ferry post ("Prom") by the canal: a post of the same pattern
+  wartownia(W.ferryPost.x, W.ferryPost.z, 0, 7, 6, 'e', false, PALETTE.concreteDark);
 
-  // Barracks (Koszary): long two-storey building with sandbagged windows and a blockhouse wing.
+  // Barracks (Koszary): the long two-storey block (kit pl_barracks, main door on the south front), shelled and
+  // dive-bombed (damaged variant). Fallback: the procedural block with a blockhouse wing.
   const B = W.barracks;
-  const bg = b.ground(B.x, B.z) - 0.2;
-  b.box(B.x, bg, B.z, 34, 8.5, 13, 0, PALETTE.plaster, 'brick');
-  for (let i = -5; i <= 5; i++) {
-    for (const fl of [1.4, 4.9]) {
-      b.add(new BoxGeometry(1.2, 1.5, 0.1), mat(PALETTE.glass), B.x + i * 3, bg + fl + 0.75, B.z + 6.52);
-      b.add(new BoxGeometry(1.2, 1.5, 0.1), mat(PALETTE.glass), B.x + i * 3, bg + fl + 0.75, B.z - 6.52);
+  const barracksKit = kit('pl_barracks', B.x, B.z, 0, true, () => {
+    const bg = b.ground(B.x, B.z) - 0.2;
+    b.box(B.x, bg, B.z, 34, 8.5, 13, 0, PALETTE.plaster, 'brick');
+    for (let i = -5; i <= 5; i++) {
+      for (const fl of [1.4, 4.9]) {
+        b.add(new BoxGeometry(1.2, 1.5, 0.1), mat(PALETTE.glass), B.x + i * 3, bg + fl + 0.75, B.z + 6.52);
+        b.add(new BoxGeometry(1.2, 1.5, 0.1), mat(PALETTE.glass), B.x + i * 3, bg + fl + 0.75, B.z - 6.52);
+      }
     }
-  }
-  b.box(B.x, bg + 8.5, B.z, 35, 0.6, 14, 0, 0x5e5a52, 'concrete');
-  b.blockhouse(B.x + 22, B.z + 2, 0, 9, 9, 's'); // door away from the barracks wall (0.5 m off its west side)
-  b.sandbags(B.x - 17, B.z + 9, B.x + 17, B.z + 9, south);
-  b.sandbags(B.x - 20, B.z - 6, B.x - 20, B.z + 8, { x: B.x - 60, z: B.z });
-  crates(b, B.x - 10, B.z - 12, 8);
+    b.box(B.x, bg + 8.5, B.z, 35, 0.6, 14, 0, 0x5e5a52, 'concrete');
+    b.blockhouse(B.x + 22, B.z + 2, 0, 9, 9, 's'); // door away from the barracks wall (0.5 m off its west side)
+  });
+  // sandbag breastwork before the front, open at the main door; a flank wall off the west end
+  const bz = barracksKit ? B.z + 11.5 : B.z + 9, bwx = barracksKit ? B.x - 24 : B.x - 20;
+  b.sandbags(B.x - 17, bz, B.x - 3.5, bz, south);
+  b.sandbags(B.x + 3.5, bz, B.x + 17, bz, south);
+  b.sandbags(bwx, B.z - 6, bwx, B.z + 8, { x: B.x - 60, z: B.z });
+  crates(b, B.x - 12, B.z - 13, 8);
 
   // Power plant with chimney.
   const P = W.powerPlant;
@@ -93,7 +130,11 @@ export function buildWesterplatte(w: World): MapLayout {
   // Polish base / HQ area.
   const PB = W.polishBase;
   flagPole(b, PB.x + 12, PB.z - 8);
-  for (let i = 0; i < 3; i++) b.house(PB.x - 20 + i * 14, PB.z - 24, 0, 10, 7, 3.2, PALETTE.wood, PALETTE.roofTile, 'wood');
+  // the depot's staff houses behind the HQ (brick, tin roofs), fronts to the HQ yard
+  for (let i = 0; i < 3; i++) {
+    const hx = PB.x - 24 + i * 16, hz = PB.z - 25;
+    kit('pl_cottage_brick', hx, hz, 0.04 * (i - 1), false, () => b.house(hx, hz, 0, 10, 7, 3.2, PALETTE.wood, PALETTE.roofTile, 'wood'));
+  }
   crates(b, PB.x + 5, PB.z + 10, 10);
 
   // Defensive lines facing the land approach (south).
@@ -119,10 +160,17 @@ export function buildWesterplatte(w: World): MapLayout {
   // German assembly area beyond the wall.
   const GB = W.germanBase;
   crates(b, GB.x - 5, GB.z - 8, 8);
-  for (let i = 0; i < 4; i++) b.house(GB.x - 160 + i * 28, GB.z + 70, 0, 12, 9, 4, PALETTE.plaster, PALETTE.roofTile);
-  // Railway embankment houses / sheds near the gate (outside).
-  b.house(W.gate.x + 60, W.wallZ + 60, 0.4, 14, 8, 4, PALETTE.brick, 0x3f3b36);
-  b.house(W.gate.x - 70, W.wallZ + 55, -0.3, 12, 8, 4, PALETTE.wood, PALETTE.roofTile, 'wood');
+  // houses of the Danzig side along the road, fronts to the road (north)
+  for (let i = 0; i < 4; i++) {
+    const hx = GB.x - 160 + i * 28, hz = GB.z + 70;
+    kit('pl_cottage_brick', hx, hz, Math.PI + [0.03, -0.05, 0.02, -0.02][i], false,
+      () => b.house(hx, hz, 0, 12, 9, 4, PALETTE.plaster, PALETTE.roofTile));
+  }
+  // Railway embankment house and shed near the gate (outside).
+  kit('pl_cottage_brick', W.gate.x + 60, W.wallZ + 60, 0.4, true,
+    () => b.house(W.gate.x + 60, W.wallZ + 60, 0.4, 14, 8, 4, PALETTE.brick, 0x3f3b36));
+  kit('pl_barn', W.gate.x - 72, W.wallZ + 58, -0.3, false,
+    () => b.house(W.gate.x - 70, W.wallZ + 55, -0.3, 12, 8, 4, PALETTE.wood, PALETTE.roofTile, 'wood'));
 
   // More guardhouses and the outposts (layout inspired by the depot's guardhouses and outposts).
   const G3 = W.guardhouse3, G4 = W.guardhouse4;
@@ -144,11 +192,13 @@ export function buildWesterplatte(w: World): MapLayout {
   b.sandbags(OR.x + 6, OR.z + 10, OR.x + 10, OR.z, { x: W.gate.x + 60, z: W.gate.z });
   // "Łazienki": beach outpost on the north-east shore.
   const OB = W.outpostBeach;
-  b.house(OB.x - 10, OB.z - 6, 0.2, 8, 5, 2.8, PALETTE.wood, PALETTE.roofTile, 'wood');
+  kit('pl_cottage_wood', OB.x - 11, OB.z - 7, 0.2, false,
+    () => b.house(OB.x - 10, OB.z - 6, 0.2, 8, 5, 2.8, PALETTE.wood, PALETTE.roofTile, 'wood'));
   b.sandbags(OB.x - 6, OB.z + 8, OB.x + 8, OB.z + 8, south);
   b.sandbags(OB.x + 10, OB.z - 6, OB.x + 10, OB.z + 6, { x: OB.x + 80, z: OB.z });
   // The NCO house by the barracks, wrecked by shellfire.
-  b.ruin(W.ncoHouse.x, W.ncoHouse.z, 0.1, 14, 10, 6, PALETTE.plaster);
+  kit('pl_cottage_brick', W.ncoHouse.x, W.ncoHouse.z, Math.PI + 0.1, true,
+    () => b.ruin(W.ncoHouse.x, W.ncoHouse.z, 0.1, 14, 10, 6, PALETTE.plaster));
   // Trench lines: behind Guardhouses No. 5 and No. 1, south of the barracks, and the fort approach.
   const zig = (x0: number, x1: number, z: number, amp: number, step: number): { x: number; z: number }[] => {
     const pts: { x: number; z: number }[] = [];
@@ -168,6 +218,7 @@ export function buildWesterplatte(w: World): MapLayout {
     if (Math.hypot(x - GB.x, z - GB.z) > 60 && w.col.heightAt(x, z) > 1.5) b.tree(x, z, b.rng.range(9, 18), 'leaf');
   }
 
+  console.info('[westerplatte] buildings', JSON.stringify(stats));
   b.finish();
   w.cover = b.cover;
   w.doorways = b.doorways;

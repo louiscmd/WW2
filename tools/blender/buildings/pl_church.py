@@ -16,7 +16,10 @@ wall shafts; rows of pews either side of the central aisle; pulpit with stair an
 wall; side altars; communion rail, rood beam with crucifix in the chancel arch; high altar with a neo-Gothic
 retable in the apse; vestment press and table in the sacristy.
 
-    blender -b --factory-startup --python tools/blender/buildings/pl_church.py -- [--preview <dir>] [--only a,b] [--no-export]
+    blender -b --factory-startup --python tools/blender/buildings/pl_church.py -- [--damaged] [--preview <dir>] [--only a,b] [--no-export]
+
+--damaged builds and exports pl_church_damaged (see damage_spec()): same footprint, front and doors as the intact
+church, so a map can swap one for the other.
 
 Frame: origin at the nave floor level in the middle of the footprint; the tower front (west) faces -Y.
 """
@@ -84,6 +87,23 @@ SX0, SX1, SY0, SY1, ST_ = -7.8, -CX, 12.85, 17.65, 0.6
 ZS = 4.2
 SPITCH = 40.0
 ROOT = None
+DM = None                                     # B.Damage of the variant being built (None: the intact church)
+
+# Shell holes of the _damaged variant, per wall: (u along the wall, z centre, width, height). They sit in the
+# brick between the windows, clear of the buttresses (which are not wall openings, so not avoided by the kit).
+#   nave_S: u = y - NW; nave_N: u = NE - y; tower faces: u from the left end seen from outside.
+# The kit keeps the whole hole (with the knocked-off ring outside and the wider scabbing inside, about 1.95 x
+# the hole) 0.12 m clear of every opening, so the narrow piers between the nave windows only take small holes.
+HOLES = {
+    'nave_S': [(11.5, 4.7, 0.44, 0.44), (19.35, 4.3, 0.5, 0.46)],
+    'nave_N': [(14.4, 5.2, 0.5, 0.48)],
+    'nave_W': [(1.55, 3.0, 0.82, 0.72), (10.3, 2.75, 0.7, 0.62)],
+    'nave_E': [(1.0, 5.2, 0.62, 0.56)],
+    'tower_front': [(1.45, 8.8, 0.6, 0.56), (3.0, 12.95, 0.5, 0.46)],
+    'tower_south': [(4.1, 9.0, 0.8, 0.7)],
+    'tower_north': [(1.15, 9.3, 0.85, 0.74)],
+}
+SPIRE_BREAK = 25.4                            # the spire was shot off above this height (z)
 
 
 def roofz(hw, zc, pitch=PITCH, ov=OV, cpr=CPR, rth=RTH):
@@ -275,7 +295,8 @@ class Wall:
             o.setdefault('za', o['zs'] + o['r'])
 
     def part(self, ua, ub, z0, z1, out=BR, inn=INN, col='brick', caps=(False, False), top=False, clip=(),
-             out_from=None, in_from=None, inner=True, outer=True):
+             out_from=None, in_from=None, inner=True, outer=True, holes=None):
+        """holes: shell holes [(u, z, w, h)] in wall u (damaged variant only; ignored when intact)."""
         b = self.b
         pa = self.p0 + self.dir * ua
         pb = self.p0 + self.dir * ub
@@ -292,15 +313,22 @@ class Wall:
                                  reveal_mat_in=ri, sill_mat=sill, reveal=fy))
         if not inn:
             inner = False
+        dk = {}
+        if DM is not None and holes:
+            dk = dict(damage=DM, holes=[(u - ua, z, w_, h_) for (u, z, w_, h_) in holes if ua < u < ub and z0 < z < z1])
+            if not dk['holes']:
+                dk = {}
         B.wall(b, (pa.x, pa.y), (pb.x, pb.y), self.t, z0, z1, ops, out=out, inn=inn if inn else out, caps=caps, top=top,
-               col=None if clip else col, clip=clip, out_from=out_from, in_from=in_from, inner=inner, outer=outer)
+               col=None if clip else col, clip=clip, out_from=out_from, in_from=in_from, inner=inner, outer=outer, **dk)
         return self
 
     def part_dado(self, ua, ub, z0, z1, zd, **kw):
         """Two parts split at the dado height zd: darker plaster (lamperia) below on the inner face."""
         top = kw.pop('top', False)
         inn = kw.pop('inn', INN)
+        holes = kw.pop('holes', None)
         self.part(ua, ub, z0, zd, inn=GRY if inn == INN else inn, top=False, **kw)
+        kw['holes'] = holes
         kw.pop('out_from', None)
         kw.pop('in_from', None)
         if kw.get('out') == INN:
@@ -372,8 +400,15 @@ def lancet(b, F, o, t, tracery=True, bars=0.55, mat_tr=PW, sill=BR, cover_z=None
     W = u1 - u0
     zg = zb + 0.16                                    # glass bottom (sloping sill below)
     gy = fy + tt / 2
+    # battle damage: most panes blown in (the leading torn out with them), shards left in the edges
+    st = None
+    if DM is not None:
+        st = dict(broken=DM.rng.random() < DM.p['glass'])
+        st['scorch'] = st['broken'] and DM.rng.random() < DM.p['scorch']
+    broken = bool(st and st['broken'])
     # glass: the whole opening shape behind the tracery
-    fpoly2(b, GL, F, _outline(u0, u1, zg, zs, r, 6), gy, -1)
+    if not broken:
+        fpoly2(b, GL, F, _outline(u0, u1, zg, zs, r, 6), gy, -1)
     # sloping outer sill (brick laid on edge) from the glass down to the wall face
     b.fpoly(sill, F, [(u0, -0.06, zb - 0.02), (u1, -0.06, zb - 0.02), (u1, fy, zg), (u0, fy, zg)], (0, -1, 1.2), uvrot=True)
     b.fpoly(sill, F, [(u0 - 0.02, -0.06, zb - 0.1), (u1 + 0.02, -0.06, zb - 0.1), (u1 + 0.02, -0.06, zb - 0.02), (u0 - 0.02, -0.06, zb - 0.02)], (0, -1, 0))
@@ -411,7 +446,12 @@ def lancet(b, F, o, t, tracery=True, bars=0.55, mat_tr=PW, sill=BR, cover_z=None
         k = max(1, int((c1 - c0) / bars))
         for i in range(1, k + 1):
             z = c0 + (c1 - c0) * i / (k + 0.5)
-            b.box(IRON, F, a0, a1, gy - 0.03, gy - 0.004, z - 0.012, z + 0.012, skip='-x+x+y+z')
+            b.box(IRON, F, a0, a1, gy - 0.03, gy - 0.004, z - 0.012, z + 0.012, skip='-x+x' + ('' if broken else '+y') + '+z')
+        if broken:
+            # the light is empty or keeps a ragged rim of glass in the rebate (no lead cames left in it)
+            if DM.rng.random() < 0.55:
+                B._shards(b, F, a0, a1, c0, min(c1, c0 + 2.6), gy, DM.rng)
+            continue
         # lead cames: two verticals per light, a horizontal between the saddle bars (reads as leaded quarries)
         for i in range(1, k + 1):
             z = c0 + (c1 - c0) * (i - 0.5) / (k + 0.5)
@@ -426,7 +466,13 @@ def lancet(b, F, o, t, tracery=True, bars=0.55, mat_tr=PW, sill=BR, cover_z=None
                     ztop += 0.05
             b.fpoly(IRON, F, [(am - 0.008, gy - 0.012, c0), (am + 0.008, gy - 0.012, c0), (am + 0.008, gy - 0.012, ztop),
                               (am - 0.008, gy - 0.012, ztop)], (0, -1, 0))
-    b.col('glass', F, u0, u1, fy, fy + tt, zb, za)
+    if not broken:
+        b.col('glass', F, u0, u1, fy, fy + tt, zb, za)
+    elif st['scorch']:
+        # soot from the fire inside, licking up over the arch (the window opening left clear)
+        ztop = min(za + 0.9 + 0.6 * DM.rng.random(), o.get('soot_top', 1e9))
+        if ztop > za + 0.12:
+            B._soot(b, F, u0 - 0.28, u1 + 0.28, zs - 1.1, ztop, -0.009, DM.rng, notch=(u0 - 0.02, u1 + 0.02, za + 0.02))
     if cover_z is not None:
         b.cover(F, uc, t + 0.55, cover_z)
 
@@ -566,9 +612,12 @@ def stairs_flight(b, F, x0, width, y0, n, rise, going, z0, open_side='+x', soffi
 # ================================================================================================
 # Roofs
 # ================================================================================================
-def roof_slab(b, top, vt, flags, mat=TILE, under=PLANK, fascia=PAINT):
-    """Roof facet: top polygon (world points), boarded underside vt below, fascia on flagged edges."""
+def roof_slab(b, top, vt, flags, mat=TILE, under=PLANK, fascia=PAINT, dmg=False):
+    """Roof facet: top polygon (world points), boarded underside vt below, fascia on flagged edges.
+    dmg: in the damaged variant the kit tears shell holes in it (first edge = the eave)."""
     top = [Vector(p) for p in top]
+    if dmg and DM is not None and B._damaged_slope(b, top, vt, flags, DM, mat, under, fascia):
+        return
     n = B._newell(top)
     b.poly(mat, top, normal=n if n.z > 0 else -n)
     bot = [p - Vector((0, 0, vt)) for p in top]
@@ -593,6 +642,9 @@ def gutter_run(b, pts, z, out_dirs, gr=0.075):
     for i in range(len(pts) - 1):
         a, c = Vector((pts[i][0], pts[i][1], z)), Vector((pts[i + 1][0], pts[i + 1][1], z))
         o = Vector((out_dirs[i][0], out_dirs[i][1], 0)) * gr
+        if DM is not None:
+            B._gutter_damaged(b, DM, TIN, a + o, c + o, gr)
+            continue
         b.cyl(TIN, a + o, c + o, gr, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False))
         b.cyl(TIN, a + o, c + o, gr - 0.006, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False), inside=True)
 
@@ -622,8 +674,19 @@ def gable_clip(xc, zr, tp, u_of_x_sign):
 # ================================================================================================
 # Building
 # ================================================================================================
-def build():
-    b = B.Building(ID, seed=31)
+def damage_spec():
+    """Battle damage of the _damaged variant (September 1939: the tower was taken for an artillery observation
+    post and shelled): spire shot off, shell holes in the tower and nave walls, the roofs holed with fallen
+    tiles and exposed rafters, most windows blown in, soot over some of them, gutters torn, rubble and the
+    top of the spire on the ground. No collapsed corner: the church stays enterable everywhere."""
+    return B.Damage('medium', seed=19, roof=0.6, roof_size=1.7, glass=0.8, scorch=0.35, gutters=0.6, rubble=0,
+                    collapse=False, detail=0.9)
+
+
+def build(damaged=False):
+    global DM
+    DM = damage_spec() if damaged else None
+    b = B.Building(ID + ('_damaged' if damaged else ''), seed=31)
     walls = {}
     nave(b, walls)
     tower(b, walls)
@@ -631,7 +694,75 @@ def build():
     sacristy(b, walls)
     roofs(b)
     interior(b)
+    if DM is not None:
+        debris(b)
+        DM.finish(b)
     return b
+
+
+def debris(b):
+    """Ground debris of the damaged variant, inside the intact church's plan bounds (so maps can swap the two):
+    the top of the spire with ball and bent cross beside the tower, rubble at the tower foot and along the
+    south wall, brick and plaster under the holes inside."""
+    rng = B._rng(1939)
+    # rubble at the north foot of the tower (masonry from the belfry and the pinnacle), the spire tip on it
+    B.heap(b, -4.75, -19.3, 1.15, 0.9, 0.55, rng, yaw=0.5, wall=BR, chunks=22, timber=2, tiles=0)
+    fallen_spire_tip(b, (-4.6, -19.45, 0.42), (-6.75, -16.55, 0.16), rng)
+    B.scatter(b, -6.6, -18.6, 0.9, 0.7, rng, yaw=0.9, n=12, kinds=('tile', 'batten'), mat_tile=TIN)
+    # rubble heap against the south wall below the holes (clear of the side door and its steps)
+    for (y, rx) in ((-2.7, 0.95), (4.3, 0.75)):
+        B.heap(b, NX + 0.12, y, rx, 0.62, 0.42, rng, yaw=-math.pi / 2, half=True, wall=BR, chunks=16, timber=0, tiles=2)
+    # inside, under the organ gallery: rubble blown in through the west wall (low cover, clear of the doorways)
+    for x in (-NX + 1.55, -NX + 10.3):
+        B.heap(b, x, NIW + 0.05, 0.85, 0.6, 0.38, rng, yaw=0.0, half=True, z0=0.0, skirt=-0.01, wall=BR, chunks=12, timber=0,
+               tiles=0, inside=True)
+    # inside: brick and plaster under the nave holes, in the side aisles (no colliders: the aisles stay open)
+    for (x, y) in ((NIX - 0.4, NW + 11.6), (NIX - 0.4, NW + 19.3), (-NIX + 0.4, NE - 14.4)):
+        B.scatter(b, x, y, 0.35, 0.9, rng, yaw=0.0, z0=0.0, n=9, kinds=('brick', 'brick', 'plaster'), skirt=-0.01)
+
+
+def fallen_spire_tip(b, p0, p1, rng):
+    """The top of the spire lying on the ground: an octagonal sheet-metal cone from its torn end p0 (radius r0)
+    to the tip p1, a charred mast stub sticking out of the torn end, the ball at the tip and the bent cross."""
+    p0, p1 = Vector(p0), Vector(p1)
+    d = p1 - p0
+    L = d.length
+    d.normalize()
+    side = d.cross(Vector((0, 0, 1))).normalized()
+    up = side.cross(d).normalized()
+    r0 = SPIRE_A * L / (SPIRE_Z - (TZ + 0.25)) * 1.25
+    ring0, ring1 = [], []
+    for k in range(8):
+        a = 2 * math.pi * (k + 0.5) / 8
+        dent = 0.78 if k in (5, 6) else 1.0           # flattened where it hit the ground
+        off = side * math.cos(a) + up * math.sin(a) * dent
+        ring0.append(p0 + off * r0 + d * (rng.random() - 0.5) * 0.35)
+        ring1.append(p0 + d * (L * 0.55) + off * r0 * 0.45)
+    for k in range(8):
+        a0, a1 = ring0[k], ring0[(k + 1) % 8]
+        c0, c1 = ring1[k], ring1[(k + 1) % 8]
+        mid = (a0 + a1) / 2 - p0
+        n_ = mid - d * mid.dot(d)
+        b.poly(IRON, [a0, a1, c1, c0], normal=n_)
+        b.poly(PLANK, [a0, a1, c1, c0], normal=-n_)
+        b.poly(IRON, [c0, c1, p1], normal=n_)
+    # charred mast stub out of the torn end
+    B.timber_piece(b, p0 + d * 1.2, p0 - d * 0.55 + up * 0.08, 0.16, 0.16, rng)
+    # ball at the tip, the cross beyond it, bent over and lying on the ground
+    ball(b, IRON, p1.x + d.x * 0.15, p1.y + d.y * 0.15, 0.2, 0.2)
+    q0 = Vector((p1.x + d.x * 0.3, p1.y + d.y * 0.3, 0.06))
+    dc = (d + side * 0.45)
+    dc.z = 0.0
+    dc.normalize()
+    q1 = q0 + dc * 1.45
+    seg_obox(b, IRON, q0, q1, 0.1, 0.1)
+    qa = q0 + dc * 1.0
+    sc = Vector((-dc.y, dc.x, 0.0))
+    seg_obox(b, IRON, qa - sc * 0.42 + Vector((0, 0, 0.0)), qa + sc * 0.42 + Vector((0, 0, 0.0)), 0.1, 0.1)
+    # collider along the cone (low cover)
+    mid = p0 + (p1 - p0) * 0.4
+    yaw = math.atan2(d.y, d.x)
+    b.col('steel', B.Frame((mid.x, mid.y, 0.0), yaw), -L * 0.4, L * 0.4, -r0 * 0.8, r0 * 0.8, 0.0, p0.z + r0 * 0.7)
 
 
 # ---- nave --------------------------------------------------------------------------------------
@@ -643,13 +774,13 @@ def nave_side_ops(side):
     for k, yc in enumerate(WIN_Y):
         uc = u_of(yc)
         if k == 0:
-            ops.append(dict(kind='window', u0=uc - 0.75, u1=uc + 0.75, zb=4.65, zs=6.45, r=0.8, fy=0.22))
+            ops.append(dict(kind='window', u0=uc - 0.75, u1=uc + 0.75, zb=4.65, zs=6.45, r=0.8, fy=0.22, soot_top=ZN - 0.76))
             if side == 'S':
                 ops.append(dict(kind='door', u0=uc - 0.75, u1=uc + 0.75, zb=0.0, zs=2.45, r=0.9, fy=0.12))
             else:
-                ops.append(dict(kind='window', u0=uc - 0.5, u1=uc + 0.5, zb=1.3, zs=2.45, r=0.7, fy=0.22, low=True))
+                ops.append(dict(kind='window', u0=uc - 0.5, u1=uc + 0.5, zb=1.3, zs=2.45, r=0.7, fy=0.22, low=True, soot_top=4.4))
         else:
-            ops.append(dict(kind='window', u0=uc - 0.75, u1=uc + 0.75, zb=2.4, zs=5.9, r=1.35, fy=0.22))
+            ops.append(dict(kind='window', u0=uc - 0.75, u1=uc + 0.75, zb=2.4, zs=5.9, r=1.35, fy=0.22, soot_top=ZN - 0.76))
     return ops
 
 
@@ -658,7 +789,8 @@ def nave(b, walls):
     # --- side walls -------------------------------------------------------------------------------
     for side, p0, p1 in (('S', (NX, NW), (NX, NE)), ('N', (-NX, NE), (-NX, NW))):
         w = Wall(b, p0, p1, NT, nave_side_ops(side))
-        w.part_dado(0, w.L, PL_BOT, wt, DADO, out=BR, inn=INN, caps=(True, True), top=True, out_from=PL_TOP, in_from=0.0)
+        w.part_dado(0, w.L, PL_BOT, wt, DADO, out=BR, inn=INN, caps=(True, True), top=True, out_from=PL_TOP, in_from=0.0,
+                    holes=HOLES.get('nave_' + side))
         w.fill_arches()
         walls['nave_' + side] = w
         for o in w.ops:
@@ -697,10 +829,10 @@ def nave(b, walls):
              reveal_out=INN, reveal_in=INN, sill=BOARDS),                              # landing -> gallery
     ]
     ww = Wall(b, (-NX, NW), (NX, NW), NT, wops)
-    ww.part_dado(0, NX - TXI, PL_BOT, ZN, DADO, out=BR, inn=INN, caps=(True, False), out_from=PL_TOP, in_from=0.0)
+    ww.part_dado(0, NX - TXI, PL_BOT, ZN, DADO, out=BR, inn=INN, caps=(True, False), out_from=PL_TOP, in_from=0.0, holes=HOLES['nave_W'])
     ww.part(NX - TXI, NX + TXI, PL_BOT, DADO, out=GRY, inn=GRY, in_from=0.0, out_from=0.0)
     ww.part(NX - TXI, NX + TXI, DADO, ZN, out=INN, inn=INN)
-    ww.part_dado(NX + TXI, 2 * NX, PL_BOT, ZN, DADO, out=BR, inn=INN, caps=(False, True), out_from=PL_TOP, in_from=0.0)
+    ww.part_dado(NX + TXI, 2 * NX, PL_BOT, ZN, DADO, out=BR, inn=INN, caps=(False, True), out_from=PL_TOP, in_from=0.0, holes=HOLES['nave_W'])
     ww.fill_arches()
     for o in ww.ops:
         if o['kind'] == 'window':
@@ -730,7 +862,7 @@ def nave(b, walls):
     for (dx, zb_, zs_, r_) in ((-2.5, 10.6, 11.6, 0.45), (2.5, 10.6, 11.6, 0.45)):
         eops.append(dict(kind='niche', u0=NX + dx - 0.35, u1=NX + dx + 0.35, zb=zb_, zs=zs_, r=r_, fy=0.09, face_in=BR, reveal_in=BR))
     we = Wall(b, (NX, NE), (-NX, NE), NT, eops)
-    we.part_dado(0, NX - CX, PL_BOT, ZN, DADO, out=BR, inn=INN, caps=(True, False), out_from=PL_TOP, in_from=0.0)
+    we.part_dado(0, NX - CX, PL_BOT, ZN, DADO, out=BR, inn=INN, caps=(True, False), out_from=PL_TOP, in_from=0.0, holes=HOLES['nave_E'])
     we.part(NX - CX, NX + CX, PL_BOT, DADO, out=GRY, inn=GRY, in_from=0.0, out_from=CHF)
     we.part(NX - CX, NX + CX, DADO, ZN, out=INN, inn=INN)
     we.part_dado(NX + CX, 2 * NX, PL_BOT, ZN, DADO, out=BR, inn=INN, caps=(False, True), out_from=PL_TOP, in_from=0.0)
@@ -960,13 +1092,13 @@ def tower_face_ops(face):
     ops = []
     if face == 'front':
         ops.append(dict(kind='door', u0=1.7, u1=4.3, zb=0.0, zs=2.8, r=1.8, fy=0.18))
-        ops.append(dict(kind='window', u0=2.3, u1=3.7, zb=7.6, zs=9.5, r=1.1, fy=0.25))
+        ops.append(dict(kind='window', u0=2.3, u1=3.7, zb=7.6, zs=9.5, r=1.1, fy=0.25, soot_top=10.94))
     elif face in ('south', 'north'):
         if face == 'south':
             ops.append(dict(kind='window', u0=2.4, u1=3.3, zb=1.1, zs=2.75, r=0.6, fy=0.25))      # vestibule
         else:
             ops.append(dict(kind='window', u0=2.75, u1=3.45, zb=1.9, zs=3.0, r=0.5, fy=0.25))     # over the stair
-        ops.append(dict(kind='window', u0=2.35, u1=2.95, zb=7.5, zs=9.6, r=0.5, fy=0.25))
+        ops.append(dict(kind='window', u0=2.35, u1=2.95, zb=7.5, zs=9.6, r=0.5, fy=0.25, soot_top=10.94))
     if face != 'back':
         for uc in (1.95, 4.05) if face == 'front' else (1.7, 3.6):
             ops.append(dict(kind='niche', u0=uc - 0.38, u1=uc + 0.38, zb=11.4, zs=13.75, r=0.65, fy=0.1, face_in=BR, reveal_in=BR))
@@ -991,7 +1123,7 @@ def tower(b, walls):
         w = Wall(b, p0, p1, TT, ops)
         caps = (name == 'north', name == 'south') if name != 'front' else (True, True)
         w.part(0, w.L, PL_BOT, CEIL_V, out=BR, inn=INN, caps=(False, False), out_from=PL_TOP, in_from=0.0)
-        w.part(0, w.L, CEIL_V, zt, out=BR, inn=BR, caps=(False, False), top=True)
+        w.part(0, w.L, CEIL_V, zt, out=BR, inn=BR, caps=(False, False), top=True, holes=HOLES.get('tower_' + name))
         w.fill_arches(mat_in=INN)
         w.niches(inner_mat=BR)
         walls['tower_' + name] = w
@@ -1157,6 +1289,14 @@ def tower_top(b):
     for (cx, cy) in ((-TX, TY0), (TX, TY0), (TX, NIW), (-TX, NIW)):
         px = cx - math.copysign(0.36, cx)
         py = cy + (0.36 if cy < tyc else -0.36)
+        if DM is not None and (cx, cy) == (TX, TY0):
+            # the front south pinnacle knocked off: a ragged stump
+            Fp = B.Frame((px, py, 0), 0.0)
+            hs = 0.36
+            for (x0, x1, y0, y1, zz) in ((-hs, 0.0, -hs, 0.0, 1.15), (0.0, hs, -hs, 0.0, 0.7), (0.0, hs, 0.0, hs, 0.95), (-hs, 0.0, 0.0, hs, 1.35)):
+                b.box(BR, Fp, x0, x1, y0, y1, zt - 0.32, zt + zz, skip='-z')
+            b.col('brick', Fp, -hs, hs, -hs, hs, zt - 0.32, zt + 0.9)
+            continue
         pinnacle(b, px, py, zt - 0.32, zt + 2.3, zt + 4.1, 0.72, cap=IRON)
     # spire
     z0 = zt + 0.25
@@ -1170,6 +1310,9 @@ def tower_top(b):
     zk = z0 + (apex - z0) * kink
     Rk = R * (1 - kink) * 0.97
     mid = [Vector((Rk * math.cos(math.pi / 8 + 2 * math.pi * k / 8), tyc + Rk * math.sin(math.pi / 8 + 2 * math.pi * k / 8), zk)) for k in range(8)]
+    if DM is not None:
+        broken_spire(b, base, mid, top, z0, zk, tyc)
+        return
     for k in range(sides):
         a, c = base[k], base[(k + 1) % 8]
         ma, mc = mid[k], mid[(k + 1) % 8]
@@ -1188,6 +1331,82 @@ def tower_top(b):
     cross(b, 0.0, tyc, apex + 0.3, 1.5, 0.85, t=0.1, yaw=0.0)
 
 
+def broken_spire(b, base, mid, top, z0, zk, tyc):
+    """Damaged variant: the spire shot off at about SPIRE_BREAK (church towers were used as observation posts
+    and were shelled first). The sheet-metal skin ends in a ragged edge, the boarding shows on the inside, the
+    charred timber frame (hip rafters, king post, a collar ring) sticks up out of the stump; ball, cross and the
+    top of the spire lie beside the tower (fallen_spire_tip)."""
+    rng = B._rng(4711)
+    apex = top.z
+    fb = (SPIRE_BREAK - zk) / (apex - zk)
+    fk = [fb + (rng.random() - 0.5) * 0.13 for _ in range(8)]
+    fk[2] -= 0.07                                       # a deeper bite on the side the shell came from
+    fk[3] -= 0.05
+
+    def on_edge(k, f):
+        m = mid[k % 8]
+        return m + (top - m) * f
+
+    zmax = z0
+    for k in range(8):
+        a, c = base[k], base[(k + 1) % 8]
+        ma, mc = mid[k], mid[(k + 1) % 8]
+        nrm = Vector(((a.x + c.x) / 2, (a.y + c.y) / 2 - tyc, 0.4))
+        nf = Vector(((a.x + c.x) / 2, (a.y + c.y) / 2 - tyc, 0.25))
+        b.poly(IRON, [a, c, mc, ma], normal=nrm)
+        b.poly(PLANK, [a, c, mc, ma], normal=-nrm)
+        va, vc = on_edge(k, fk[k]), on_edge(k + 1, fk[(k + 1) % 8])
+        # ragged top edge: two jags between the hips (points on the facet plane)
+        em = (ma + mc) / 2
+        js = []
+        for t_ in (0.33, 0.67):
+            f = fk[k] + (fk[(k + 1) % 8] - fk[k]) * t_ + (rng.random() - 0.55) * 0.12
+            f = max(0.08, f)
+            edge_pt = ma + (mc - ma) * t_
+            js.append(edge_pt + (top - edge_pt) * f)
+        rim = [vc, js[1], js[0], va]
+        for (p, q) in zip(rim, rim[1:]):
+            b.poly(IRON, [ma, mc, p, q] if p is vc else [ma, p, q], normal=nf)
+            b.poly(PLANK, [ma, mc, p, q] if p is vc else [ma, p, q], normal=-nf)
+        zmax = max(zmax, va.z, vc.z, *[j.z for j in js])
+    # timber frame (inset from the skin), charred and splintered
+    cen = Vector((0.0, tyc, 0.0))
+    for k in range(8):
+        lo = mid[k] + (cen + Vector((0, 0, mid[k].z)) - mid[k]) * 0.1
+        hi_f = fk[k] + 0.04 + 0.1 * rng.random()
+        hi = on_edge(k, hi_f)
+        hi = hi + (Vector((0.0, tyc, hi.z)) - hi) * 0.12
+        if k in (1, 6):
+            # snapped and bent outward
+            d = (hi - lo).normalized()
+            out = Vector((hi.x, hi.y - tyc, 0.0)).normalized()
+            p1 = hi + (d * 0.3 + out * (0.6 + 0.4 * rng.random()) - Vector((0, 0, 0.15))).normalized() * (0.6 + 0.4 * rng.random())
+            B.timber_piece(b, lo, hi, 0.14, 0.14, rng, splinter=False, ends=False)
+            B.timber_piece(b, hi, p1, 0.13, 0.13, rng)
+        elif k in (3, 4):
+            # burnt off below the rim
+            B.timber_piece(b, lo, lo + (hi - lo) * (0.75 + 0.15 * rng.random()), 0.14, 0.14, rng)
+        else:
+            B.timber_piece(b, lo, hi + (hi - lo).normalized() * (0.1 + 0.45 * rng.random()), 0.14, 0.14, rng)
+    # king post, leaning a little
+    B.timber_piece(b, (0.0, tyc, z0 - 0.1), (0.25, tyc - 0.15, SPIRE_BREAK + 0.9), 0.22, 0.22, rng)
+    # collar ring below the break (some pieces gone)
+    zc = SPIRE_BREAK - 0.7
+    fz = (zc - zk) / (apex - zk)
+    ring = [on_edge(k, fz) + (Vector((0.0, tyc, zc)) - on_edge(k, fz)) * 0.14 for k in range(8)]
+    for k in range(8):
+        if k in (2, 5):
+            continue
+        B.timber_piece(b, ring[k], ring[(k + 1) % 8], 0.12, 0.14, rng, splinter=False, ends=False)
+    # colliders up to the break
+    z = z0
+    while z < SPIRE_BREAK - 0.6:
+        z2 = min(SPIRE_BREAK - 0.6, z + 1.6)
+        ap = SPIRE_A * (apex - z2) / (apex - z0)
+        b.col('steel', B.ROOT_FRAME, -ap * 0.95, ap * 0.95, tyc - ap * 0.95, tyc + ap * 0.95, z, z2)
+        z = z2
+
+
 # ---- chancel -----------------------------------------------------------------------------------
 def chancel_corners():
     """Outer corners of the chancel polygon walked with the outside on the right (south side first)."""
@@ -1198,7 +1417,7 @@ def chancel_corners():
 def chancel(b, walls):
     wt = RC['wall_top']
     P = chancel_corners()
-    win = dict(kind='window', zb=2.5, zs=5.2, r=1.05, fy=0.2)
+    win = dict(kind='window', zb=2.5, zs=5.2, r=1.05, fy=0.2, soot_top=ZC - 0.73)
     specs = [
         ('S', P[0], P[1], [dict(win, u0=1.7 - 0.62, u1=1.7 + 0.62), dict(win, u0=5.2 - 0.62, u1=5.2 + 0.62)]),
         ('SE', P[1], P[2], [dict(win, u0=1.657 - 0.6, u1=1.657 + 0.6)]),
@@ -1252,7 +1471,7 @@ def chancel(b, walls):
 # ---- sacristy ----------------------------------------------------------------------------------
 def sacristy(b, walls):
     wt = RS['wall_top']
-    win = dict(kind='window', zb=CHF + 1.15, zs=CHF + 2.35, r=0.5, fy=0.2)
+    win = dict(kind='window', zb=CHF + 1.15, zs=CHF + 2.35, r=0.5, fy=0.2, soot_top=ZS - 0.3)
     yc = (SY0 + SY1) / 2
     ops_n = [dict(win, u0=SY1 - 16.1 - 0.42, u1=SY1 - 16.1 + 0.42), dict(win, u0=SY1 - 13.9 - 0.42, u1=SY1 - 13.9 + 0.42)]
     wn = Wall(b, (SX0, SY1), (SX0, SY0), ST_, ops_n)
@@ -1333,7 +1552,7 @@ def roofs(b):
     ya, yb = NW + 0.06, NE - 0.06
     for s in (-1, 1):
         top = [(s * xe, ya, R['edge']), (s * xe, yb, R['edge']), (0.0, yb, R['ridge']), (0.0, ya, R['ridge'])]
-        roof_slab(b, top, R['vt'], ['eave', 'verge', None, 'verge'])
+        roof_slab(b, top, R['vt'], ['eave', 'verge', None, 'verge'], dmg=True)
     ridge_tiles(b, (0.0, ya, R['ridge'] - 0.02), (0.0, yb, R['ridge'] - 0.02))
     zg = R['edge'] - R['vt'] * 0.45
     for s in (-1, 1):
@@ -1351,7 +1570,7 @@ def roofs(b):
     zE, zR = R['edge'], R['ridge']
     R0, R1 = (0.0, y0, zR), (0.0, YC, zR)
     v = lambda p: (p[0], p[1], zE)  # noqa: E731
-    roof_slab(b, [v(E[0]), v(E[1]), R1, R0], R['vt'], ['eave', None, None, None])
+    roof_slab(b, [v(E[0]), v(E[1]), R1, R0], R['vt'], ['eave', None, None, None], dmg=True)
     roof_slab(b, [v(E[1]), v(E[2]), R1], R['vt'], ['eave', None, None])
     roof_slab(b, [v(E[2]), v(E[3]), R1], R['vt'], ['eave', None, None])
     roof_slab(b, [v(E[3]), v(E[4]), R1], R['vt'], ['eave', None, None])
@@ -1378,7 +1597,7 @@ def roofs(b):
     for s in (-1, 1):
         ye = yc + s * ((SY1 - SY0) / 2 + ov)
         top = [(xa, ye, R['edge']), (xb, ye, R['edge']), (xb, yc, R['ridge']), (xa, yc, R['ridge'])]
-        roof_slab(b, top, R['vt'], ['eave', None, None, 'verge'])
+        roof_slab(b, top, R['vt'], ['eave', None, None, 'verge'], dmg=True)
         gutter_run(b, [(xa, ye), (xb - 0.3, ye)], R['edge'] - R['vt'] * 0.45, [(0, s)])
     ridge_tiles(b, (xa, yc, R['ridge'] - 0.02), (xb, yc, R['ridge'] - 0.02))
     downpipe(b, SX0 + 0.5, SY0 - ov - 0.075, SX0 + 0.5, SY0 - 0.1, R['edge'] - R['vt'] * 0.45, R['wall_top'], brackets=(1.4, 3.0))
@@ -1570,6 +1789,9 @@ def vaults(b):
         (xa, za), (xc, zc) = xs[i], xs[i + 1]
         q = [(xa, NIW, za), (xc, NIW, zc), (xc, NIE, zc), (xa, NIE, za)]
         b.poly(INN, q, normal=Vector((-(xa + xc) / 2, 0, NVS - 3.0 - (za + zc) / 2)))
+    if DM is not None:
+        # extrados (the brick back of the vault in the attic), seen through the shell holes in the roof
+        extrados(b, NIX, NVS, NVR, NIW, NIE, n)
     for yb in BAYS[1:-1]:
         rib(b, xs, yb, NVS)
         for s in (-1, 1):
@@ -1585,6 +1807,8 @@ def vaults(b):
         q = [(xa, NE, za), (xc, NE, zc), (xc, YC, zc), (xa, YC, za)]
         b.poly(INN, q, normal=Vector((-(xa + xc) / 2, 0, CVS - 3.0 - (za + zc) / 2)))
     rib(b, xc_, (NE + YC) / 2, CVS, w=0.26)
+    if DM is not None:
+        extrados(b, CIX, CVS, CVR, NE, YC, n)
     # apse cells: each facet's strip shrinks toward the centre
     a_in = CIX
     s_in = a_in * T225
@@ -1628,6 +1852,15 @@ def vaults(b):
                 q = [a + side * sg, c + side * sg, c + side * sg + down, a + side * sg + down]
                 b.poly(BR, q, normal=side * sg)
             b.poly(BR, [a - side + down, c - side + down, c + side + down, a + side + down], normal=down)
+
+
+def extrados(b, half, zs, rise, y0, y1, n, th=0.25):
+    """Upper (attic) surface of a pointed barrel vault th thick, from y0 to y1, facing up."""
+    hp = arch_half(half + th, rise + th, n)
+    xs = [(x, zs + z) for (x, z) in hp] + [(-x, zs + z) for (x, z) in reversed(hp[:-1])]
+    for i in range(len(xs) - 1):
+        (xa, za), (xc, zc) = xs[i], xs[i + 1]
+        b.poly(BD, [(xa, y0, za), (xc, y0, zc), (xc, y1, zc), (xa, y1, za)], normal=Vector(((xa + xc) / 2, 0, (za + zc) / 2 - zs + 3.0)))
 
 
 def rib(b, xs, y, zs, w=0.3, d=0.16):
@@ -1894,6 +2127,16 @@ def previews(b, out, only=None):
     S('int_pulpit', (2.5, BAYS[3] + 4.5, 1.7), (-NIX, BAYS[3], 2.6), lens=20)
     S('int_sacristy', (-4.4, 13.3, CHF + 1.7), (-7.0, 16.8, CHF + 1.0), lens=16)
     S('int_vault', (0.0, -2.0, 1.7), (0.0, 6.0, 10.0), lens=18)
+    if b.id.endswith('_damaged'):
+        S('d_tower_holes', (-9.5, TY0 - 12, 10.5), (0, TY0, 10.5), lens=32)
+        S('d_south_holes', (NX + 9, 1.0, 4.4), (NX, 1.0, 4.4), lens=30)
+        S('d_north_hole', (-NX - 7, NE - 14.4 - 2, 4.2), (-NX, NE - 14.4, 4.8), lens=30)
+        S('d_roof', (NX + 10, -2.0, 15.0), (0.0, -2.0, 10.0), lens=30)
+        S('d_roof_close', (NX + 3.0, -6.0, 12.5), (2.0, -4.0, 10.5), lens=28)
+        S('d_spire_tip', (-11, -25, 3.5), (-5.6, -18.2, 0.6), lens=30)
+        S('d_aisle_s', (NIX - 0.4, -9.0, 1.7), (NIX - 0.6, 6.0, 3.5), lens=20)
+        S('d_window_in', (-2.0, WIN_Y[2] - 1.0, 2.0), (NIX, WIN_Y[2], 5.0), lens=22)
+        S('d_belfry_in', (0.0, TYI + 0.4, 16.6), (0.0, NIW, 17.5), lens=16)
     S('section_long', (-60, 0, 14), (0, 0, 14), ortho=46, clip=60 - 0.2, sun_shadow=False)
     S('plan_0', (0, -0.001, 60), (0, 0, 0), ortho=46, clip=60 - 2.0, sun_shadow=False, res=(1000, 1000))
     S('plan_gal', (0, -14, 60), (0, -14, 0), ortho=16, clip=60 - GAL_Z - 1.9, sun_shadow=False, res=(1000, 1000))
@@ -1915,11 +2158,25 @@ import bpy  # noqa: E402
 
 if __name__ == '__main__':
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    b = build()
+    damaged = '--damaged' in argv
+    if damaged:
+        _holes = B._damage_wall_holes
+
+        def _count_holes(D, F, L, z0, z1, t, ops, clip, zlo, out, holes):
+            r = _holes(D, F, L, z0, z1, t, ops, clip, zlo, out, holes)
+            if isinstance(holes, list) and len(r) < len(holes):
+                print(f'HOLE NOT PLACED at wall {F.o.x:.2f},{F.o.y:.2f} z {z0:.2f}-{z1:.2f}: {len(r)}/{len(holes)} {holes}')
+            return r
+        B._damage_wall_holes = _count_holes
+    b = build(damaged)
     if '--no-export' in argv:
-        B.build_meshes(b)
+        objs, tris = B.build_meshes(b)
+        print(f'TRIS {sum(tris.values())} COLLIDERS {len(b.colliders)} DOORS {len(b.doors)} COVER {len(b.covers)}')
     else:
-        B.export(b, budget=25000)
+        B.export(b, budget=40000 if damaged else 25000)
+    xs = [c.x + s * (abs(math.cos(yw)) * h.x + abs(math.sin(yw)) * h.y) for (_, c, h, yw) in b.colliders for s in (-1, 1)]
+    ys = [c.y + s * (abs(math.sin(yw)) * h.x + abs(math.cos(yw)) * h.y) for (_, c, h, yw) in b.colliders for s in (-1, 1)]
+    print(f'COLLIDER BOUNDS x {min(xs):.2f}..{max(xs):.2f} y {min(ys):.2f}..{max(ys):.2f}')
     if '--preview' in argv:
         only = set(argv[argv.index('--only') + 1].split(',')) if '--only' in argv else None
         previews(b, argv[argv.index('--preview') + 1], only)

@@ -1,7 +1,8 @@
 // Authored 3D models (glTF from the Blender scripts in tools/blender/). Loaded once at start-up and
 // cloned per use; geometry and materials are shared between clones.
-import { AnimationClip, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Texture, Vector3 } from 'three';
+import { AnimationClip, BoxGeometry, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Weapons that have an authored model, by weapon id (several ids may share a model). */
 const WEAPON_FILES: Record<string, string> = {
@@ -47,7 +48,9 @@ export function loadModels(): Promise<void> {
     g.scene.traverse((o) => {
       const m = (o as Mesh).material as MeshStandardMaterial | undefined;
       if (m && m.isMeshStandardMaterial) {
-        for (const t of [m.map, m.normalMap, m.roughnessMap] as (Texture | null)[]) if (t) t.anisotropy = 4;
+        // Weapons are seen from a few centimetres in first person, often at grazing angles along the
+        // barrel: full anisotropic filtering keeps the sights and steel crisp (WebGL clamps to the GPU maximum).
+        for (const t of [m.map, m.normalMap, m.roughnessMap] as (Texture | null)[]) if (t) t.anisotropy = 16;
       }
     });
   }).catch((e) => console.warn('model failed', f, e))).concat(
@@ -301,5 +304,41 @@ export function loadBuildingModels(): Promise<void> {
 
 /** A loaded building, or null (callers fall back to the procedural builder). */
 export const buildingAsset = (id: string): BuildingAsset | null => buildingAssets.get(id) ?? null;
+const proxies = new Map<string, BufferGeometry | null>();
+/**
+ * A cheap stand-in that casts the building's shadow (in the building frame, positions only): its collision
+ * boxes (the walls with their door and window openings, floors, stairs) plus the authored roof surfaces.
+ * About a fifth of the triangles of the full model, which keeps the shadow pass cheap while the shadow
+ * shape (walls, roof, light through the windows) stays that of the real building.
+ */
+export function buildingShadowProxy(a: BuildingAsset): BufferGeometry | null {
+  if (proxies.has(a.id)) return proxies.get(a.id)!;
+  const geoms: BufferGeometry[] = [];
+  const m = new Matrix4(), q = new Quaternion();
+  for (const k of a.colliders) {
+    if (k.surface === 'glass') continue;
+    const g = new BoxGeometry(k.h.x * 2, k.h.y * 2, k.h.z * 2);
+    g.deleteAttribute('uv');
+    g.deleteAttribute('normal');
+    q.setFromAxisAngle(new Vector3(0, 1, 0), k.yaw);
+    g.applyMatrix4(m.compose(k.c, q, new Vector3(1, 1, 1)));
+    geoms.push(g.toNonIndexed());
+  }
+  for (const p of a.parts) {
+    if (!p.material.name.startsWith('bld_roof')) continue;
+    const g = new BufferGeometry();
+    const src = p.geometry.index ? p.geometry.toNonIndexed() : p.geometry;
+    g.setAttribute('position', src.getAttribute('position').clone());
+    g.applyMatrix4(p.matrix);
+    geoms.push(g);
+  }
+  const out = geoms.length ? mergeGeometries(geoms, false) : null;
+  out?.computeBoundingSphere();
+  proxies.set(a.id, out);
+  return out;
+}
+
+/** A shared kit material by name (bld_plaster_cream, ...), or null if no loaded building uses it. */
+export const kitMaterial = (name: string): MeshStandardMaterial | null => sharedMaterials.get(name) ?? null;
 /** Ids of all loaded buildings. */
 export const buildingIds = (): string[] => [...buildingAssets.keys()];

@@ -25,7 +25,9 @@ Game data: DOOR_ at both outside doors and at the two inside doors (centred at y
 navigation lanes run straight through the hall into both rooms); COVER_ at the two back and two gable
 windows, none at the street windows (see outer_walls: the navigation grid cannot route AI to them).
 
-    blender -b --factory-startup --python tools/blender/buildings/pl_cottage_wood.py -- [--preview <dir>] [--only a,b] [--no-export]
+    blender -b --factory-startup --python tools/blender/buildings/pl_cottage_wood.py -- [--damaged] [--preview <dir>] [--only a,b] [--no-export]
+
+--damaged builds and exports pl_cottage_wood_damaged (same footprint, front and doors; see damage_spec()).
 
 Frame: origin at the ground-floor floor level in the middle of the footprint (log walls), street front
 toward -Y. The porch adds 1.75 m in front.
@@ -48,7 +50,8 @@ LOG = 0.2                                # log height (texture: 5 logs per metre
 PITCH, OVER, VERGE, THICK, PROJ = 45.0, 0.6, 0.45, 0.35, 0.12
 SLAB = 0.25                              # attic floor (ceiling) thickness
 DOOR_W, DOOR_H = 0.95, 1.95              # outside doors (clear)
-IDOOR_W, IDOOR_H = 0.9, 1.9              # inside doors (clear), centred at y = 0 (navigation lanes)
+IDOOR_W, IDOOR_H = 1.0, 1.9              # inside doors (clear), centred at y = 0 (navigation lanes: wide
+                                         # enough for the AI's diagonal last leg to the back-window covers)
 WIN = dict(w=0.85, h=1.05, sill=0.8)     # room windows
 # porch (ganek)
 PW = 0.95                                # post centres at x = +-PW
@@ -58,6 +61,11 @@ PPITCH = 40.0
 PTH = 0.1                                # shingle roof thickness
 P_FLOOR = -0.02
 COVER_IN = 1.55                          # COVER_ points this far in from the outer wall face (1.35 m from the inner)
+# per window (cover_in): the game's builder turns a firing position toward the nearest obstacle that is
+# solid at knee height and open at eye height within 2 m, so the window wall must be nearer than any table,
+# range or bed in the other three directions; and the point must stay in a free cell of the game's 2 m
+# navigation grid inside the room (closer to the wall the grid snaps the goal to a cell outside or in the
+# hall and the AI walks into the wall: checked in the game at 0.75 m)
 FRAME = 'bld_window_frame'               # white paint
 LOGS = 'bld_wood_logs'
 PLANKS = 'bld_wood_planks'
@@ -65,6 +73,11 @@ DARK = 'bld_door'                        # dark smoke-stained / oiled wood (door
 PLINTH = 'bld_stone_plinth'
 LIME = 'bld_interior_plaster'
 WHITE = 'bld_plaster_white'
+ROOM = LOGS                              # room walls: the hewn logs show inside too (no plaster on the logs)
+DMG = None                               # B.Damage of the battle-damaged variant (build(damaged=True))
+# hand-placed shell holes of the damaged variant (u, z, w, h) per wall, clear of the openings, their
+# surrounds and the furniture standing against the walls inside
+HOLES = {'back_izba': [(3.75, 1.6, 0.62, 0.55)], 'left': [(2.6, 1.4, 0.7, 0.6)], 'right': [(4.45, 1.4, 0.78, 0.62)]}
 
 
 # ------------------------------------------------------------------------------------------------
@@ -81,11 +94,25 @@ def rot_x_to(d, up=Vector((0, 0, 1))):
     return Matrix((d, y, z)).transposed()
 
 
-def stick(b, mat, p0, p1, w, h, up=(0, 0, 1)):
+GRAIN_ALONG = {PLANKS, DARK, 'bld_wood_paint', FRAME, 'bld_wood_charred'}
+
+
+def board(b, mat, center, size, rot, skip=()):
+    """Oriented box (board, pole, beam) whose wood grain runs along its own x axis: the kit's world-space
+    UVs would draw the vertical board pattern across a sloping board."""
+    if mat not in GRAIN_ALONG and not skip:
+        b.obox(mat, center, size, rot)
+        return
+    c = Vector(center)
+    B._piece(b, mat, c, size, rot, off=((c.x * 0.37 + c.y * 0.61) % 1.7, (c.z * 0.53 + c.x * 0.29) % 1.3), swap=mat in GRAIN_ALONG,
+             skip=skip)
+
+
+def stick(b, mat, p0, p1, w, h, up=(0, 0, 1), skip=()):
     """Square timber (oriented box) from p0 to p1, w wide, h high (h measured toward `up`)."""
     p0, p1 = Vector(p0), Vector(p1)
     d = p1 - p0
-    b.obox(mat, (p0 + p1) / 2, (d.length, w, h), rot_x_to(d, up))
+    board(b, mat, (p0 + p1) / 2, (d.length, w, h), rot_x_to(d, up), skip=skip)
 
 
 def clip3(poly, a, bb, c):
@@ -160,7 +187,7 @@ def board_door(b, F, u0, u1, zb, zt, t, open_deg=92.0, hinge='left', leaf=PLANKS
     # diagonal brace between the ledges, rising from the hinge side
     pa = LF.p(0.12, (bat[0] + bat[1]) / 2, z0 + 0.34)
     pb = LF.p(lw - 0.12, (bat[0] + bat[1]) / 2, z1 - 0.34)
-    b.obox(bm, (pa + pb) / 2, ((pb - pa).length, 0.1, 0.026), rot_x_to(pb - pa, LF.dir(0, 1, 0)))
+    board(b, bm, (pa + pb) / 2, ((pb - pa).length, 0.1, 0.026), rot_x_to(pb - pa, LF.dir(0, 1, 0)))
     if straps:
         sy0, sy1 = (out_y - 0.006, out_y) if out_y < 0 else (out_y, out_y + 0.006)
         for zc in (z0 + 0.3, z1 - 0.3):
@@ -203,11 +230,11 @@ def outer_walls(b, z_pl, z_wall, wall_top, R):
             if op.kind == 'window':
                 B.window(b, F, op.u0, op.u1, op.zb, op.zt, T, style=o.get('style', 'casement2'), fy=0.04, fd=0.075, frame=FRAME,
                          surround=FRAME, head=FRAME if o.get('head', True) else None, shutters=o.get('shutters'), sill=FRAME,
-                         inner_sill=FRAME, cover_z=None, bars=o.get('bars', 2))
+                         inner_sill=FRAME, cover_z=None, bars=o.get('bars', 2), damage=DMG)
                 if o.get('cover', True):
                     # firing position back from the sill (1.35 m from the inner face): the game's 2 m
                     # navigation grid reaches it more often there (cells beside a wall are blocked)
-                    b.cover(F, (op.u0 + op.u1) / 2, COVER_IN, 0.0)
+                    b.cover(F, (op.u0 + op.u1) / 2, o.get('cover_in', COVER_IN), 0.0)
             else:
                 # white board surround (opaska), head board, threshold
                 b.ring(FRAME, F, op.u0 - 0.13, op.u1 + 0.13, op.zb, op.zt + 0.13, 0.13, -0.025, 0.0, outer=True, back=False, wb=1e-4, inner=True)
@@ -227,25 +254,25 @@ def outer_walls(b, z_pl, z_wall, wall_top, R):
     # gable windows are reached through the inside doors.
     win_f = [win_op(c - X0, shutters='bld_wood_paint', cover=False, **WIN) for c in (-4.6, -2.3, 2.3, 4.6)]
     door_f = [win_op(0.0 - X0, kind='door', hinge='left', open=94)]
-    segs = [(X0, -PX, LIME, [o for o in win_f if o['u'] < -PX - X0], z_pl),
+    segs = [(X0, -PX, ROOM, [o for o in win_f if o['u'] < -PX - X0], z_pl),
             (-PX, PX, LOGS, door_f, P_FLOOR),
-            (PX, X1, LIME, [o for o in win_f if o['u'] > PX - X0], z_pl)]
+            (PX, X1, ROOM, [o for o in win_f if o['u'] > PX - X0], z_pl)]
     for (a, c, inner, lst, ofrom) in segs:
         ops = ops_from(lst, a - X0)
         F = B.wall(b, (a, Y0), (c, Y0), T, -0.6, wall_top, ops, out=LOGS, inn=inner, caps=(False, False), top=False,
-                   out_from=ofrom, in_from=0.0, col='wood')
+                   out_from=ofrom, in_from=0.0, col='wood', damage=DMG, holes=0)
         fit(F, ops, inner)
         frames.setdefault('front', []).append(F)
     # --- back (+y): walks from x1 to x0 ---------------------------------------------------------
     win_b = [win_op(X1 - c, **dict(WIN)) for c in (-3.5, 3.5)]
     door_b = [win_op(X1 - 0.0, kind='door', hinge='left', open=92, stoop=True)]
-    segs = [(X1, PX, LIME, [o for o in win_b if o['u'] < X1 - PX]),
-            (PX, -PX, LOGS, door_b),
-            (-PX, X0, LIME, [o for o in win_b if o['u'] > X1 + PX])]
-    for (a, c, inner, lst) in segs:
+    segs = [(X1, PX, ROOM, [o for o in win_b if o['u'] < X1 - PX], 'back_alkierz'),
+            (PX, -PX, LOGS, door_b, 'back_hall'),
+            (-PX, X0, ROOM, [o for o in win_b if o['u'] > X1 + PX], 'back_izba')]
+    for (a, c, inner, lst, key) in segs:
         ops = ops_from(lst, X1 - a)
         F = B.wall(b, (a, Y1), (c, Y1), T, -0.6, wall_top, ops, out=LOGS, inn=inner, caps=(False, False), top=False,
-                   out_from=z_pl, in_from=0.0, col='wood')
+                   out_from=z_pl, in_from=0.0, col='wood', damage=DMG, holes=HOLES.get(key, 0))
         fit(F, ops, inner)
         frames.setdefault('back', []).append(F)
     # --- gable walls: logs to the attic floor, then vertical boards on battens (3 cm proud) -------
@@ -258,20 +285,22 @@ def outer_walls(b, z_pl, z_wall, wall_top, R):
             p0, p1 = (X0, Y1), (X0, Y0)
             g0, g1 = (X0 - 0.03, Y1), (X0 - 0.03, Y0)
             uc = lambda y: Y1 - y  # noqa: E731
-        lst = [win_op(uc(-1.0), **WIN)]
+        # the izba's gable window sits 0.6 m further back than the alkierz's: its firing position's line
+        # along the wall then clears the holy-corner table by more than the window wall's distance
+        lst = [win_op(uc(-0.4 if side == 'left' else -1.0), **WIN)]
         ops = ops_from(lst)
-        F = B.wall(b, p0, p1, T, -0.6, z_wall, ops, out=LOGS, inn=LIME, caps=(False, False), top=False,
-                   out_from=z_pl, in_from=0.0, col='wood')
-        fit(F, ops, LIME)
+        F = B.wall(b, p0, p1, T, -0.6, z_wall, ops, out=LOGS, inn=ROOM, caps=(False, False), top=False,
+                   out_from=z_pl, in_from=0.0, col='wood', damage=DMG, holes=HOLES.get(side, 0))
+        fit(F, ops, ROOM)
         frames[side] = F
         # attic window in the gable (small, two casements, two panes each)
         L = D
         za = z_wall + 1.05
         gops = [B.Opening('window', L / 2 - 0.3, L / 2 + 0.3, za, za + 0.62, frame_y=0.03, reveal_mat=PLANKS, sill_mat=FRAME)]
         Fg = B.wall(b, g0, g1, 0.05, z_wall, R['z_ridge'], gops, out=PLANKS, inn=PLANKS, caps=(False, False),
-                    clip=R['clip'][side], col=None)
+                    clip=R['clip'][side], col=None, damage=DMG, holes=0)
         B.window(b, Fg, L / 2 - 0.3, L / 2 + 0.3, za, za + 0.62, 0.05, style='casement2', fy=0.0, fd=0.045, frame=FRAME,
-                 surround=FRAME, sill=FRAME, inner_sill=None, bars=1, col=False)
+                 surround=FRAME, sill=FRAME, inner_sill=None, bars=1, col=False, damage=DMG)
         # drip board (okapnik) at the foot of the gable boarding, sloping outward
         sx = 1 if side == 'right' else -1
         xw = X1 if side == 'right' else X0
@@ -357,14 +386,40 @@ def partition_ends(b, joints):
 # ------------------------------------------------------------------------------------------------
 def thatch_roof(b, z_wall):
     n0 = {m: len(v) for m, v in b.polys.items()}
+    nc0 = len(b.colliders)
     R = B.roof(b, X0, X1, Y0, Y1, z_wall, kind='gable', pitch=PITCH, overhang=OVER, verge=VERGE, thick=THICK,
-               mat='bld_thatch', under='bld_thatch', fascia='bld_thatch', proj=PROJ, gutters=None, col='wood', band=0.3)
+               mat='bld_thatch', under='bld_thatch', fascia='bld_thatch', proj=PROJ, gutters=None, col='wood', band=0.2,
+               damage=DMG)
     tm = math.tan(math.radians(PITCH))
     vt = THICK / math.cos(math.radians(PITCH))
     z_edge = R['z_edge']
     ey0 = Y0 - OVER
     ey1 = Y1 + OVER
     zr = R['z_ridge']
+    # roof colliders: the kit's stepped bands fill the attic between the gable walls; widen them over the
+    # verges (the thatch overhangs the gables by VERGE) and add stepped boxes under both eaves, so bullets
+    # and sight lines stop at the visible thatch everywhere
+    for i in range(nc0, len(b.colliders)):
+        surf, c, hh, yaw = b.colliders[i]
+        if abs(yaw) < 1e-6 and abs(c.x) < 1e-3 and abs(hh.x - W / 2) < 1e-3:
+            b.colliders[i] = (surf, Vector((c.x, c.y, c.z)), Vector((W / 2 + VERGE, hh.y, hh.z)), yaw)
+    gx0, gx1 = X0 - VERGE, X1 + VERGE
+    zt_at = lambda d: z_edge + d * tm  # noqa: E731  (roof surface at horizontal distance d from the eave edge)
+    steps = [(-vt / 2, 0.2), (0.2, 0.4), (0.4, OVER)]
+    for sg in (-1, 1):
+        for (d0, d1) in steps:
+            za = zt_at(max(0.0, d0)) - vt - 0.02
+            zb = zt_at((max(0.0, d0) + d1) / 2)
+            if sg < 0:
+                ya, yb = ey0 + d0, ey0 + d1
+                xr = [(gx0, -PHW + 0.05), (PHW - 0.05, gx1)]      # the porch roof covers the middle
+            else:
+                ya, yb = ey1 - d1, ey1 - d0
+                xr = [(gx0, gx1)]
+            for (xa_, xb_) in xr:
+                if DMG is not None and DMG.c and DMG.roof_gone((xa_ + xb_) / 2, (ya + yb) / 2):
+                    continue
+                b.col('wood', b.F, xa_, xb_, ya, yb, za, zb)
     # drop the kit's thin ridge roll and its flat (vertical) eave faces: the straw ridge and the rounded
     # eaves are built below (ridge_roll, eave rolls)
     lst = b.polys['bld_thatch']
@@ -466,7 +521,7 @@ def wind_boards(b, R):
             xoff = sx * (th / 2 + (0.0 if k == 0 else th))
             cen.x += xoff
             rot = Matrix((d, Vector((1, 0, 0)), nrm)).transposed()
-            b.obox(PLANKS, cen, (L, th, hgt), rot)
+            board(b, PLANKS, cen, (L, th, hgt), rot)
 
 
 def ridge_riders(b, R, skip=()):
@@ -486,13 +541,107 @@ def ridge_riders(b, R, skip=()):
             stick(b, PLANKS, p0, p1, 0.05, 0.05, up=(0, -sg, 1))
 
 
+def attic(b, R, z_wall, cx):
+    """Attic: rafters (krokwie) about every metre with the battens (laty) the straw is tied to, both under
+    the thatch, and the lime-washed sloping flue that carries the smoke from the oven's breast in the back
+    corner of the izba up to the chimney stack at the ridge (the attic itself is filled by the roof
+    colliders; nothing here needs one). Sets R['stack_base'] for chimney()."""
+    tm = math.tan(math.radians(PITCH))
+    vt = R['vt']
+    ey1 = Y1 + OVER
+    zu = lambda y: R['z_edge'] + (ey1 - abs(y)) * tm - vt  # noqa: E731  (thatch underside)
+    cz = math.cos(math.radians(PITCH))
+    # flue: a base on the attic floor over the breast, then a straight run parallel to the slope
+    fw = 0.23
+    b.box(WHITE, b.F, cx - fw, cx + fw, IY1 - 0.68, IY1 - 0.22, z_wall, z_wall + 0.32, skip='-z')
+    clear = 0.45                                       # flue axis below the underside (perpendicular)
+    ya = IY1 - 0.45
+    za = z_wall + 0.14
+    zb_ = zu(0.0) - clear / cz                         # axis height where it reaches the stack at y = 0
+    # the run climbs from the base (ya, za) to the stack about parallel to the slope
+    A = Vector((cx, ya, za))
+    Bp = Vector((cx, 0.0, zb_))
+    d = Bp - A
+    board(b, WHITE, (A + Bp) / 2, (d.length, 0.42, 2 * fw), rot_x_to(d, (1, 0, 0)))
+    R['stack_base'] = zb_ - 0.35
+    # in the damaged house the battens and rafters stop at the holes torn in the thatch (the kit draws
+    # their broken, charred ends in the holes)
+    covered = thatch_cover(b) if DMG is not None else None
+
+    def piece(p0, p1, w, h, up):
+        for (a, c, cut0, cut1) in runs(p0, p1, covered):
+            skip = tuple(f for f, cut in (('-x', cut0), ('+x', cut1)) if not cut)
+            stick(b, PLANKS, a, c, w, h, up=up, skip=skip)
+    # battens under the thatch, along the whole roof between the gables
+    bs = 0.45 * cz                                     # 45 cm along the slope
+    for sg in (-1, 1):
+        y = IY1 - 0.06
+        while y > 0.2:
+            zc_ = zu(y) - 0.0175 / cz
+            piece(Vector((X0 + 0.03, sg * y, zc_)), Vector((X1 - 0.03, sg * y, zc_)), 0.05, 0.035, (0, sg * tm, 1))
+            y -= bs
+    # rafters, in pairs meeting at the ridge
+    off = (0.035 + 0.06) / cz
+    for k in range(13):
+        x = X0 + 0.15 + k * (W - 0.3) / 12
+        for sg in (-1, 1):
+            p0 = Vector((x, sg * (Y1 - 0.02), zu(Y1 - 0.02) - off))
+            p1 = Vector((x, 0.0, zu(0.0) - off))
+            piece(p0, p1, 0.08, 0.12, (0, sg, 1))
+
+
+def thatch_cover(b):
+    """Plan test: is the point (x, y) under a top face of the thatch (False in a hole of the damaged roof)."""
+    tops = []
+    for (pts, _r) in b.polys.get('bld_thatch', []):
+        if len(pts) < 3 or B._newell(pts).normalized().z < 0.3:
+            continue
+        xs, ys = [p.x for p in pts], [p.y for p in pts]
+        tops.append((min(xs), max(xs), min(ys), max(ys), [(p.x, p.y) for p in pts]))
+
+    def inside(poly, x, y):
+        c = False
+        n = len(poly)
+        for i in range(n):
+            (x1, y1), (x2, y2) = poly[i], poly[(i + 1) % n]
+            if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+                c = not c
+        return c
+
+    def covered(x, y):
+        if abs(y) < 0.3:
+            return True      # under the straw ridge roll
+        return any(a <= x <= bb and c <= y <= d and inside(poly, x, y) for (a, bb, c, d, poly) in tops)
+    return covered
+
+
+def runs(p0, p1, covered, step=0.08, margin=2):
+    """Pieces of the segment p0-p1 that lie under intact thatch: [(a, c, cut_at_a, cut_at_c)]."""
+    p0, p1 = Vector(p0), Vector(p1)
+    if covered is None:
+        return [(p0, p1, False, False)]
+    n = max(2, int((p1 - p0).length / step))
+    ok = [covered(*(p0.lerp(p1, i / n)).xy) for i in range(n + 1)]
+    ok2 = [all(ok[j] for j in range(max(0, i - margin), min(n, i + margin) + 1)) for i in range(n + 1)]
+    out, start = [], None
+    for i in range(n + 1):
+        if ok2[i] and start is None:
+            start = i
+        if (not ok2[i] or i == n) and start is not None:
+            end = i if ok2[i] else i - 1
+            if end - start >= 3:
+                out.append((p0.lerp(p1, start / n), p0.lerp(p1, end / n), start > 0, end < n))
+            start = None
+    return out
+
+
 def chimney(b, R, x, y, w=0.52):
     """Plain red brick stack at the ridge with a corbelled course and a sooty top, open flue."""
     zr = R['z_ridge']
-    zb = zr - 1.2
+    zb = R.get('stack_base', zr - 1.2)
     ztop = zr + 1.0
     h = w / 2
-    b.box('bld_brick_red', b.F, x - h, x + h, y - h, y + h, zb, ztop - 0.32, skip='-z+z')
+    b.box('bld_brick_red', b.F, x - h, x + h, y - h, y + h, zb, ztop - 0.32, skip='+z')
     b.box('bld_brick_red', b.F, x - h - 0.05, x + h + 0.05, y - h - 0.05, y + h + 0.05, ztop - 0.32, ztop - 0.22)
     b.box('bld_brick_dark', b.F, x - h, x + h, y - h, y + h, ztop - 0.22, ztop, skip='-z+z')
     fl = 0.13
@@ -581,12 +730,16 @@ def porch(b, R):
         nrm = Vector((sx * math.sin(math.radians(PPITCH)), 0, math.cos(math.radians(PPITCH))))
         cen = Bp + d * (L / 2) - nrm * 0.08 + Vector((0, -0.02 - (0.025 if sx > 0 else 0.0), 0))
         rot = Matrix((d, Vector((0, 1, 0)), nrm)).transposed()
-        b.obox(PLANKS, cen, (L, 0.025, 0.2), rot)
+        board(b, PLANKS, cen, (L, 0.025, 0.2), rot)
     # ridge cap
     b.cyl(sh, (0.0, yfr - 0.03, z_pr - 0.015), (0.0, y_r, z_pr - 0.015), 0.06, segs=4,
           arc=(-math.pi / 2 - 0.85, -math.pi / 2 + 0.85 + math.pi), caps=(False, False))
+    # colliders: beams and gable up to the eaves, then three steps under the shingle slopes
     b.col('wood', b.F, -PHW, PHW, yfr, Y0, zbeam0, z_pe)
-    b.col('wood', b.F, -PHW * 0.5, PHW * 0.5, yfr, Y0, z_pe, z_pr - 0.3)
+    for (xa, xb) in ((0.0, 0.33), (0.33, 0.66), (0.66, PHW)):
+        zt = z_pr - (xa + xb) / 2 * p_tp
+        for sx in (-1, 1):
+            b.col('wood', b.F, min(sx * xa, sx * xb), max(sx * xa, sx * xb), yfr, Y0, z_pe, zt)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -611,24 +764,34 @@ def barrel(b, x, y, r=0.3, h=0.85):
     b.col('wood', b.F, x - r, x + r, y - r, y + r, 0.0, h)
 
 
-def sack(b, x, y, yaw, h=0.6, r=0.21):
-    """Linen sack of grain: bulging octagonal body, gathered and tied at the top."""
-    n = 8
-    rings = [(0.0, r * 0.92), (0.12, r * 1.05), (h * 0.75, r * 0.95), (h, r * 0.45), (h + 0.06, 0.06), (h + 0.14, 0.09)]
-    pts = []
-    for (z, rr) in rings:
+def sack(b, x, y, yaw, h=0.6, r=0.21, lean=0.0):
+    """Linen sack of grain: a soft, round body that settles and bulges at the bottom, a slack shoulder,
+    gathered and tied at the neck with the cut end flared. lean: the upper part sags this far (+local x)."""
+    n = 12
+    # (height, radius, lean share): rounded foot, full belly, softening shoulder, gathered neck, tuft
+    rings = [(0.0, r * 0.86, 0.0), (0.05, r * 1.02, 0.0), (0.16, r * 1.08, 0.1), (h * 0.55, r * 1.02, 0.5),
+             (h * 0.82, r * 0.88, 0.8), (h * 0.95, r * 0.6, 1.0), (h + 0.02, 0.07, 1.0), (h + 0.07, 0.055, 1.0),
+             (h + 0.15, 0.095, 1.0)]
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    pts, cen = [], []
+    for (z, rr, ls) in rings:
         ring = []
+        ox = lean * ls
         for i in range(n):
             a = 2 * math.pi * i / n
-            lx, ly = math.cos(a) * rr, math.sin(a) * rr * 0.75
-            ring.append(Vector((x + lx * math.cos(yaw) - ly * math.sin(yaw), y + lx * math.sin(yaw) + ly * math.cos(yaw), z)))
+            # the grain flattens the sack where it rests against its neighbour: slightly oval
+            lx, ly = math.cos(a) * rr + ox, math.sin(a) * rr * 0.8
+            ring.append(Vector((x + lx * cy - ly * sy, y + lx * sy + ly * cy, z)))
         pts.append(ring)
+        cen.append(Vector((x + ox * cy, y + ox * sy, z)))
     for k in range(len(pts) - 1):
         for i in range(n):
             j = (i + 1) % n
             q = [pts[k][i], pts[k][j], pts[k + 1][j], pts[k + 1][i]]
-            mid = (pts[k][i] + pts[k][j]) / 2
-            b.poly('bld_textile', q, normal=(mid.x - x, mid.y - y, 0.15))
+            mid = (pts[k][i] + pts[k][j] + pts[k + 1][i] + pts[k + 1][j]) / 4
+            c = (cen[k] + cen[k + 1]) / 2
+            dz = (rings[k][1] - rings[k + 1][1]) / max(0.02, rings[k + 1][0] - rings[k][0])
+            b.poly('bld_textile', q, normal=(mid.x - c.x, mid.y - c.y, max(-0.5, min(1.5, dz)) * 0.15))
     b.poly('bld_textile', pts[-1], normal=(0, 0, 1))
 
 
@@ -799,6 +962,19 @@ def bench(b, F, x, y, w=1.4, yaw=0.0):
     b.col('wood', F.sub(x, y, 0, yaw), -w / 2, w / 2, -0.17, 0.17, 0.0, 0.39)
 
 
+def bed(b, x, y, yaw):
+    """Kit bed whose collider is cut to 0.44 m (the mattress): a taller box would be the nearest knee-high
+    obstacle 'open at eye height' beside the back-window firing positions, and the game would turn those
+    positions toward the bed instead of the window. The pillows and headboard are not collided."""
+    n = len(b.colliders)
+    B.bed(b, b.F, x, y, yaw=yaw, w=1.2, L=2.0)
+    for i in range(n, len(b.colliders)):
+        surf, c, hh, cyaw = b.colliders[i]
+        z0 = c.z - hh.z
+        if z0 < 0.05 and c.z + hh.z > 0.44:
+            b.colliders[i] = (surf, Vector((c.x, c.y, (z0 + 0.44) / 2)), Vector((hh.x, hh.y, (0.44 - z0) / 2)), cyaw)
+
+
 def chair(b, F, x, y, yaw=0.0):
     """Kit chair plus a collider for its seat (low, like the bench's: the back is not collided)."""
     B.chair(b, F, x, y, yaw=yaw)
@@ -808,7 +984,13 @@ def chair(b, F, x, y, yaw=0.0):
 def pail(b, x, y, z=0.0, r=0.14, h=0.28):
     """Wooden pail (wiadro klepkowe) with two iron hoops and an iron handle."""
     b.cyl(PLANKS, (x, y, z), (x, y, z + h), r, segs=8, caps=(True, False))
-    b.cyl(PLANKS, (x, y, z + 0.02), (x, y, z + h - 0.01), r - 0.015, segs=8, caps=(True, False), inside=True)
+    b.cyl(PLANKS, (x, y, z + 0.02), (x, y, z + h), r - 0.015, segs=8, caps=(True, False), inside=True)
+    # rim: the stave tops between the outer and inner faces
+    for i in range(8):
+        a0, a1 = 2 * math.pi * i / 8, 2 * math.pi * (i + 1) / 8
+        e = [Vector((math.cos(a), math.sin(a), 0)) for a in (a0, a1)]
+        top = Vector((x, y, z + h))
+        b.poly(PLANKS, [top + e[0] * r, top + e[1] * r, top + e[1] * (r - 0.015), top + e[0] * (r - 0.015)], normal=(0, 0, 1))
     for zz in (z + 0.04, z + h - 0.07):
         b.cyl('bld_iron', (x, y, zz), (x, y, zz + 0.025), r + 0.004, segs=8, caps=(False, False))
     b.cyl('bld_iron', (x - r, y, z + h + 0.12), (x + r, y, z + h + 0.12), 0.006, segs=3, caps=(False, False))
@@ -835,7 +1017,9 @@ def stove(b, x0, x1, y0, y1):
     # oven mouth (czelusc) with an iron door above the range
     xm = (x0 + x1) / 2 - 0.1
     b.box('bld_iron', b.F, xm - 0.24, xm + 0.24, y0 - 0.015, y0, 0.92, 1.1, skip='+y')
-    b.col('brick', b.F, x0, x1, y0, y1, 0.0, zo)
+    # the oven's collider reaches eye height (1.5 m): nothing stands on the oven, and a box open at eye
+    # height would turn the izba's back-window firing position toward the oven
+    b.col('brick', b.F, x0, x1, y0, y1, 0.0, 1.5)
     # range in front of the oven
     ry0 = y0 - 0.62
     b.box(WHITE, b.F, x0 + 0.1, x1, ry0, y0, 0.0, 0.78, skip='-z+z+x')
@@ -846,7 +1030,8 @@ def stove(b, x0, x1, y0, y1):
     b.box('bld_iron', b.F, x0 + 0.32, x0 + 0.58, ry0 - 0.012, ry0, 0.12, 0.28, skip='+y')
     b.box('bld_iron', b.F, x1 - 0.5, x1 - 0.12, ry0 - 0.012, ry0, 0.3, 0.62, skip='+y')
     b.cyl('bld_iron', (x0 + 0.15, ry0 - 0.07, 0.7), (x1 - 0.1, ry0 - 0.07, 0.7), 0.009, segs=4, caps=(False, False))
-    b.col('brick', b.F, x0 + 0.1, x1, ry0, y0, 0.0, 0.82)
+    # (to eye height, like the oven: the izba's back-window firing position looks along the range's front)
+    b.col('brick', b.F, x0 + 0.1, x1, ry0, y0, 0.0, 1.5)
     return xm
 
 
@@ -859,13 +1044,18 @@ def ladder(b, x, ya, yb, z_top, w=0.46):
         t = k / (n + 1)
         yy, zz = ya + (yb - ya) * t, z_top * t
         b.cyl(DARK, (x - w / 2, yy, zz), (x + w / 2, yy, zz), 0.02, segs=4, caps=(False, False))
-    b.col('wood', b.F, x - w / 2 - 0.04, x + w / 2 + 0.04, min(ya, yb) - 0.04, max(ya, yb) + 0.04, 0.0, z_top)
+    # one thin box per stile (the colliders turn about z only: each covers its stile's run in plan), so
+    # bullets and sight pass between the rungs
+    for sx in (-1, 1):
+        xs = x + sx * w / 2
+        b.col('wood', b.F, xs - 0.035, xs + 0.035, min(ya, yb) - 0.03, max(ya, yb) + 0.03, 0.0, z_top)
 
 
 def interior(b, z_wall):
     zc = z_wall - SLAB                   # ceiling
     # --- floors: boards in the rooms, rough planks in the hall ----------------------------------
-    B.slab(b, IX0, IX1, IY0, IY1, 0.0, 0.6, top='bld_floor_boards', regions=[((-PX, PX, IY0, IY1), PLANKS)], bottom=None, col='wood')
+    # (scrubbed pine boards everywhere: a smallholder's izba had no varnished floor)
+    B.slab(b, IX0, IX1, IY0, IY1, 0.0, 0.6, top=PLANKS, bottom=None, col='wood')
     # attic floor = ceilings: lime-washed in the rooms, bare boards in the hall
     for (a, c, under) in ((IX0, -PX, LIME), (-PX, PX, PLANKS), (PX, IX1, LIME)):
         B.slab(b, a, c, IY0, IY1, z_wall, SLAB, top=PLANKS, bottom=under, col='wood', edge=PLANKS)
@@ -879,7 +1069,7 @@ def interior(b, z_wall):
             p0, p1 = (xh, IY1), (xh, IY0)    # walking -y, outside (-x) = hall
         u0, u1 = du                      # same on both walls (u runs from opposite ends): door at y = 0
         op = B.Opening('door', u0, u1, 0.0, IDOOR_H, reveal_mat=DARK, reveal_mat_in=DARK, sill_mat=DARK, frame_y=PT / 2)
-        F = B.wall(b, p0, p1, PT, 0.0, zc, [op], out=LOGS, inn=LIME, caps=(False, False), top=False, col='wood')
+        F = B.wall(b, p0, p1, PT, 0.0, zc, [op], out=LOGS, inn=ROOM, caps=(False, False), top=False, col='wood')
         board_door(b, F, u0, u1, 0.0, IDOOR_H, PT, open_deg=90, hinge='left' if sx < 0 else 'right', leaf=DARK, straps=False)
         b.door_marker(F, (u0 + u1) / 2, PT / 2, 0.0)
     # main beams (sosreby) across each room and the hall, along x at y = 0
@@ -895,7 +1085,7 @@ def interior(b, z_wall):
     b.box(WHITE, b.F, xr - 0.6, xr, IY1 - 0.62, IY1, 1.25, zc, skip='-z+z+x+y')
     b.col('brick', b.F, xr - 0.6, xr, IY1 - 0.62, IY1, 1.25, zc)
     bx, by = IX0 + 1.02, IY1 - 0.64
-    B.bed(b, b.F, bx, by, yaw=-math.pi / 2, w=1.2, L=2.0)
+    bed(b, bx, by, yaw=-math.pi / 2)
     pillows(b, IX0 + 0.06, by, 1.2)
     chest(b, b.F, IX0 + 0.3, 0.55, yaw=math.pi / 2)
     # holy corner: table with a linen cloth, benches under the windows and along the gable wall, pictures
@@ -919,15 +1109,16 @@ def interior(b, z_wall):
     hanging_lamp(b, tx, ty, zc, 1.5)
     pajak(b, -3.55, -1.25, zc)
     # --- hall -----------------------------------------------------------------------------------
-    b.box(DARK, b.F, 0.25, 1.05, IY0 + 0.25, IY0 + 1.05, zc - 0.03, zc, skip='+z')   # attic hatch
-    ladder(b, 0.65, IY0 + 1.75, IY0 + 1.1, zc - 0.03)
+    # attic hatch and ladder against the right partition, clear of the walk from door to door
+    b.box(DARK, b.F, 0.36, 1.14, IY0 + 0.25, IY0 + 1.05, zc - 0.03, zc, skip='+z')
+    ladder(b, 0.78, IY0 + 1.75, IY0 + 1.1, zc - 0.03, w=0.42)
     barrel(b, HX0 + 0.33, IY1 - 0.4, r=0.28, h=0.8)
     bench(b, b.F, HX0 + 0.19, IY0 + 1.6, w=1.3, yaw=math.pi / 2)
     pail(b, HX0 + 0.19, IY0 + 1.3, 0.46)
     pail(b, HX0 + 0.19, IY0 + 1.75, 0.46, r=0.13, h=0.26)
     broom(b, (HX1 - 0.34, IY1 - 0.7, 0.0), (HX1 - 0.035, IY1 - 0.62, 1.36))
     # --- alkierz (right) ------------------------------------------------------------------------
-    B.bed(b, b.F, IX1 - 1.02, IY1 - 0.64, yaw=math.pi / 2, w=1.2, L=2.0)
+    bed(b, IX1 - 1.02, IY1 - 0.64, yaw=math.pi / 2)
     pillows(b, IX1 - 0.06, IY1 - 0.64, -1.2)
     Fbk = B.Frame((IX1, IY1, 0), math.pi)       # back wall seen from the room
     for (xx, zz) in ((5.25, 1.6), (4.6, 1.62)):
@@ -941,15 +1132,118 @@ def interior(b, z_wall):
     chair(b, b.F, PX + PT / 2 + 1.11, IY0 + 1.1, yaw=math.pi / 2)
     barrel(b, IX1 - 0.35, IY0 + 0.38)
     barrel(b, IX1 - 0.35, IY0 + 1.0, r=0.26, h=0.7)
-    # sacks of grain in the front corner of the hall
-    for (sx_, sy_, yaw) in ((HX0 + 0.28, IY0 + 0.25, 0.3), (HX0 + 0.62, IY0 + 0.3, -0.25)):
-        sack(b, sx_, sy_, yaw)
-    b.col('wood', b.F, HX0, HX0 + 0.85, IY0, IY0 + 0.5, 0.0, 0.62)
+    # sacks of grain in the front corner of the hall, one behind the other along the left partition: the
+    # front door (hinged on this side) swings open to x = -0.53, the sacks stay left of x = -0.68
+    for (sy_, yaw, lean) in ((IY0 + 0.24, 0.12, 0.03), (IY0 + 0.62, -0.1, -0.02)):
+        sack(b, HX0 + 0.25, sy_, yaw, lean=lean)
+    b.col('wood', b.F, HX0, HX0 + 0.48, IY0, IY0 + 0.82, 0.0, 0.62)
 
 
 # ------------------------------------------------------------------------------------------------
-def build():
-    b = B.Building(ID, seed=31)
+def damage_spec():
+    """Battle damage of the _damaged variant (September 1939: shelling of a village on the Bzura): three
+    shell holes torn through the logs (splintered, charred edges; hand-placed in HOLES, clear of the
+    openings and of the furniture against those walls), the thatch torn open in several places with the
+    battens and rafters showing, most panes gone and sashes blown open, shutters torn off, soot over the
+    broken windows, the straw and battens that came down lying under the eaves. No collapse: a log house
+    shot through keeps standing, and every room stays enterable."""
+    return B.Damage('medium', seed=9, collapse=False, roof=1.5, roof_size=1.15, glass=0.9, scorch=0.55, doors=0.0, rubble=0)
+
+
+def straw_clump(b, x, y, r, h, rng, n=8):
+    """Matted clump of thatch straw lying on the ground: a low, lumpy mound whose edge runs 5 cm into the
+    ground (no gap on uneven terrain)."""
+    ph = [rng.random() * 6.283 for _ in range(2)]
+    rings = [(-0.05, 1.0), (h * 0.55, 0.78), (h, 0.35)]
+    pts = []
+    for (z, f) in rings:
+        ring = []
+        for i in range(n):
+            a = 2 * math.pi * i / n
+            rr = r * f * (1 + 0.18 * math.sin(2 * a + ph[0]) + 0.1 * math.sin(3 * a + ph[1]))
+            ring.append(Vector((x + math.cos(a) * rr, y + math.sin(a) * rr * 0.75, z)))
+        pts.append(ring)
+    for k in range(len(pts) - 1):
+        for i in range(n):
+            j = (i + 1) % n
+            q = [pts[k][i], pts[k][j], pts[k + 1][j], pts[k + 1][i]]
+            m = (pts[k][i] + pts[k][j]) / 2
+            b.poly('bld_thatch', q, normal=(m.x - x, m.y - y, 0.6))
+    b.poly('bld_thatch', pts[-1], normal=(0, 0, 1))
+
+
+def damage_props(b):
+    """Loose debris of the damaged variant inside and round the house: splinters and straw under the shell
+    holes (inside on the floor where nothing stands, outside on the ground), a picture knocked off the wall."""
+    rng = B._rng(97)
+    # inside the alkierz below the hole in the right gable (between the chest and the bed)
+    B.scatter(b, IX1 - 0.45, 1.3, 0.35, 0.22, rng, yaw=math.pi / 2, z0=0.0, n=8, kinds=('splinter', 'splinter', 'batten'), mat=False)
+    # inside the izba below the hole in the left gable (the dowry chest stands there: on its lid and beside it)
+    B.scatter(b, IX0 + 0.75, 0.75, 0.25, 0.3, rng, yaw=math.pi / 2, z0=0.0, n=6, kinds=('splinter', 'batten'), mat=False)
+    # outside under the three holes
+    for (x, y, yaw) in ((-5.0, Y1 + 0.55, 0.0), (X0 - 0.55, 0.7, math.pi / 2), (X1 + 0.55, 1.15, math.pi / 2)):
+        B.scatter(b, x, y, 0.6, 0.4, rng, yaw=yaw, n=10, kinds=('splinter', 'splinter', 'batten'), mat_tile='bld_thatch', mat=False)
+    # straw torn out of the thatch lies in matted clumps under the eaves below each roof hole (the kit
+    # scatters the battens and splinters there)
+    for (kind, kw) in list(DMG.spills):
+        if kind != 'roof':
+            continue
+        for k in range(3):
+            a = rng.random() * 6.283
+            dd = 0.3 + 0.7 * rng.random()
+            straw_clump(b, kw['x'] + math.cos(a) * dd, kw['y'] + math.sin(a) * dd * 0.6, 0.3 + 0.25 * rng.random(),
+                        0.08 + 0.1 * rng.random(), rng)
+    # a holy picture blown off the alkierz wall lies face down on the floor
+    B.timber_piece(b, (4.35, 2.95 - 0.95, 0.012), (4.35 + 0.36, 2.95 - 0.95 - 0.05, 0.012), 0.46, 0.024, rng, mat=DARK, splinter=False)
+
+
+def clip_colliders(b, bounds):
+    """Keeps every collider inside the plan bounds (x0, x1, y0, y1) of the intact house, so the damaged
+    variant has exactly the same footprint (the game takes it from the colliders) and maps can swap them."""
+    x0, x1, y0, y1 = bounds
+    out = []
+    for (surf, c, h, yaw) in b.colliders:
+        ca, sa = abs(math.cos(yaw)), abs(math.sin(yaw))
+        ex, ey = ca * h.x + sa * h.y, sa * h.x + ca * h.y
+        if c.x - ex >= x0 - 1e-6 and c.x + ex <= x1 + 1e-6 and c.y - ey >= y0 - 1e-6 and c.y + ey <= y1 + 1e-6:
+            out.append((surf, c, h, yaw))
+            continue
+        if abs(yaw) > 1e-6:
+            if not (x0 < c.x < x1 and y0 < c.y < y1):
+                continue
+            k = min(1.0, (min(c.x - x0, x1 - c.x) / ex) if ex > 0 else 1.0, (min(c.y - y0, y1 - c.y) / ey) if ey > 0 else 1.0)
+            if k > 0.2:
+                out.append((surf, c, Vector((h.x * k, h.y * k, h.z)), yaw))
+            continue
+        a0, a1 = max(x0, c.x - h.x), min(x1, c.x + h.x)
+        b0, b1 = max(y0, c.y - h.y), min(y1, c.y + h.y)
+        if a1 - a0 > 0.05 and b1 - b0 > 0.05:
+            out.append((surf, Vector(((a0 + a1) / 2, (b0 + b1) / 2, c.z)), Vector(((a1 - a0) / 2, (b1 - b0) / 2, h.z)), yaw))
+    b.colliders[:] = out
+
+
+def collider_bounds(b):
+    x0 = y0 = 1e9
+    x1 = y1 = -1e9
+    for (surf, c, h, yaw) in b.colliders:
+        ca, sa = abs(math.cos(yaw)), abs(math.sin(yaw))
+        ex, ey = ca * h.x + sa * h.y, sa * h.x + ca * h.y
+        x0, x1, y0, y1 = min(x0, c.x - ex), max(x1, c.x + ex), min(y0, c.y - ey), max(y1, c.y + ey)
+    return x0, x1, y0, y1
+
+
+def build(damaged=False):
+    global DMG
+    bounds = None
+    if damaged:
+        b0, _ = build(False)
+        bx0, bx1, by0, by1 = collider_bounds(b0)
+        hx, hy = max(-bx0, bx1), max(-by0, by1)      # the game's footprint is symmetric about the origin
+        bounds = (-hx, hx, -hy, hy)
+    DMG = damage_spec() if damaged else None
+    b = B.Building(ID + ('_damaged' if damaged else ''), seed=31)
+    if DMG is not None:
+        DMG.levels = [0.0]
     jb = log_bounds(b)
     m0 = next(m for m in range(0, 10) if jb(m) >= 0.17)
     z_pl = jb(m0)                         # plinth top = first log joint above 17 cm
@@ -963,11 +1257,16 @@ def build():
     partition_ends(b, joints)
     porch(b, R)
     CX = -PX - PT / 2 - 0.3
+    attic(b, R, z_wall, CX)
     ridge_roll(b, R, gaps=[(CX - 0.26, CX + 0.26)])
     chimney(b, R, CX, 0.0)
     wind_boards(b, R)
     ridge_riders(b, R, skip=[(CX, 0.6)])
     interior(b, z_wall)
+    if DMG is not None:
+        damage_props(b)
+        DMG.finish(b)
+        clip_colliders(b, bounds)
     info = dict(z_pl=z_pl, z_wall=z_wall, roof=R, frames=frames)
     print(f'COTTAGE z_pl={z_pl:.3f} z_wall={z_wall:.3f} wall_top={wall_top:.3f} ridge={R["z_ridge"]:.3f} eave={R["z_edge"]:.3f}')
     return b, info
@@ -987,12 +1286,13 @@ EXTRA = [
 
 if __name__ == '__main__':
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    b, info = build()
+    damaged = '--damaged' in argv
+    b, info = build(damaged)
     out_path = argv[argv.index('--out') + 1] if '--out' in argv else None
     if '--no-export' in argv:
         B.build_meshes(b)
     else:
-        B.export(b, path=out_path, budget=8000)
+        B.export(b, path=out_path, budget=16000 if damaged else 8000)
     if '--preview' in argv:
         out = argv[argv.index('--preview') + 1]
         only = set(argv[argv.index('--only') + 1].split(',')) if '--only' in argv else None

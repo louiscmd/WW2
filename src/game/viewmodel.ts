@@ -12,6 +12,25 @@ import { soldierAsset, WeaponModel, weaponModel } from '../world/models';
 import { RiggedSoldier } from '../entities/riggedSoldier';
 import type { Soldier } from '../entities/soldier';
 
+/**
+ * Eye to rear sight when aiming down the sights (metres), as on the real weapons: the cheek on the comb
+ * of a rifle puts the eye about a third of a metre behind the tangent sight (behind the trigger hand);
+ * the MG 34 butt is longer; the MP 38 is aimed with the folding stock in the shoulder; the wz. 28
+ * aperture sits close to the eye (a peep sight); a pistol is held out in front of the face; a telescope
+ * is looked through at its eye relief.
+ */
+const EYE_RELIEF: Record<string, number> = { rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085 };
+const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.42 : spec.scoped ? 0.085 : 0.34);
+/**
+ * Field of view of the weapon camera when fully aimed (vertical, degrees). The eye focuses on the
+ * sights: the weapon layer is drawn magnified (as every modern shooter does) so the notch and the front
+ * blade are sharp and readable, while the true perspective of the sight picture is kept. The sights lie
+ * on the view axis, so the screen centre (where the bullet goes) is the same in both layers.
+ */
+const ADS_FOV: Record<string, number> = { rifle: 30, smg: 33, mg: 32, lmg: 40, pistol: 44 };
+const FORWARD = new Vector3(0, 0, -1);
+const IDENTITY = new Quaternion();
+
 export class ViewModel {
   readonly scene = new Scene();
   readonly camera = new PerspectiveCamera(60, 1, 0.01, 10);
@@ -31,6 +50,11 @@ export class ViewModel {
   private arms: RiggedSoldier | null = null;
   private armsKey = '';
   private adsPose = { x: 0, y: -0.034, z: -0.22 };
+  /** Turn of the weapon that puts its sight line (rear notch to front sight) on the view axis. */
+  private readonly adsTurn = new Quaternion();
+  /** Rear sight reference point (model frame) and the eye relief, for the aimed pose. */
+  private readonly sightRear = new Vector3(0, 0.034, 0);
+  private relief = 0.22;
   private specId = '';
   private aim = 0;
   private bob = 0;
@@ -124,13 +148,22 @@ export class ViewModel {
     this.model = weaponModel(spec.id);
     this.hipPose = { x: 0.15, y: -0.165, z: -0.3 };
     this.adsPose = { x: 0, y: -0.034, z: -0.22 };
+    this.adsTurn.identity();
+    this.sightRear.set(0, 0.034, 0);
+    this.relief = 0.22;
+    this.gun.quaternion.identity();
     if (this.model) {
       const m = this.model;
       this.gun.add(m.high);
       const pistol = spec.category === 'pistol';
-      // Aiming: the rear sight sits on the view axis, 13 cm in front of the eye (pistol: at arm's length).
+      // Aiming: the weapon is turned so that the line from the rear sight (top of the notch, centre of
+      // the aperture) to the tip of the front sight lies exactly on the view axis, with the rear sight
+      // at the eye relief in front of the eye. The sights then cover the screen centre, where the bullet goes.
       const sr = m.points.sight_rear;
-      this.adsPose = { x: -sr.x, y: -sr.y, z: (pistol ? -0.34 : -0.13) - sr.z };
+      const line = m.points.sight_front.clone().sub(sr);
+      if (line.lengthSq() > 1e-6) this.adsTurn.setFromUnitVectors(line.normalize(), FORWARD);
+      this.sightRear.copy(sr);
+      this.relief = eyeRelief(spec);
       // Machine guns are carried lower at the hip so the receiver and belt drum stay out of the eye line.
       const mg = spec.category === 'mg' || spec.category === 'lmg';
       this.hipPose = pistol ? { x: 0.12, y: -0.14, z: -0.34 } : mg ? { x: 0.17, y: -0.27, z: -0.2 } : { x: 0.13, y: -0.15, z: -0.17 };
@@ -271,11 +304,19 @@ export class ViewModel {
     this.swap = Math.max(0, this.swap - dt * 4);
     this.gun.visible = s.weaponInHand;
     this.item.visible = !s.weaponInHand;
-    this.camera.aspect = aspect;
-    this.camera.fov = fov;
-    this.camera.updateProjectionMatrix();
     const aiming = s.aiming && !w.reloading && s.busy <= 0;
     this.aim = clamp(this.aim + (aiming ? dt * 6 : -dt * 6), 0, 1);
+    const ease = this.aim * this.aim * (3 - 2 * this.aim);
+    this.camera.aspect = aspect;
+    // Aimed: the weapon layer narrows to the sight field of view (never wider than the world view).
+    const adsFov = this.model && !w.spec.scoped ? Math.min(fov, ADS_FOV[w.spec.category] ?? fov) : fov;
+    this.camera.fov = lerp(fov, adsFov, ease);
+    // Aimed with a shouldered weapon, the comb of the stock and the cocking piece pass a few centimetres
+    // under the eye: the near plane moves out to 3 cm so they do not smear across the bottom of the view
+    // (the rear sight stays 13 cm or more away and is never clipped).
+    const shouldered = !!this.model && w.spec.category !== 'pistol' && !w.spec.scoped;
+    this.camera.near = shouldered ? 0.01 + 0.02 * this.aim : 0.01;
+    this.camera.updateProjectionMatrix();
     this.scoped = !!w.spec.scoped && this.aim > 0.9 && s.weaponInHand;
     const speed = Math.hypot(s.vel.x, s.vel.z);
     this.bob += dt * speed * (s.sprinting ? 2.4 : 2.0);
@@ -285,13 +326,20 @@ export class ViewModel {
     this.recoil = Math.max(0, this.recoil - dt * 7);
     this.swayX = lerp(this.swayX, 0, Math.min(1, dt * 5));
     this.swayY = lerp(this.swayY, 0, Math.min(1, dt * 5));
-    // Base poses
+    // Base poses. Aimed: the sight line turned onto the view axis, the rear sight at the eye relief.
+    this.gun.quaternion.slerpQuaternions(IDENTITY, this.adsTurn, ease);
+    if (this.model) {
+      const r = this.sightRear.clone().applyQuaternion(this.adsTurn);
+      this.adsPose = { x: -r.x, y: -r.y, z: -this.relief - r.z };
+    }
     const hip = this.hipPose;
     const ads = this.adsPose;
-    let x = lerp(hip.x, ads.x, this.aim), y = lerp(hip.y, ads.y, this.aim), z = lerp(hip.z, ads.z, this.aim);
+    let x = lerp(hip.x, ads.x, ease), y = lerp(hip.y, ads.y, ease), z = lerp(hip.z, ads.z, ease);
     let rx = 0, ry = 0, rz = 0;
-    x += Math.cos(this.bob) * 0.012 * bobAmt + this.swayX;
-    y += Math.abs(Math.sin(this.bob)) * 0.014 * bobAmt + this.swayY;
+    // Mouse sway and walking bob; aimed, the weapon stays almost on the sight line.
+    const steady = 1 - 0.85 * ease;
+    x += Math.cos(this.bob) * 0.012 * bobAmt + this.swayX * steady;
+    y += Math.abs(Math.sin(this.bob)) * 0.014 * bobAmt + this.swayY * steady;
     // Recoil kick
     z += this.recoil * (w.spec.category === 'pistol' ? 0.03 : 0.06);
     rx += this.recoil * 0.12;
@@ -354,8 +402,14 @@ export class ViewModel {
       if (s.weaponInHand && this.model) {
         const pistol = w.spec.category === 'pistol';
         // handle centres: the pistol grip / wrist of the stock, and the fore-end (pistol: cupped hand)
-        const grip = this.gun.localToWorld(this.model.points.grip.clone());
-        const support = this.gun.localToWorld(pistol ? this.model.points.grip.clone().add(new Vector3(-0.03, -0.01, 0)) : this.model.points.support.clone());
+        // Pistol: the firing hand sits a little lower on the grip so its knuckles stay under the slide
+        // and out of the sight picture; the support hand cups it from below.
+        // Rifles have no pistol grip: aimed, the trigger hand takes the lower part of the wrist of the
+        // stock (palm under it, as when the cheek is down on the comb), so its knuckles stay below the
+        // cocking piece and out of the sight picture.
+        const drop = pistol ? 0.018 : w.spec.category === 'rifle' ? 0.03 : 0;
+        const grip = this.gun.localToWorld(this.model.points.grip.clone().add(new Vector3(0, -drop * this.aim, 0)));
+        const support = this.gun.localToWorld(pistol ? this.model.points.grip.clone().add(new Vector3(-0.03, -0.01 - 0.02 * this.aim, 0)) : this.model.points.support.clone());
         this.arms.fpReach(grip, support, this.gun.getWorldQuaternion(new Quaternion()), pistol);
       } else {
         const it = this.item.localToWorld(new Vector3(0, -0.04, 0.03));

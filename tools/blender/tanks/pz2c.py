@@ -37,6 +37,7 @@ SX = 0.91      # half width of the superstructure (overhangs the tracks)
 TX = 0.96      # track centre line (gauge 1.92 m)
 FX = 1.105     # outer edge of the track guards
 TUR = V((0, SPEC['turretForward'], ROOF))  # turret ring centre
+GUN_X = -0.075  # KwK 30 bore axis left of the trunnion centre (coaxial MG 34 on the right)
 
 # road wheels (5 per side, 550 mm), sprocket and idler
 RW = 0.275
@@ -489,7 +490,9 @@ def gun(k):
     """External box mantlet (flat front face, rounded top and bottom edges) carrying the 2 cm KwK 30 L/55 on the
     left, the coaxial MG 34 on the right and the TZF 4 sight aperture between them."""
     G = k.gun_origin
-    fy, hz, rc, back = 0.165, 0.165, 0.065, -0.07   # front face, half height, corner radius, back (inside the turret)
+    # back: deep enough that at full elevation (+20) and depression (-9) the mantlet's rear edges stay inside the
+    # turret front plate (a 7 cm deep box opened a 3-5 cm gap against the plate when the gun was laid)
+    fy, hz, rc, back = 0.165, 0.165, 0.065, -0.165   # front face, half height, corner radius, back (inside the turret)
     prof = [(back, -hz), (fy - rc, -hz)]
     prof += [(fy - rc + rc * math.cos(math.radians(a)), -hz + rc + rc * math.sin(math.radians(a))) for a in (-60, -30)]
     prof += [(fy, -hz + rc), (fy, hz - rc)]
@@ -500,7 +503,7 @@ def gun(k):
     for x in (-0.225, 0.225):
         for z in (-0.075, 0.075):
             k.rivets_gun.add(G + V((x, fy + 0.001, z)), (0, 1, 0))
-    gx = -0.075   # KwK 30 bore axis left of the trunnion centre
+    gx = GUN_X   # KwK 30 bore axis left of the trunnion centre
     L = SPEC['barrelLength']
     g = G + V((gx, 0, 0))
     # gun: collar on the mantlet face, the barrel jacket, the thin L/55 tube, the muzzle piece, bore
@@ -589,6 +592,67 @@ def pz2_roller(k, side, r, w, gap, tyre, segs=12):
     return _finish_spinner(f'pz2_roller_{side}', parts, side)
 
 
+def pz2_idler(k, side, r, w, gap, segs=24):
+    """Rear idler: twin pressed-steel dished discs with plain steel rims (no rubber), the outer disc with the hub
+    flange, six bolts and the domed cap (the same pressing as the road-wheel discs)."""
+    a, b = gap / 2, gap / 2 + w
+    rr = r - 0.03
+    parts = []
+    for sgn in (1, -1):
+        rim = T.revolve('irim', [(a, rr), (a + 0.006, r), (b - 0.006, r), (b, rr)], segs=segs, axis='X', closed=False)
+        W.assign(rim, k.mats['steel'])
+        if sgn > 0:
+            prof = [(b, rr), (b - 0.004, rr - 0.014), (b - 0.026, rr - 0.045), (b - 0.026, 0.115), (b - 0.006, 0.1),
+                    (b - 0.006, 0.058), (b + 0.022, 0.046), (b + 0.033, 0.022), (b + 0.035, 0)]
+        else:
+            prof = [(b, rr), (b - 0.004, rr - 0.014), (b - 0.02, rr - 0.04), (b - 0.02, 0)]
+        disc = T.revolve('idisc', prof, segs=segs, axis='X', closed=False)
+        W.assign(disc, k.mats['paint'])
+        back = T.revolve('idisc_back', [(a + 0.002, 0), (a + 0.002, rr + 0.004)], segs=segs, axis='X', closed=False)
+        W.assign(back, k.mats['paint'])
+        grp = [rim, disc, back]
+        if sgn > 0:
+            nuts = T.Rivets(r=0.012, h=0.011, kind='bolt')
+            for q in range(6):
+                ang = math.tau * (q + 0.5) / 6
+                nuts.add((b - 0.006, 0.08 * math.cos(ang), 0.08 * math.sin(ang)), (1, 0, 0))
+            nb = nuts.build('idler_nuts')
+            W.assign(nb, k.mats['paint'])
+            grp.append(nb)
+        else:
+            for o in grp:
+                o.scale.x = -1
+                W.select_only(o)
+                bpy.ops.object.transform_apply(scale=True)
+        parts += grp
+    return _finish_spinner(f'pz2_idler_{side}', parts, side)
+
+
+def pz2_sprocket(k, side, rp, teeth, w, gap):
+    """Drive sprocket: the kit's twin toothed rings on a hub whose outer face is a flat flange carrying eight hub
+    bolts square to it, with the domed final-drive cap in the middle (the kit hub set its bolts half sunk into a
+    cone)."""
+    parts = []
+    for s in (-1, 1):
+        ring = T.sprocket_ring(f'pspr{side}{s}', rp, teeth, w, gap / 2 if s > 0 else -gap / 2 - w, caps=(True, True))
+        W.assign(ring, k.mats['paint'])
+        parts.append(ring)
+    o = gap / 2 + w
+    hub = T.revolve('pspr_hub', [(-o, 0), (-o, rp - 0.07), (o, rp - 0.07), (o + 0.012, rp - 0.09), (o + 0.02, 0.17),
+                                 (o + 0.02, 0.088), (o + 0.034, 0.082), (o + 0.054, 0.062), (o + 0.067, 0.032), (o + 0.07, 0)],
+                   segs=20, axis='X', closed=False)
+    W.assign(hub, k.mats['paint'])
+    parts.append(hub)
+    bolts = T.Rivets(r=0.013, h=0.014, kind='bolt')
+    for q in range(8):
+        ang = math.tau * (q + 0.5) / 8
+        bolts.add((o + 0.02, 0.128 * math.cos(ang), 0.128 * math.sin(ang)), (1, 0, 0))
+    bo = bolts.build('pspr_bolts')
+    W.assign(bo, k.mats['paint'])
+    parts.append(bo)
+    return _finish_spinner(f'pz2_sprocket_{side}', parts, side)
+
+
 def _finish_spinner(name, parts, side):
     if side == 'L':
         for o in parts:
@@ -617,12 +681,14 @@ def lod1_wheels(k, g):
 
 def replace_wheels(k, g):
     """Swap the kit's generic wheel and roller meshes for the Pz II ones (all wheels of a side keep sharing one mesh,
-    so the game still instances them)."""
+    so the game still instances them), and the idler and sprocket for the Pz II pressings."""
     for side in ('L', 'R'):
         for prefix, new in (('wheel', pz2_wheel(k, side, RW, g['wheel_w'], g['wheel_gap'], g['wheel_tyre'], g['wheel_segs'])),
-                            ('roller', pz2_roller(k, side, g['rollers'][0][2], g['roller_w'], g['roller_gap'], g['roller_tyre']))):
+                            ('roller', pz2_roller(k, side, g['rollers'][0][2], g['roller_w'], g['roller_gap'], g['roller_tyre'])),
+                            ('idler', pz2_idler(k, side, IDL[2], g['idler_w'], g['idler_gap'])),
+                            ('sprocket', pz2_sprocket(k, side, SPR[2], SPR[3], g['sprocket_w'], g['sprocket_gap']))):
             for ob in k.spinners:
-                if ob.name.startswith(f'{prefix}_{side}_'):
+                if ob.name == f'{prefix}_{side}' or ob.name.startswith(f'{prefix}_{side}_'):
                     ob.data = new.data
             bpy.data.objects.remove(new)
 
@@ -779,14 +845,35 @@ def build():
     turret(k)
     gun(k)
     g = dict(track_x=TX, track_w=0.30, pitch=0.09, thick=t, horn=(0.04, 0.06), grouser=GROUSER,
-             wheels=wheels, wheel_w=0.09, wheel_gap=0.06, wheel_tyre=0.036, wheel_segs=16,
+             wheels=wheels, wheel_w=0.09, wheel_gap=0.06, wheel_tyre=0.036, wheel_segs=24,
              sprocket=SPR, sprocket_w=0.035, sprocket_gap=0.07, idler=IDL, idler_w=0.05, idler_gap=0.07,
              rollers=rollers, roller_w=0.042, roller_gap=0.07, roller_tyre=0.02, sag=0.01)
     k.running_gear(g)
     replace_wheels(k, g)
     replace_tracks(k, g)
     lod1_wheels(k, g)
-    return k.finish(lod1_ratio=1.0)
+    path = k.finish(lod1_ratio=1.0)
+    return barrel_on_bore(path)
+
+
+def barrel_on_bore(path):
+    """The KwK 30 sits 7.5 cm left of the trunnion centre (the MG on the right). The kit puts the barrel's origin on
+    the trunnion, so the game, which takes the barrel radius from its vertices' distance to that origin, read the
+    barrel as 12 cm thick and held the gun 3-4 degrees above the true depression limit over the whole front. Move
+    the origin of the barrel meshes onto the bore axis (still a child of 'gun', recoil along its own axis) and
+    export again with the same settings."""
+    from mathutils import Matrix
+    gx = GUN_X
+    for name in ('barrel', 'barrel_lod1'):
+        ob = bpy.data.objects.get(name)
+        if ob is None:
+            continue
+        ob.data.transform(Matrix.Translation((-gx, 0, 0)))
+        ob.location.x += gx
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_apply=True, export_extras=True,
+                              export_image_format='JPEG', export_jpeg_quality=90, export_yup=True, export_vertex_color='ACTIVE')
+    print('barrel origin moved onto the bore axis, re-exported', path)
+    return path
 
 
 if __name__ == '__main__':

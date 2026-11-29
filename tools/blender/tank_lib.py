@@ -751,8 +751,9 @@ def disc_wheel(name, r, w, x_in, segs=16, tyre=0.03, hub=True, rim=0.0):
     return rub, disc
 
 
-def sprocket_ring(name, rp, teeth, w, x_in, tip=0.005, root=0.032, inner=0.085, caps=(True, True)):
-    """Toothed sprocket ring (prism of the toothed outline bridged to an inner circle), axle along X."""
+def sprocket_ring(name, rp, teeth, w, x_in, tip=0.005, root=0.032, inner=0.085, caps=(True, True), bore=False):
+    """Toothed sprocket ring (prism of the toothed outline bridged to an inner circle), axle along X. bore=True also
+    builds the ring's inner wall (needed where no hub or drum covers it)."""
     T = TAU / teeth
     outline = []
     for i in range(teeth):
@@ -775,6 +776,8 @@ def sprocket_ring(name, rp, teeth, w, x_in, tip=0.005, root=0.032, inner=0.085, 
         if caps[1]:
             bm.faces.new((o1[j], o1[k], i1[k], i1[j]))
         bm.faces.new((o0[j], o0[k], o1[k], o1[j]))
+        if bore:
+            bm.faces.new((i0[k], i0[j], i1[j], i1[k]))
     return _obj(name, bm)
 
 
@@ -1026,6 +1029,10 @@ def louvre_grille(k, centre, size, n, normal=(0, 0, 1), along=(0, 1, 0), tilt=40
     fw = 0.04
     for sx in (-1, 1):
         k.add(plate('grille_frame_s', rect(fw, l + 2 * fw), c + ax * sx * (w / 2 + fw / 2) + nz * depth, ax, ay, depth + 0.006, bev=0.003),
+              'paint', group=group)
+        # retaining flange over the slat ends: from a low angle the stepped slat ends against the frame read as a
+        # sawtooth, so a 25 mm lip covers them (as the bolted cover strips of real grilles do)
+        k.add(plate('grille_lip', rect(fw * 0.5 + 0.025, l), c + ax * sx * (w / 2 - 0.0125 + fw * 0.25) + nz * (depth + 0.004), ax, ay, 0.014),
               'paint', group=group)
     for sy in (-1, 1):
         k.add(plate('grille_frame_e', rect(w, fw), c + ay * sy * (l / 2 + fw / 2) + nz * depth, ax, ay, depth + 0.006, bev=0.003),

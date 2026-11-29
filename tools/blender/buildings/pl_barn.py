@@ -10,14 +10,14 @@ double doors (wrota, iron strap hinges) on both long sides: the left leaf stands
 straight lane for the AI's navigation grid). Over the threshing floor a pole loft (gorka) carries sheaves;
 on the floor a fanning mill, grain sacks, flails, sheaves. The right bay (sasiek) is full of sheaves to
 under the roof behind a board partition (a pitchfork stuck in it); the left bay has been partly threshed:
-its front half is open floor and the sheaves at the back are taken down in layers, a stepped stack (0.45 m
+its front half is open floor and the sheaves at the back are taken down in layers, a stepped stack (0.3 m
 steps) that climbs to the pitching hatch in the left gable - an elevated firing position 3.6 m up. Two
 boards are knocked out of the front wall of the left bay as loopholes and there is a small shuttered window
 in the left gable (COVER_ points at the loopholes). On the right gable a board lean-to (szopa) with a shingle roof,
 open to the front: a ladder wagon with its shaft raised, sawn boards, a chopping block, a spare wheel, and
 a loophole in its end wall.
 
-    blender -b --factory-startup --python tools/blender/buildings/pl_barn.py -- [--preview <dir>] [--no-export] [--only a,b]
+    blender -b --factory-startup --python tools/blender/buildings/pl_barn.py -- [--damaged] [--preview <dir>] [--no-export] [--only a,b]
 
 Frame: origin at the floor level in the middle of the whole footprint (barn + lean-to), front (doors)
 toward -Y. Materials: only the shared library (building_lib.MATERIALS).
@@ -37,13 +37,15 @@ PL = 'bld_wood_planks'      # weathered boards (cladding, doors, partition, fram
 TH = 'bld_thatch'           # rye straw (roof, sheaves, straw litter)
 ST = 'bld_stone_plinth'     # fieldstone foundation
 IR = 'bld_iron'
+SACK = 'bld_stone_plinth'    # grain sacks: grey sacking (the library linen and grey plaster render near white; the
+                              # fine fieldstone texture reads as coarse, dirty canvas at this scale)
 
 # --- main dimensions -----------------------------------------------------------------------------
 LEAN = 3.6                  # lean-to depth (x) on the right gable
 OX = -LEAN / 2              # barn centre x (the whole footprint is centred on the origin)
 BX0, BX1 = OX - 8.0, OX + 8.0   # barn outer faces (16 m)
 BY0, BY1 = -4.0, 4.0            # (8 m)
-TB = 0.03                   # board thickness
+TB = 0.04                   # board thickness (40 mm barn boards; the damage kit cuts shell holes in walls >= 4 cm)
 IX0, IX1, IY0, IY1 = BX0 + TB, BX1 - TB, BY0 + TB, BY1 - TB   # inner faces of the boards
 FD = 0.2                    # frame depth (sill, posts, plate) inside the boards
 ZF = 0.2                    # top of the fieldstone foundation = bottom of the boards
@@ -57,12 +59,18 @@ BENTS = [BX0, OX - 5.0, OX - 2.0, OX + 2.0, OX + 5.0, BX1]
 KX0, KX1 = OX - 1.9, OX + 1.9   # threshing-floor doorway (3.8 m clear between the jamb posts)
 DH = 3.5                    # doorway height
 PART_X = OX + 2.1           # right bay partition (boards on the bay side of the bent posts)
+LANE_X = (KX0 + OX) / 2     # axis of the drive-through lane (middle of the open door halves)
 PART_H = 1.5
 LEFT_Y = 0.6                # left bay: open floor in front of y = LEFT_Y, stepped stack behind it
-# stepped stack in the left bay: (x_far, x_near, top) - rises toward the left gable; step 5 is long so the
-# head clears the tie beam of the bent at OX - 5 (bottom at ZP)
-STEPS = [(-2.55, -1.95, 0.45), (-3.15, -2.55, 0.9), (-3.75, -3.15, 1.35), (-4.35, -3.75, 1.8),
-         (-5.75, -4.35, 2.25), (-6.35, -5.75, 2.7), (-6.95, -6.35, 3.15), (None, -6.95, 3.6)]
+# stepped stack in the left bay: (x_far, x_near, top) - sheaves taken down in 0.3 m layers, rising toward
+# the left gable. The bottom layer is 0.8 m deep: the first layer a man cannot step over (0.6 m) stands
+# 2.1 m from the drive-through lane (x = LANE_X), so the back doorway's firing position (on the lane axis)
+# sees no knee-high solid with an opening above inside 2 m except its own doorway (builder firingSide).
+# Layer 7 is long so the head clears the tie beam of the bent at OX - 5 (bottom at ZP); the first riser
+# stands 1.3 m off the lane so the navigation grid keeps the lane open.
+STEPS = [(-3.05, -2.25, 0.3), (-3.45, -3.05, 0.6), (-3.85, -3.45, 0.9), (-4.25, -3.85, 1.2),
+         (-4.65, -4.25, 1.5), (-5.05, -4.65, 1.8), (-5.55, -5.05, 2.1), (-5.95, -5.55, 2.4),
+         (-6.35, -5.95, 2.7), (-6.75, -6.35, 3.0), (-7.15, -6.75, 3.3), (None, -7.15, 3.6)]
 STEPS = [((IX0 if a is None else OX + a), OX + c, z) for (a, c, z) in STEPS]
 # lean-to
 LX0, LX1 = BX1, BX1 + LEAN
@@ -71,6 +79,18 @@ L_TOP = 4.2                 # roof surface at the barn gable
 L_K = math.tan(math.radians(26.0))
 L_TH = 0.13
 L_OVH, L_SIDE = 0.35, 0.3
+
+
+# ---- battle-damaged variant (pl_barn_damaged: build(damaged=True)) ---------------------------------
+DMG = None                  # the B.Damage shared by roof and walls while the damaged variant is built
+# hand-placed shell holes (u, z, w, h) per wall, between the frame posts, clear of the openings, the open
+# door leaves and the mid rails (front u = x - BX0, back u = BX1 - x, left gable u = BY1 - y, lean-to end
+# wall u = y - LY0)
+HOLES = {'front': [(11.5, 1.35, 0.8, 0.66), (4.95, 3.0, 0.85, 0.7)],
+         'back': [(2.2, 1.55, 0.75, 0.62), (13.8, 2.75, 0.85, 0.7)],
+         'left': [(1.55, 2.9, 0.8, 0.66)],
+         'lean': [(4.75, 1.45, 0.7, 0.58)]}
+HOLE_LOG = []               # (wall frame, hole outline, charred ring outline) of every shell hole made
 
 
 def l_top(x):
@@ -271,15 +291,23 @@ def leaf(b, H, D, N, lw, z0, z1, theta, th=0.05, ledges=(0.32, 1.72, 3.12), stra
             beam(b, mat, pa, pb, 0.15, lt, up=F.dir(0, di, 0))
     if straps:
         do = -di
+        tip = min(1.25, 0.8 * lw)               # the strap ends well on the leaf (a narrow hatch leaf too)
+        sh = tip - 0.15
         for z in lz:
-            yy = sorted((yout, yout + do * 0.007))
-            # strap tapering to a point, and the hinge eye round the pintle
+            # strap tapering to a point (a closed 7 mm plate, every face outward: it is seen from both
+            # sides when the leaf stands open), from the hinge eye round the pintle across the leaf
             ya_, yb_ = sorted((yout, yout + do * 0.007))
-            yf = yb_ if do > 0 else ya_
-            pts = [(-0.03, yf, z - 0.035), (1.1, yf, z - 0.03), (1.25, yf, z), (1.1, yf, z + 0.03), (-0.03, yf, z + 0.035)]
-            b.fpoly(IR, F, pts, (0, do, 0))
-            b.fpoly(IR, F, [(-0.03, ya_, z - 0.035), (1.1, ya_, z - 0.03), (1.1, yb_, z - 0.03), (-0.03, yb_, z - 0.035)], (0, 0, -1))
-            b.fpoly(IR, F, [(-0.03, yb_, z + 0.035), (1.1, yb_, z + 0.03), (1.1, ya_, z + 0.03), (-0.03, ya_, z + 0.035)], (0, 0, 1))
+            yf, yi = (yb_, ya_) if do > 0 else (ya_, yb_)
+            outline = [(-0.03, z - 0.035), (sh, z - 0.03), (tip, z), (sh, z + 0.03), (-0.03, z + 0.035)]
+            b.fpoly(IR, F, [(u, yf, w) for (u, w) in outline], (0, do, 0))
+            b.fpoly(IR, F, [(u, yi, w) for (u, w) in outline], (0, -do, 0))
+            cu = sum(u for u, _ in outline) / 5
+            for k in range(5):
+                (u0, w0), (u1, w1) = outline[k], outline[(k + 1) % 5]
+                nu, nw = (w1 - w0), -(u1 - u0)
+                if nu * ((u0 + u1) / 2 - cu) + nw * ((w0 + w1) / 2 - z) < 0:
+                    nu, nw = -nu, -nw
+                b.fpoly(IR, F, [(u0, ya_, w0), (u1, ya_, w1), (u1, yb_, w1), (u0, yb_, w0)], (nu, 0, nw))
     if col:
         b.col('wood', F, 0.0, lw, min(y0, y1), max(y0, y1), z0, z1)
     return F
@@ -303,42 +331,94 @@ def foundation(b):
     for (x0, x1, y0, y1) in segs:
         b.box(ST, b.F, x0, x1, y0, y1, zb, ZF, skip='-z')
         b.col('concrete', b.F, x0, x1, y0, y1, zb, ZF)
-    for (y0, y1) in ((BY0 - 0.12, BY0 + inn), (BY1 - inn, BY1 + 0.12)):
-        b.box(ST, b.F, KX0, KX1, y0, y1, zb, 0.0, skip='-z-x+x')
+    for (y0, y1), sk in (((BY0 - 0.12, BY0 + inn), '-y'), ((BY1 - inn, BY1 + 0.12), '+y')):
+        b.box(ST, b.F, KX0, KX1, y0, y1, zb, 0.0, skip='-z-x+x' + sk)
         b.col('concrete', b.F, KX0, KX1, y0, y1, zb, 0.0)
+    for sy in (-1, 1):
+        ramp(b, sy)
+
+
+RAMP_L = 2.0                # cobbled ramp (najazd) in front of both wrota: from the threshold down 0.6 m
+RAMP_D = 0.6
+
+
+def ramp(b, sy):
+    """Cobbled earth ramp in front of a threshing-floor doorway (wagons were driven in over it): falls from
+    the stone threshold (floor level) to 0.6 m below it over 2 m and flares a little. On level ground it is
+    buried but for its top edge; where the ground falls away from the doorway it carries man and wagon up to
+    the floor (the map's terrain under a barn is sampled coarsely). It has a skirt to 1 m below the floor
+    so it never floats; stepped colliders a hand's breadth (<= 7.5 cm) below the slope."""
+    yt = sy * (BY1 + 0.12)              # outer face of the threshold stones
+    ye = yt + sy * RAMP_L
+    zs = -1.0                           # skirt bottom
+    xa0, xa1 = KX0 - 0.12, KX1 + 0.12   # at the threshold
+    xe0, xe1 = KX0 - 0.5, KX1 + 0.5     # at the foot
+
+    def top(i, j, ni=6, nj=5):
+        t = i / ni                      # 0 at the threshold, 1 at the foot
+        u = j / nj
+        x = (xa0 + (xe0 - xa0) * t) * (1 - u) + (xa1 + (xe1 - xa1) * t) * u
+        y = yt + (ye - yt) * t
+        # worn wheel ruts and an uneven cobble surface (edges stay straight so the sides meet them)
+        edge = j in (0, nj) or i in (0, ni)
+        z = -RAMP_D * t - (0.0 if edge else 0.025 * (hsh(i, j, 77) - 0.3)) - (0.0 if edge else 0.03 * math.sin(math.pi * u * 2) ** 2)
+        return Vector((x, y, z))
+    ni, nj = 6, 5
+    G = [[top(i, j) for j in range(nj + 1)] for i in range(ni + 1)]
+    for i in range(ni):
+        for j in range(nj):
+            tri_quad(b, ST, G[i][j], G[i + 1][j], G[i + 1][j + 1], G[i][j + 1], (0, sy * 0.3, 1))
+    # sides and foot down to the skirt
+    for j, sx in ((0, -1), (nj, 1)):
+        for i in range(ni):
+            p, q = G[i][j], G[i + 1][j]
+            b.poly(ST, [p, q, Vector((q.x, q.y, zs)), Vector((p.x, p.y, zs))], normal=(sx, 0, 0))
+    for j in range(nj):
+        p, q = G[ni][j], G[ni][j + 1]
+        b.poly(ST, [p, q, Vector((q.x, q.y, zs)), Vector((p.x, p.y, zs))], normal=(0, sy, 0))
+    # stepped colliders: 8 bands, each topped at the slope's height at its lower edge
+    n = 8
+    for k in range(n):
+        t0, t1 = k / n, (k + 1) / n
+        y0, y1 = sorted((yt + (ye - yt) * t0, yt + (ye - yt) * t1))
+        w0 = xe0 + (xa0 - xe0) * (1 - t1)
+        w1 = xe1 + (xa1 - xe1) * (1 - t1)
+        b.col('concrete', b.F, w0 + 0.1, w1 - 0.1, y0, y1, zs, -RAMP_D * t1)
 
 
 def floors(b):
-    """Plank floor (threshing floor and the bays, which were boarded against damp and mice) with loose straw
-    lying about; the ground collider."""
+    """Floors: the threshing floor (klepisko) and the right bay of thick planks; the left bay, where the
+    sheaves are taken down, is an earth floor deep in trodden straw litter (no earth texture in the
+    library: the straw covers it), with loose straw lying about; the ground collider."""
     x0, x1, y0, y1 = BX0 + FD, BX1 - FD, BY0 + FD, BY1 - FD
-    B.slab(b, x0, x1, y0, y1, 0.0, 0.6, top=PL, bottom=None, col='earth')
+    B.slab(b, x0, x1, y0, y1, 0.0, 0.6, top=PL, bottom=None, col='wood', regions=[((x0, KX0 - 0.1, y0, y1), TH)])
     # loose straw lying about on the boards
     for (cx, cy, rx, ry, seed) in ((OX - 6.0, -2.3, 1.1, 0.7, 1), (OX - 7.4, -0.9, 0.7, 0.8, 2), (OX - 3.1, -0.2, 0.9, 0.5, 3),
                                    (OX + 0.6, 2.4, 0.9, 1.1, 4), (OX + 1.3, -2.9, 0.6, 0.6, 5)):
         straw_patch(b, cx, cy, rx, ry, seed)
 
 
-def straw_patch(b, cx, cy, rx, ry, seed, z=0.006, n=5, h=0.035):
-    """Loose straw strewn on the floor: a thin layer with a ragged (star-shaped) edge lying flat on the boards
-    and a slightly raised middle. Flat faces keep the straw texture running one way across it."""
-    out, inn = [], []
-    for i in range(2 * n):
-        a = 2 * math.pi * (i + 0.35 * (hsh(cx, i, seed) - 0.5)) / (2 * n)
-        k = (0.95 + 0.3 * hsh(cx, cy, i, seed)) if i % 2 == 0 else (0.5 + 0.25 * hsh(cy, cx, i, seed))
-        out.append(Vector((cx + math.cos(a) * rx * k, cy + math.sin(a) * ry * k, z)))
-    for i in range(n):
-        a = 2 * math.pi * (2 * i) / (2 * n)
-        k = 0.38 + 0.12 * hsh(cy, i, seed + 9)
-        inn.append(Vector((cx + math.cos(a) * rx * k, cy + math.sin(a) * ry * k, z + h)))
+def straw_patch(b, cx, cy, rx, ry, seed, z=0.004, n=11, h=0.05):
+    """Loose straw strewn on the floor: a low drift with a lobed, irregular outline, thin at the edge and
+    thickest off-centre (three rings of jittered points; the texture runs one way across it)."""
+    p1, p2, p3 = (hsh(seed, k, 41) * 6.283 for k in range(3))
+    off = Vector(((hsh(seed, 7) - 0.5) * rx * 0.5, (hsh(seed, 8) - 0.5) * ry * 0.5, 0.0))
+    rings = []
+    for (k, zz) in ((1.0, z), (0.62, z + h * 0.55), (0.28, z + h)):
+        ring = []
+        for i in range(n):
+            a = 2 * math.pi * (i + 0.3 * (hsh(seed, i, 42) - 0.5)) / n
+            r = 1 + 0.2 * math.sin(2 * a + p1) + 0.13 * math.sin(3 * a + p2) + 0.07 * math.sin(5 * a + p3)
+            r *= k * (1 + 0.12 * (hsh(seed, i, k) - 0.5))
+            c = Vector((cx, cy, 0)) + off * (1 - k)
+            ring.append(Vector((c.x + math.cos(a) * rx * r, c.y + math.sin(a) * ry * r, zz + (0.008 * hsh(seed, i, 9) if k < 1 else 0))))
+        rings.append(ring)
     up = (0, 0, 1)
-    for i in range(n):
-        j = (i + 1) % n
-        o0, o1, o2 = out[2 * i], out[2 * i + 1], out[(2 * i + 2) % (2 * n)]
-        b.poly(TH, [inn[i], o0, o1], normal=up)
-        b.poly(TH, [inn[i], o1, inn[j]], normal=up)
-        b.poly(TH, [inn[j], o1, o2], normal=up)
-    b.poly(TH, inn, normal=up)
+    for ra, rb in zip(rings, rings[1:]):
+        for i in range(n):
+            j = (i + 1) % n
+            tri_quad(b, TH, ra[i], ra[j], rb[j], rb[i], up)
+    b.poly(TH, rings[-1], normal=up)
 
 
 def walls(b, R):
@@ -349,21 +429,25 @@ def walls(b, R):
     for xc in LOOPHOLES:
         for (a, c, zb, zt) in loophole_rects(xc):
             ops.append(B.Opening('hole', a - BX0, c - BX0, zb, zt, **hole))
-    Ff = B.wall(b, (BX0, BY0), (BX1, BY0), TB, ZF, ZW, ops, out=PL, inn=PL, caps=(False, False), top=False, col='wood')
+    Ff = B.wall(b, (BX0, BY0), (BX1, BY0), TB, ZF, ZW, ops, out=PL, inn=PL, caps=(False, False), top=False, col='wood',
+                damage=DMG, holes=HOLES['front'])
     # --- back: wrota ----------------------------------------------------------------------------
     ops = [B.Opening('plain', BX1 - KX1, BX1 - KX0, 0.0, DH, **hole)]
-    Fb = B.wall(b, (BX1, BY1), (BX0, BY1), TB, ZF, ZW, ops, out=PL, inn=PL, caps=(False, False), top=False, col='wood')
+    Fb = B.wall(b, (BX1, BY1), (BX0, BY1), TB, ZF, ZW, ops, out=PL, inn=PL, caps=(False, False), top=False, col='wood',
+                damage=DMG, holes=HOLES['back'])
     # --- left gable: small window low, pitching hatch high, vent at the apex ----------------------
     lo = [B.Opening('plain', BY1 - GW_Y1, BY1 - GW_Y0, GW_Z0, GW_Z1, **hole)]
     hi = [B.Opening('plain', BY1 - HT_Y1, BY1 - HT_Y0, HT_Z0, HT_Z1, **hole),
           B.Opening('plain', BY1 - 0.18, BY1 + 0.18, VENT_Z0, VENT_Z1, **hole)]
-    Fl = B.wall(b, (BX0, BY1), (BX0, BY0), TB, ZF, ZW, lo, out=PL, inn=PL, caps=(False, False), top=False, col='wood')
+    Fl = B.wall(b, (BX0, BY1), (BX0, BY0), TB, ZF, ZW, lo, out=PL, inn=PL, caps=(False, False), top=False, col='wood',
+                damage=DMG, holes=HOLES['left'])
     B.wall(b, (BX0, BY1), (BX0, BY0), TB, ZW, R['z_ridge'], hi, out=PL, inn=PL, caps=(False, False), top=False,
            clip=R['clip']['left'], col=None)
     gable_cols(b, Fl, R, hi)
     # --- right gable (behind the lean-to): vent at the apex -------------------------------------
     hi_r = [B.Opening('plain', -BY0 - 0.18, -BY0 + 0.18, VENT_Z0, VENT_Z1, **hole)]
-    Fr = B.wall(b, (BX1, BY0), (BX1, BY1), TB, ZF, ZW, [], out=PL, inn=PL, caps=(False, False), top=False, col='wood')
+    Fr = B.wall(b, (BX1, BY0), (BX1, BY1), TB, ZF, ZW, [], out=PL, inn=PL, caps=(False, False), top=False, col='wood',
+                damage=DMG, holes=0)
     B.wall(b, (BX1, BY0), (BX1, BY1), TB, ZW, R['z_ridge'], hi_r, out=PL, inn=PL, caps=(False, False), top=False,
            clip=R['clip']['right'], col=None)
     gable_cols(b, Fr, R, hi_r)
@@ -383,7 +467,10 @@ def walls(b, R):
 def battens(b, F, L, c, z0, top, ops):
     """Vertical battens (listwy) nailed over the board joints of a boarded wall (frame F, outer face at
     y = 0). The plank texture coordinate along every outer wall is u + c (uv offset 0), so the battens sit
-    on the texture's joints. top(u): batten top; ops: openings (u0, u1, zb, zt) the battens stop at."""
+    on the texture's joints. top(u): batten top; ops: openings (u0, u1, zb, zt) the battens stop at.
+    Shell holes the damage kit made in this wall (damaged barn) break the battens at the hole's ragged
+    outline, and over the charred ring round it they are charred too."""
+    holes = [(H, So) for (Fh, H, So) in HOLE_LOG if Fh is F]
     k0 = int(math.floor(c / 2.0)) - 2
     us = []
     for k in range(k0, k0 + int(L / 2.0) + 5):
@@ -406,13 +493,39 @@ def battens(b, F, L, c, z0, top, ops):
                 if zt < s1:
                     new.append((zt, s1))
             segs = new
+        um = u + 0.042
+        pieces = []
         for (s0, s1) in segs:
-            if s1 - s0 > 0.08:
-                tbox(b, PL, F, u + 0.014, u + 0.07, -0.018, 0.0, s0, s1, skip="+y-z+z")
+            near = [(H, So) for (H, So) in holes if B._bbox(So)[0] - 0.05 < um < B._bbox(So)[1] + 0.05
+                    and B._bbox(So)[2] < s1 and B._bbox(So)[3] > s0]
+            if not near:
+                pieces.append((s0, s1, PL))
+                continue
+            # classify along the batten every 2 cm: in the hole (gone), on the charred ring, sound
+            n = max(1, int((s1 - s0) / 0.02))
+            cls = []
+            for k in range(n):
+                zz = s0 + (s1 - s0) * (k + 0.5) / n
+                inH = any(B._pip((um, zz), H) or B._pip((u + 0.014, zz), H) or B._pip((u + 0.07, zz), H) for (H, So) in near)
+                cls.append(None if inH else ('bld_wood_charred' if any(B._pip((um, zz), So) for (H, So) in near) else PL))
+            k = 0
+            while k < n:
+                k1 = k
+                while k1 + 1 < n and cls[k1 + 1] == cls[k]:
+                    k1 += 1
+                if cls[k] is not None:
+                    pieces.append((s0 + (s1 - s0) * k / n if k else s0, s0 + (s1 - s0) * (k1 + 1) / n if k1 < n - 1 else s1, cls[k]))
+                k = k1 + 1
+        for (s0, s1, mat) in pieces:
+            if s1 - s0 > 0.04:
+                # the bottom sits on the foundation and the top under the eaves (hidden); an end at an
+                # opening (door head, loophole, hole) is seen, so it gets its end face
+                sk = '+y' + ('-z' if abs(s0 - z0) < 1e-6 else '') + ('+z' if abs(s1 - top(u)) < 1e-6 else '')
+                tbox(b, mat, F, u + 0.014, u + 0.07, -0.018, 0.0, s0, s1, skip=sk)
 
 
 # openings
-LOOPHOLES = [OX - 6.55, OX - 3.75]          # centres (x) of the knocked-out boards in the front wall
+LOOPHOLES = [OX - 6.55, OX - 4.2]           # centres (x) of the knocked-out boards in the front wall
 GW_Y0, GW_Y1, GW_Z0, GW_Z1 = -2.4, -1.7, 0.8, 1.45      # left gable window
 HT_Y0, HT_Y1, HT_Z0, HT_Z1 = 1.15, 2.05, ZW + 0.05, ZW + 1.15   # left gable pitching hatch
 VENT_Z0, VENT_Z1 = 7.05, 7.45
@@ -461,7 +574,8 @@ def frame(b):
         for (x0, x1) in ((IX0, KX0 - 0.2), (KX1 + 0.2, IX1)):
             tbox(b, PL, b.F, x0, x1, y0, y1, ZF, ZS, skip='-z')
             b.col('wood', b.F, x0, x1, y0, y1, ZF, ZS)
-        tbox(b, PL, b.F, IX0, IX1, y0, y1, ZP, ZW, skip='+z')
+        # top face kept: it shows between the rafter feet from the stack top and the hatch
+        tbox(b, PL, b.F, IX0, IX1, y0, y1, ZP, ZW)
         b.col('wood', b.F, IX0, IX1, y0, y1, ZP, ZW)
     for (x0, x1) in ((IX0, IX0 + FD), (IX1 - FD, IX1)):
         tbox(b, PL, b.F, x0, x1, IY0 + FD, IY1 - FD, ZF, ZS, skip='-z-y+y')
@@ -546,8 +660,186 @@ def frame(b):
         tbox(b, PL, b.F, xa, xc, BY0, BY1, ZW - 0.04, ZW + 0.03, skip='+x' if sx < 0 else '-x')
 
 
-def roof_frame(b, R):
-    """Rafters with collars, battens under the thatch (seen from inside and under the eaves)."""
+# ---- thatch: what of the slopes is still there (damaged variant), surface relief, eave rolls --------
+EY = BY1 + OVH                  # eave line |y|
+GX0, GX1 = BX0 - VERGE, BX1 + VERGE
+
+
+def slope_n(sy):
+    """Outward normal of the thatch slope on the side sy (-1 front, +1 back)."""
+    return Vector((0.0, sy * TP, 1.0)).normalized()
+
+
+def z_top(R, y):
+    return R['z_edge'] + (EY - abs(y)) * TP
+
+
+class Coverage:
+    """Which plan points of the roof slopes still carry thatch (shell and fire holes of the damaged
+    variant): built from the thatch top faces the roof made (all of the slopes for the intact barn)."""
+
+    def __init__(self, b, R, start):
+        tris = []
+        for pts, _rot in b.polys.get(TH, [])[start:]:
+            if len(pts) >= 3 and all(abs(p.z - z_top(R, p.y)) < 2e-3 and abs(p.y) <= EY + 1e-3 for p in pts):
+                for k in range(1, len(pts) - 1):
+                    tris.append([(pts[0].x, pts[0].y), (pts[k].x, pts[k].y), (pts[k + 1].x, pts[k + 1].y)])
+        T = np.array(tris, dtype=np.float64).reshape(-1, 3, 2)
+        self.a, self.b_, self.c = T[:, 0], T[:, 1], T[:, 2]
+        self.lo = T.min(axis=1)
+        self.hi = T.max(axis=1)
+        self.full = DMG is None
+
+    def at(self, x, y):
+        if self.full:
+            return True
+        if not (GX0 - 1e-3 <= x <= GX1 + 1e-3 and abs(y) <= EY + 1e-3):
+            return False
+        m = (self.lo[:, 0] <= x + 1e-6) & (self.hi[:, 0] >= x - 1e-6) & (self.lo[:, 1] <= y + 1e-6) & (self.hi[:, 1] >= y - 1e-6)
+        if not m.any():
+            return False
+        a, b_, c = self.a[m], self.b_[m], self.c[m]
+
+        def cr(p, q):
+            return (q[:, 0] - p[:, 0]) * (y - p[:, 1]) - (q[:, 1] - p[:, 1]) * (x - p[:, 0])
+        d1, d2, d3 = cr(a, b_), cr(b_, c), cr(c, a)
+        neg = (d1 < -1e-9) | (d2 < -1e-9) | (d3 < -1e-9)
+        pos = (d1 > 1e-9) | (d2 > 1e-9) | (d3 > 1e-9)
+        return bool((~(neg & pos)).any())
+
+    def solid(self, x, y, r=0.1):
+        """Thatch all round (x, y) within r (a timber under it stays hidden)."""
+        if self.full:
+            return True
+        x = min(max(x, GX0 + r), GX1 - r)
+        return all(self.at(x + dx, y + dy) for dx in (-r, 0.0, r) for dy in (-r, 0.0, r)
+                   if abs(y + dy) <= EY and abs(y + dy) >= 0.0)
+
+
+def runs(lo, hi, step, ok):
+    """Intervals [a, c] of lo..hi where ok(t) holds (sampled every `step`)."""
+    n = max(1, int(math.ceil((hi - lo) / step)))
+    out, cur = [], None
+    for k in range(n + 1):
+        t = lo + (hi - lo) * k / n
+        if ok(t):
+            if cur is None:
+                cur = [t, t]
+            cur[1] = t
+        elif cur is not None:
+            out.append(cur)
+            cur = None
+    if cur is not None:
+        out.append(cur)
+    return [(a, c) for (a, c) in out if c - a > 1e-6]
+
+
+def vnoise(u, v, seed):
+    """Smooth value noise in -1..1 (lattice of hashed values, smoothstep blend)."""
+    i, j = math.floor(u), math.floor(v)
+    fu, fv = u - i, v - j
+    su, sv = fu * fu * (3 - 2 * fu), fv * fv * (3 - 2 * fv)
+
+    def h(a, c):
+        return hsh(a, c, seed) * 2 - 1
+    return (h(i, j) * (1 - su) + h(i + 1, j) * su) * (1 - sv) + (h(i, j + 1) * (1 - su) + h(i + 1, j + 1) * su) * sv
+
+
+def relief(x, y):
+    """Unevenness of the straw surface (m along the slope normal): uneven courses and settled patches, fading
+    out toward the eave, the verges and the ridge so the edges keep meeting the rolls and the boards."""
+    d = min(EY - abs(y), abs(y), x - GX0, GX1 - x)
+    t = max(0.0, min(1.0, d / 0.7))
+    t = t * t * (3 - 2 * t)
+    return t * (0.026 * vnoise(x / 2.3, abs(y) / 1.4, 61) + 0.009 * vnoise(x / 0.6, abs(y) / 0.45, 62) - 0.006)
+
+
+def thatch_surface(b, R, start):
+    """Uneven straw surface: the flat top faces of the slopes are replaced by a fine grid (intact barn) or
+    their vertices displaced (damaged barn, whose holed slopes are already finely cut)."""
+    lst = b.polys[TH]
+    keep, tops = lst[:start], {-1: [], 1: []}
+    rest = []
+    for pts, rot in lst[start:]:
+        on = [abs(p.z - z_top(R, p.y)) < 2e-3 and abs(p.y) <= EY + 1e-3 for p in pts]
+        if all(on) and DMG is None:
+            sy = -1 if sum(p.y for p in pts) < 0 else 1
+            tops[sy].append((pts, rot))
+            continue
+        if any(on):
+            new = []
+            for p, o in zip(pts, on):
+                if o and abs(p.y) > 1e-4:
+                    p = p + slope_n(-1 if p.y < 0 else 1) * relief(p.x, p.y)
+                new.append(p)
+            pts = new
+        rest.append((pts, rot))
+    b.polys[TH] = keep + rest
+    for sy, group in tops.items():
+        if not group:
+            continue
+        xs = [p.x for (pts, _) in group for p in pts]
+        ys = [abs(p.y) for (pts, _) in group for p in pts]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        area = sum(abs(B._newell([Vector((p.x, p.y, 0)) for p in pts]).z) / 2 for (pts, _) in group)
+        if abs(area - (x1 - x0) * (y1 - y0)) > 0.01 * (x1 - x0) * (y1 - y0):
+            b.polys[TH].extend(group)          # not a plain rectangle: leave it flat
+            continue
+        rot = group[0][1]
+        nx, ny = int(math.ceil((x1 - x0) / 0.5)), int(math.ceil((y1 - y0) / 0.5))
+        n = slope_n(sy)
+
+        def P(i, j, sy=sy, n=n, x0=x0, x1=x1, y0=y0, y1=y1, nx=nx, ny=ny):
+            x = x0 + (x1 - x0) * i / nx
+            y = sy * (y0 + (y1 - y0) * j / ny)
+            return Vector((x, y, z_top(R, y))) + n * relief(x, y)
+        G = [[P(i, j) for j in range(ny + 1)] for i in range(nx + 1)]
+        for i in range(nx):
+            for j in range(ny):
+                for tri in ((G[i][j], G[i + 1][j], G[i + 1][j + 1]), (G[i][j], G[i + 1][j + 1], G[i][j + 1])):
+                    b.poly(TH, list(tri), uvrot=rot, normal=n)
+
+
+def eave_rolls(b, R, cov):
+    """The cut straw ends of a thatch eave form a thick, rounded, slightly uneven edge: a half roll the full
+    vertical thickness of the thatch along both eaves, its radius varying a little."""
+    ze = R['z_edge']
+    r0 = CTH / 2
+    nx = int(math.ceil((GX1 - GX0) / 0.42))
+    segs = 7
+    for sy in (-1, 1):
+        ye = sy * EY
+        arc = (0.0, math.pi) if sy < 0 else (-math.pi, 0.0)
+        rings = []
+        for i in range(nx + 1):
+            x = GX0 + (GX1 - GX0) * i / nx
+            end = i in (0, nx)
+            r = r0 * (1.0 if end else 1.0 + 0.11 * (hsh(x, sy, 5) - 0.5) * 2)
+            bulge = 0.0 if end else 0.035 * (hsh(x, sy, 6) - 0.3)
+            ring = []
+            for k in range(segs + 1):
+                a = arc[0] + (arc[1] - arc[0]) * k / segs
+                w = math.sin(math.pi * k / segs)               # the middle of the cut face bulges most
+                rr = r + bulge * w
+                ring.append(Vector((x, ye - math.sin(a) * rr, ze - r0 + math.cos(a) * rr)))
+            rings.append(ring)
+        for i in range(nx):
+            xm = (rings[i][0].x + rings[i + 1][0].x) / 2
+            if not cov.at(xm, sy * (EY - 0.3)):
+                continue
+            for k in range(segs):
+                q = [rings[i][k], rings[i + 1][k], rings[i + 1][k + 1], rings[i][k + 1]]
+                mid = (q[0] + q[2]) / 2
+                nrm = Vector((0.0, mid.y - ye, mid.z - (ze - r0)))
+                tri_quad(b, TH, q[0], q[1], q[2], q[3], nrm)
+        for i, sx in ((0, -1), (nx, 1)):
+            b.poly(TH, rings[i], normal=(sx, 0, 0))
+
+
+def roof_frame(b, R, cov):
+    """Rafters with collars, battens under the thatch (seen from inside and under the eaves); the straw
+    ridge roll with its riders; barge boards. In the damaged barn the timbers under the holes are the
+    damage kit's (charred, some broken), so ours stop where the thatch is gone."""
     ze = R['z_edge']
     ey0, ey1 = BY0 - OVH, BY1 + OVH
     zr = R['z_ridge']
@@ -555,14 +847,18 @@ def roof_frame(b, R):
     lath = 0.04
     n = 16
     xs = [BX0 + 0.1 + k * (BX1 - BX0 - 0.2) / n for k in range(n + 1)]
+    dist0 = 0.15
+    z_e = ze - CTH + dist0 * TP - lath - rh / 2
+    z_r = zr - CTH - lath - rh / 2
     for k, x in enumerate(xs):
         # rafter under the battens: top at underside - lath; tails stop 0.15 short of the eave edge
         for sy in (-1, 1):
-            ye = (ey0 + 0.15) if sy < 0 else (ey1 - 0.15)
-            dist0 = 0.15
-            z_e = ze - CTH + dist0 * TP - lath - rh / 2
-            z_r = zr - CTH - lath - rh / 2
-            beam(b, PL, (x, ye, z_e), (x, 0.0, z_r), rw, rh, up=(0, 0, 1), skip=('+t',))
+            ye = EY - dist0
+
+            def zr_at(t):
+                return z_e + (z_r - z_e) * (ye - t) / ye
+            for (ta, tc) in runs(0.0, ye, 0.1, lambda t, sy=sy, x=x: cov.solid(x, sy * t, 0.12)):
+                beam(b, PL, (x, sy * tc, zr_at(tc)), (x, sy * ta, zr_at(ta)), rw, rh, up=(0, 0, 1), skip=('+t',))
         # collar beam
         zc = 6.7
         yc = BY1 - (zc + rh - ZW) / TP + 0.02
@@ -574,26 +870,39 @@ def roof_frame(b, R):
         for sy in (-1, 1):
             y = (ey0 + dist) if sy < 0 else (ey1 - dist)
             z = ze + dist * TP - CTH
-            tbox(b, PL, b.F, xg0, xg1, y - 0.025, y + 0.025, z - lath, z, skip='+z-x+x')
+            for (xa, xc) in runs(xg0, xg1, 0.1, lambda t, y=y: cov.solid(t, y, 0.1)):
+                tbox(b, PL, b.F, xa, xc, y - 0.025, y + 0.025, z - lath, z,
+                     skip='+z' + ('-x' if abs(xa - xg0) < 1e-6 else '') + ('+x' if abs(xc - xg1) < 1e-6 else ''))
         dist += 0.33
-    # straw ridge roll (a thick bundle laid over the apex), closed at both ends
+    # straw ridge roll (a thick bundle laid over the apex), closed at both ends; in the damaged barn it is
+    # broken where the thatch is burnt away on both sides of the ridge
     rr, zc0 = 0.25, zr - 0.1
     xr0, xr1 = BX0 - VERGE + 0.02, BX1 + VERGE - 0.02
-    b.cyl(TH, (xr0, 0.0, zc0), (xr1, 0.0, zc0), rr, segs=8, arc=(-1.9, 1.9), caps=(False, False))
     arcp = [Vector((0.0, math.sin(-1.9 + 3.8 * i / 8) * rr, zc0 + math.cos(-1.9 + 3.8 * i / 8) * rr)) for i in range(9)]
-    for xx, sg in ((xr0, -1), (xr1, 1)):
-        pts = [Vector((xx, p.y, p.z)) for p in arcp]
-        b.poly(TH, pts, normal=(sg, 0, 0))
-    # ridge riders (kozly): pairs of crossed poles straddling the ridge roll, tied where they cross
-    z_top = zc0 + rr + 0.05
+    for (xa, xc) in runs(xr0, xr1, 0.2, lambda t: cov.at(t, -0.35) or cov.at(t, 0.35)):
+        b.cyl(TH, (xa, 0.0, zc0), (xc, 0.0, zc0), rr, segs=8, arc=(-1.9, 1.9), caps=(False, False))
+        for xx, sg in ((xa, -1), (xc, 1)):
+            b.poly(TH, [Vector((xx, p.y, p.z)) for p in arcp], normal=(sg, 0, 0))
+    # ridge riders (kozly): pairs of straight crossed poles lying on the slope and on the roll (tangent to
+    # it, not through it), tied where they cross above the ridge
+    rp = 0.04
+    Rt = rr + rp + 0.005
     xa_, xb_, nr = BX0 - VERGE + 0.35, BX1 + VERGE - 0.35, 14     # about 1.2 m apart
     for k in range(nr):
         x = xa_ + k * (xb_ - xa_) / (nr - 1)
+        if not all(cov.solid(x, s * yy, 0.1) for s in (-1, 1) for yy in (0.4, 0.75)):
+            continue
         for sy in (-1, 1):
-            a = Vector((x, sy * 0.7, zr - 0.7 * TP + 0.06))
-            m = Vector((x, 0.0, z_top))
-            c = m + (m - a).normalized() * 0.28
-            pole(b, PL, a, c, 0.04, segs=4)
+            ya = 0.8
+            A = (ya, zr - ya * TP + (rp + 0.005) / math.cos(math.radians(PITCH)))
+            dx, dz = -A[0], zc0 - A[1]
+            dist = math.hypot(dx, dz)
+            al = math.asin(min(1.0, Rt / dist))
+            ang = math.atan2(dz, dx) - al          # rotate toward the upper tangent
+            ux, uz = math.cos(ang), math.sin(ang)
+            t = -A[0] / ux                         # where it crosses the ridge line y = 0
+            e = (A[0] + ux * (t + 0.24), A[1] + uz * (t + 0.24))
+            pole(b, PL, (x, sy * A[0], A[1]), (x, sy * e[0], e[1]), rp, segs=4, caps=True)
     # barge boards along the verges, crossing above the apex (pazdury)
     for (xv, sx) in ((BX0 - VERGE, -1), (BX1 + VERGE, 1)):
         for sy in (-1, 1):
@@ -604,12 +913,12 @@ def roof_frame(b, R):
             beam(b, PL, a, c, 0.035, 0.3, up=(0, 0, 1))
 
 
-def roof_cols(b, R):
-    """Stepped collider bands along both slopes (the attic is open: hay and the loft are up there)."""
+def roof_cols(b, R, cov):
+    """Stepped collider bands along both slopes (the attic is open: hay and the loft are up there); cut
+    where the thatch is gone (damaged barn: shoot and see through the holes)."""
     ze, zr = R['z_edge'], R['z_ridge']
     ey0, ey1 = BY0 - OVH, BY1 + OVH
     step = 0.3
-    xg0, xg1 = BX0 - VERGE, BX1 + VERGE
     d = 0.0
     while d < (BY1 + OVH) - 1e-6:
         d1 = min(BY1 + OVH, d + step)
@@ -620,7 +929,11 @@ def roof_cols(b, R):
                 y0, y1 = ey0 + d, ey0 + d1
             else:
                 y0, y1 = ey1 - d1, ey1 - d
-            b.col('wood', b.F, xg0, xg1, y0, y1, zu, min(zt, zr + 0.15))
+            ym = (y0 + y1) / 2
+            for (xa, xc) in runs(GX0 + 0.15, GX1 - 0.15, 0.3, lambda t, ym=ym: cov.at(t, ym)):
+                xa = GX0 if xa < GX0 + 0.2 else xa - 0.15
+                xc = GX1 if xc > GX1 - 0.2 else xc + 0.15
+                b.col('wood', b.F, xa, xc, y0, y1, zu, min(zt, zr + 0.15))
         d = d1
 
 
@@ -630,37 +943,82 @@ def roof_cols(b, R):
 def doors(b):
     lw = (KX1 - KX0) / 2 + 0.05
     z0, z1 = 0.03, DH + 0.06
-    # front (outward = -y): left leaf open, right leaf shut
-    leaf(b, (KX0 - 0.05, BY0, 0), (1, 0, 0), (0, -1, 0), lw, z0, z1, 106.0)
-    leaf(b, (KX1 + 0.05, BY0, 0), (-1, 0, 0), (0, -1, 0), lw, z0, z1, 0.0)
-    # back (outward = +y): the leaf on the same side as the open front leaf stands half open, so AI soldiers
-    # get one straight lane through the threshing floor (both doorway corridors in one nav-grid column)
-    leaf(b, (KX0 - 0.05, BY1, 0), (1, 0, 0), (0, 1, 0), lw, z0, z1, 80.0)
+    # the left leaves stand wide open, swung back almost flat against the wall (so they neither stick out
+    # into the yard nor stand in the AI's path), the right leaves are shut. Damaged barn: the shut front
+    # leaf was blown in by a near miss and lies on the threshing floor.
+    leaf(b, (KX0 - 0.05, BY0, 0), (1, 0, 0), (0, -1, 0), lw, z0, z1, 160.0)
+    if DMG is None:
+        leaf(b, (KX1 + 0.05, BY0, 0), (-1, 0, 0), (0, -1, 0), lw, z0, z1, 0.0)
+    else:
+        fallen_leaf(b, lw, z1 - z0)
+    leaf(b, (KX0 - 0.05, BY1, 0), (1, 0, 0), (0, 1, 0), lw, z0, z1, 160.0)
     leaf(b, (KX1 + 0.05, BY1, 0), (-1, 0, 0), (0, 1, 0), lw, z0, z1, 0.0)
     # pintles on the jamb posts (outside)
     for (xh, yw, sy) in ((KX0 - 0.05, BY0, -1), (KX1 + 0.05, BY0, -1), (KX0 - 0.05, BY1, 1), (KX1 + 0.05, BY1, 1)):
         for zz in (z0 + 0.32, z0 + 1.72, z0 + 3.12):
             ya, yc = sorted((yw, yw + sy * 0.06))
             b.box(IR, b.F, xh - 0.06, xh + 0.06, ya, yc, zz - 0.04, zz + 0.04, skip='+y' if sy < 0 else '-y')
-    # doorway markers in the open halves (the navigation grid is kept open through them)
-    b.door_marker(b.F, (KX0 + (KX0 + KX1) / 2) / 2, BY0 + TB / 2, 0.0)
-    b.door_marker(b.F, (KX0 + (KX0 + KX1) / 2) / 2, BY1 - TB / 2, 0.0)
-    # firing positions in the doorways (inside, next to the open leaf)
-    b.cover(b.F, KX0 + 0.55, BY0 + 0.75, 0.0)
-    b.cover(b.F, KX0 + 0.55, BY1 - 0.75, 0.0)
+    # doorway markers in the open halves (the navigation grid keeps a corridor open 3 m either side of each),
+    # and two more on the same axis inside, 1.7 m either side of the middle: the doorways are 8 m apart, so
+    # without them a 2 m strip in the middle of the drive-through lane is not kept open and an AI soldier
+    # may walk round the barn to the other door (their outward axis is +-y like the doorways', so the lane
+    # stays one straight corridor from yard to yard)
+    for y in (BY0 + TB / 2, -1.7, 1.7, BY1 - TB / 2):
+        b.door_marker(b.F, LANE_X, y, 0.0)
+    # firing positions in the doorways, on the lane axis 1 m inside (exactly on a carved corridor point, so
+    # the navigation grid always has them free at any yaw of the barn). The loopholes and the gable window
+    # get none: a point near the walls of the bays is often snapped by the 2 m grid to a cell outside the
+    # wall (src/world/nav.ts nearestFree), which would send the AI into the wall; players use them.
+    b.cover(b.F, LANE_X, BY0 + TB / 2 + 1.0, 0.0)
+    b.cover(b.F, LANE_X, BY1 - TB / 2 - 1.0, 0.0)
+
+
+def fallen_leaf(b, lw, H):
+    """The right front door leaf, torn off its hinges by a blast and thrown in: it lies on the threshing
+    floor outer face up (strap hinges up, ledges underneath), a corner of its boards broken off."""
+    yaw = math.radians(97.0)
+    F = B.Frame((OX + 0.75, BY0 + 0.55, 0.0), yaw)     # local x along the leaf (hinge side first), y across
+    lt, th = 0.028, 0.05
+    z0, z1 = lt, lt + th
+    brk = 0.55                                          # broken corner: the last boards shortened
+    tbox(b, PL, F, 0.0, H, 0.0, lw - 0.62, z0, z1, skip='-z')
+    tbox(b, PL, F, 0.0, H - brk, lw - 0.62, lw, z0, z1, skip='-z')
+    # splintered ends of the broken boards
+    for k in range(3):
+        y0, y1 = lw - 0.62 + k * 0.2, lw - 0.62 + (k + 1) * 0.2
+        xb = H - brk * (0.15 + 0.85 * hsh(k, 3)) if k else H - brk * 0.1
+        xb = min(xb, H - 0.05) if k == 0 else xb
+        tip = xb + 0.12 + 0.1 * hsh(k, 4)
+        if k == 0:
+            continue
+        b.fpoly(PL, F, [(H - brk, y0, z1), (tip, (y0 + y1) / 2, z1), (H - brk, y1, z1)], (0, 0, 1))
+    # ledges underneath (they hold it 3 cm off the floor), strap hinges on top, torn at the eye
+    for x in (0.32, 1.72, 3.12):
+        if x + 0.08 > H - brk:
+            tbox(b, PL, F, x - 0.08, x + 0.08, 0.09, lw - 0.62, 0.0, lt, skip='-z')
+        else:
+            tbox(b, PL, F, x - 0.08, x + 0.08, 0.09, lw - 0.04, 0.0, lt, skip='-z')
+        tip = min(1.25, lw - 0.06)
+        pts = [(x - 0.035, 0.03, z1 + 0.007), (x - 0.03, tip - 0.15, z1 + 0.007), (x, tip, z1 + 0.007),
+               (x + 0.03, tip - 0.15, z1 + 0.007), (x + 0.035, 0.03, z1 + 0.007)]
+        if x + 0.035 < H - brk:
+            b.fpoly(IR, F, [(p[0], p[1], p[2]) for p in pts], (0, 0, 1))
+    # low collider (stepped over; bullets hit wood)
+    b.col('wood', F, 0.0, H, 0.0, lw, 0.0, z1)
 
 
 def gable_window(b, Fl):
     """Small unglazed window in the left gable with a board shutter standing open, board casing."""
     u0, u1 = BY1 - GW_Y1, BY1 - GW_Y0
     cw = 0.09
-    b.ring(PL, Fl, u0 - cw, u1 + cw, GW_Z0 - cw, GW_Z1 + cw, cw, -0.025, 0.0, outer=True, back=False, inner=False)
+    b.ring(PL, Fl, u0 - cw, u1 + cw, GW_Z0 - cw, GW_Z1 + cw, cw, -0.025, 0.0, outer=True, back=False, inner=True)
     # sill board sloping out
     tbox(b, PL, Fl, u0 - 0.12, u1 + 0.12, -0.08, 0.0, GW_Z0 - cw - 0.03, GW_Z0 - cw, skip='+y')
     # shutter hinged at the u1 side, open outward by 115 deg
     H = Fl.p(u1 + 0.0, 0.0, 0.0)
-    leaf(b, (H.x, H.y, 0), Fl.dir(-1, 0, 0), Fl.dir(0, -1, 0), (u1 - u0) + 0.03, GW_Z0 - 0.02, GW_Z1 + 0.02, 104.0,
-         th=0.035, ledges=(0.12, 0.55), straps=False, brace=False, col=False)
+    if DMG is None:
+        leaf(b, (H.x, H.y, 0), Fl.dir(-1, 0, 0), Fl.dir(0, -1, 0), (u1 - u0) + 0.03, GW_Z0 - 0.02, GW_Z1 + 0.02, 104.0,
+             th=0.035, ledges=(0.12, 0.55), straps=False, brace=False, col=False)
     # frame posts inside (trimmers between sill and rail)
     for u in (u0 - 0.06, u1 + 0.06):
         p = Fl.p(u, TB + 0.06, 0)
@@ -673,10 +1031,17 @@ def hatch(b, Fl):
     """Pitching hatch in the left gable (sheaves are pitched in from a wagon), door leaf standing open."""
     u0, u1 = BY1 - HT_Y1, BY1 - HT_Y0
     cw = 0.1
-    b.ring(PL, Fl, u0 - cw, u1 + cw, HT_Z0 - cw, HT_Z1 + cw, cw, -0.028, 0.0, outer=True, back=False, inner=False)
+    b.ring(PL, Fl, u0 - cw, u1 + cw, HT_Z0 - cw, HT_Z1 + cw, cw, -0.028, 0.0, outer=True, back=False, inner=True)
     H = Fl.p(u0, 0.0, 0.0)
-    leaf(b, (H.x, H.y, 0), Fl.dir(1, 0, 0), Fl.dir(0, -1, 0), (u1 - u0) + 0.04, HT_Z0 - 0.03, HT_Z1 + 0.03, 102.0,
-         th=0.04, ledges=(0.15, 0.95), straps=True, brace=True, col=True)
+    if DMG is None:
+        # out of reach 4.4 m up: no collider (it would only inflate the kit footprint)
+        leaf(b, (H.x, H.y, 0), Fl.dir(1, 0, 0), Fl.dir(0, -1, 0), (u1 - u0) + 0.04, HT_Z0 - 0.03, HT_Z1 + 0.03, 102.0,
+             th=0.04, ledges=(0.15, 0.95), straps=True, brace=True, col=False)
+    else:
+        # damaged: the leaf was torn off; the iron pintles remain on the casing
+        for zz in (HT_Z0 + 0.12, HT_Z0 + 0.92):
+            p = Fl.p(u0 - 0.06, 0.0, zz)
+            b.box(IR, b.F, p.x - 0.065, p.x, p.y - 0.025, p.y + 0.025, zz - 0.03, zz + 0.03, skip='+x')
     # trimmer studs and a header inside
     for u in (u0 - 0.06, u1 + 0.06):
         p = Fl.p(u, TB + 0.06, 0)
@@ -685,14 +1050,39 @@ def hatch(b, Fl):
     beam(b, PL, p0, p1, 0.12, 0.12)
 
 
+def splinters(b, F, a, c, z, sd, seed=0):
+    """Splintered end of a board broken off across its width (wall frame F, outer face y = 0, boards TB
+    thick): two or three pointed slivers standing from the opening edge at height z into the opening
+    (sd = +1 up from a bottom edge, -1 down from a top edge)."""
+    w = c - a
+    n = 2 if w < 0.22 else 3
+    us = [a + w * k / n for k in range(n + 1)]
+    for k in range(n):
+        u0, u1 = us[k], us[k + 1]
+        h = 0.025 + 0.1 * hsh(seed, k, 1)
+        um = u0 + (u1 - u0) * (0.25 + 0.5 * hsh(seed, k, 2))
+        y0, y1 = 0.004, TB - 0.004 - 0.012 * hsh(seed, k, 3)     # the sliver is a little thinner than the board
+        p = [(u0, z), (u1, z), (um, z + sd * h)]
+        b.fpoly(PL, F, [(u, y0, zz) for (u, zz) in p], (0, -1, 0))
+        b.fpoly(PL, F, [(u, y1, zz) for (u, zz) in p], (0, 1, 0))
+        cu, cz = (u0 + u1 + um) / 3, z + sd * h / 3
+        for (pa, pc) in ((p[1], p[2]), (p[2], p[0])):
+            du, dz = pc[0] - pa[0], pc[1] - pa[1]
+            nu, nz = dz, -du
+            if nu * ((pa[0] + pc[0]) / 2 - cu) + nz * ((pa[1] + pc[1]) / 2 - cz) < 0:
+                nu, nz = -nu, -nz
+            nrm = F.dir(nu, 0, nz)
+            b.poly(PL, [F.p(pa[0], y0, pa[1]), F.p(pc[0], y0, pc[1]), F.p(pc[0], y1, pc[1]), F.p(pa[0], y1, pa[1])], normal=nrm)
+
+
 def loophole_details(b, Ff):
     """Broken board ends around the loopholes: splintered stubs and a fallen board on the floor inside."""
     for k, xc in enumerate(LOOPHOLES):
         rects = loophole_rects(xc)
-        cover_x = (rects[0][0] + rects[-1][1]) / 2
-        # 1 m in from the wall: with the 2 m navigation grid a point closer to a wall more often snaps to a
-        # free cell outside the building (nav.nearestFree), sending the AI round to the outer face
-        b.cover(b.F, cover_x, BY0 + TB + 1.0, 0.0)
+        # the boards were broken off, not sawn: splintered ends stand into the opening at its top and bottom
+        for i, (a, c, zb, zt) in enumerate(rects):
+            splinters(b, Ff, a - BX0, c - BX0, zb, 1, seed=10 * k + i)
+            splinters(b, Ff, a - BX0, c - BX0, zt, -1, seed=10 * k + i + 5)
         # a knocked-out board lying inside along the wall
         x0 = rects[0][0] - 0.3 + 0.2 * k
         tbox(b, PL, b.F, x0, x0 + 0.95, BY0 + 0.36, BY0 + 0.55, 0.0, 0.025, skip='-z')
@@ -715,21 +1105,32 @@ def right_stack(b):
     """The right bay is full of sheaves to under the roof, bulging over the partition."""
     xf = PART_X + 0.03
     xb = IX1 - 0.02
-    ys = [IY0 + 0.05 + k * (IY1 - IY0 - 0.1) / 12 for k in range(13)]
+    ny = 20
+    ys = [IY0 + 0.05 + k * (IY1 - IY0 - 0.1) / ny for k in range(ny + 1)]
 
     def H(y):
         return min(6.2, under_main(y) - 0.38)
 
-    ts = [0.0, 0.22, 0.45, 0.7, 1.0]
+    # the face shows the butt ends of the sheaves laid in courses (~0.32 m): every course bulges out in a
+    # rounded roll, and each sheaf in it sits a little in or out of its neighbours
+    LAY, nz = 0.32, 42
     face = []
-    for y in ys:
+    for j, y in enumerate(ys):
         col = []
-        for t in ts:
+        for i in range(nz + 1):
+            t = i / nz
             z = PART_H + (H(y) - PART_H) * t
             bulge = 0.16 * math.sin(math.pi * min(1.0, t * 1.25))
-            col.append(straw((xf, y, z), 0.06, fix_y=(ys[0], ys[-1]), fix_z=(PART_H,)) - Vector((bulge, 0, 0)))
+            q = (z - PART_H) / LAY
+            lay = int(q)
+            s = q - lay
+            sheaf_off = 0.05 * (hsh(lay, int(y / 0.375 + 0.5 * (lay % 2)), 91) - 0.5) * 2
+            roll = 0.07 * math.sin(math.pi * s) ** 0.6 + sheaf_off * math.sin(math.pi * s)
+            edge = j in (0, ny) or i == 0
+            p = straw((xf, y, z), 0.03, fix_y=(ys[0], ys[-1]), fix_z=(PART_H,)) - Vector((bulge + (0 if edge else roll), 0, 0))
+            col.append(p)
         face.append(col)
-    grid_surface(b, TH, face, len(ys) - 1, len(ts) - 1, (-1, 0, 0))
+    grid_surface(b, TH, face, len(ys) - 1, nz, (-1, 0, 0))
     # top surface
     xs = [xf + k * (xb - xf) / 6 for k in range(7)]
     top = []
@@ -784,7 +1185,7 @@ def loft(b):
     r = 0.05
     y = IY0 + FD + 0.12
     while y < IY1 - FD - 0.05:
-        pole(b, PL, (xa - 0.08, y, zp + r), (xc + 0.08, y, zp + r), r, segs=5)
+        pole(b, PL, (xa - 0.08, y, zp + r), (xc + 0.08, y, zp + r), r, segs=5, caps=True)
         y += 0.36
     zb = zp + 2 * r
     # underside of the sheaf layer seen between the poles, and the layer itself
@@ -836,10 +1237,10 @@ def sack(b, S, h, lean=0.0, seed=0, n=6):
             ax = S.p(lean * 0.5, 0.0, c.z)
             out = c - ax
             out.z = 0.0
-            tri_quad(b, 'bld_textile', pts[r][i], pts[r][k], pts[r + 1][k], pts[r + 1][i], out)
+            tri_quad(b, SACK, pts[r][i], pts[r][k], pts[r + 1][k], pts[r + 1][i], out)
     top = sum(pts[-1], Vector()) / n + Vector((0, 0, 0.02))
     for i in range(n):
-        b.poly('bld_textile', [pts[-1][i], pts[-1][(i + 1) % n], top], normal=(0, 0, 1))
+        b.poly(SACK, [pts[-1][i], pts[-1][(i + 1) % n], top], normal=(0, 0, 1))
 
 
 def implements(b):
@@ -869,8 +1270,9 @@ def implements(b):
     b.box(IR, S, -0.12, -0.08, 0.38, 0.5, 0.42, 0.46)
     b.col('wood', S, -0.55, 0.55, -0.32, 0.32, 0.0, 1.42)
     # grain sacks (linen, tied at the neck), one slumped against the others
+    # (all along the partition: the drive-through lane stays 2 m clear of them for the navigation grid)
     for k, (sx, sy, yaw, h, lean) in enumerate(((PART_X - 0.42, -1.3, 0.2, 0.82, 0.0), (PART_X - 0.44, -0.72, -0.3, 0.78, 0.0),
-                                                (PART_X - 0.98, -1.05, 0.9, 0.72, 0.12))):
+                                                (PART_X - 0.46, -1.92, 0.7, 0.72, 0.1))):
         S2 = B.Frame((sx, sy, 0), yaw)
         sack(b, S2, h, lean, seed=k)
         b.col('sandbag', S2, -0.28, 0.28, -0.2, 0.2, 0.0, h)
@@ -893,13 +1295,14 @@ def implements(b):
     for (cx, cy, dx, dy) in ((OX + 0.75, 1.75, 1.0, 0.25), (OX + 0.9, 2.4, 0.95, -0.2), (OX + 0.6, 3.0, 1.0, 0.1),
                              (OX + 0.05, 2.3, 0.2, 1.0)):
         sheaf(b, (cx, cy, 0.0), (dx, dy, 0.0))
-    # removed partition boards leaning against the left bay's stack side
+    b.col('wood', b.F, OX - 0.1, OX + 1.42, 1.62, 3.12, 0.0, 0.24)     # low: stepped over, stops bullets
+    # boards taken out of the left bay's partition, laid flat in a pile in front of the stack (low: walked
+    # over, and they leave the floor of the bay open for the navigation grid)
     for k in range(3):
-        xa = OX - 4.9 - 0.32 * k
-        p0 = Vector((xa, LEFT_Y - 0.45 - 0.04 * k, 0.0))
-        p1 = Vector((xa + 0.05, LEFT_Y - 0.06, 2.4 - 0.15 * k))
-        beam(b, PL, p0, p1, 0.2, 0.025, up=(0, 1, 0))
-    b.col('wood', b.F, OX - 5.75, OX - 4.75, LEFT_Y - 0.5, LEFT_Y, 0.0, 2.3)
+        dx, dy = 0.06 * (hsh(k, 21) - 0.5), 0.05 * (hsh(k, 22) - 0.5)
+        S = B.Frame((OX - 5.2 + dx, LEFT_Y - 0.32 + dy, 0.025 * k), 0.03 * (hsh(k, 23) - 0.5))
+        tbox(b, PL, S, -1.2, 1.2, -0.1, 0.1, 0.0, 0.025, skip='-z' if k == 0 else '')
+    b.col('wood', b.F, OX - 6.42, OX - 3.98, LEFT_Y - 0.45, LEFT_Y - 0.19, 0.0, 0.075)
     # loose straw heap in the front corner of the left bay (low, walkable)
     cx, cy = OX - 4.4, -1.1
     ring_out = [Vector((cx + math.cos(a) * 0.95 * k, cy + math.sin(a) * 0.7 * k, 0.005))
@@ -928,9 +1331,9 @@ def lean_to(b):
     b.col('concrete', b.F, LX1 - 0.25, LX1 + 0.06, LY0, LY1 + 0.06, zb, zfl)
     b.col('concrete', b.F, LX0 + 0.08, LX1 - 0.25, LY1 - 0.25, LY1 + 0.06, zb, zfl)
     # floor (thick planks like the barn's, a little straw) and its collider
-    B.slab(b, LX0 + 0.08, LX1 - 0.25, LY0 + 0.06, LY1 - 0.25, 0.0, 0.6, top=PL, bottom=None, col='earth')
+    B.slab(b, LX0 + 0.08, LX1 - 0.25, LY0 + 0.06, LY1 - 0.25, 0.0, 0.6, top=PL, bottom=None, col='wood')
     straw_patch(b, LX0 + 2.6, -1.9, 0.6, 0.5, 7)
-    b.col('earth', b.F, LX0 + 0.08, LX1 - 0.25, LY0 - 0.08, LY0 + 0.06, zb, 0.02)
+    b.col('concrete', b.F, LX0 + 0.08, LX1 - 0.25, LY0 - 0.08, LY0 + 0.06, zb, 0.02)
     # walls: end wall (x = LX1) with a loophole, back wall (y = LY1) under the sloping roof
     hole = dict(reveal_mat=PL, reveal_mat_in=PL, sill_mat=PL, frame_y=0.015)
     # end wall texture u = y (normal +x): joints on y
@@ -939,7 +1342,8 @@ def lean_to(b):
     j2 = joint_near(j1 + 0.12, side=1)
     lh = [B.Opening('hole', j0 - LY0, j1 - LY0, 0.8, 1.7, **hole), B.Opening('hole', j1 - LY0, j2 - LY0, 0.88, 1.62, **hole)]
     zl = l_under(LX1)
-    Fe = B.wall(b, (LX1, LY0), (LX1, LY1), TB, zfl, zl, lh, out=PL, inn=PL, caps=(True, False), top=False, col='wood')
+    Fe = B.wall(b, (LX1, LY0), (LX1, LY1), TB, zfl, zl, lh, out=PL, inn=PL, caps=(True, False), top=False, col='wood',
+                damage=DMG, holes=HOLES['lean'])
     # no COVER_ here: the gap beside the wagon is too narrow for the 2 m navigation grid (players use it)
     clip = [(-L_K, 1.0, zl)]
     Fb = B.wall(b, (LX1, LY1), (LX0, LY1), TB, zfl, l_under(LX0), [], out=PL, inn=PL, caps=(False, False), top=False,
@@ -1093,17 +1497,50 @@ def wagon(b, xc, yc):
 
 
 # ================================================================================================
-def build():
-    b = B.Building(ID, seed=31)
+def build(damaged=False):
+    """The barn, or (damaged=True) its battle-damaged variant pl_barn_damaged: same footprint, front and
+    colliders round the openings, so maps can swap one for the other. The damage kit (building_lib
+    Damage) burns and blasts holes through the thatch (charred laths and rafters, some broken, showing
+    in them; the burnt straw and timber fallen in on the floor), punches shell holes with splintered,
+    charred edges through the boarded walls, the shut front door leaf lies blown in on the threshing floor,
+    the hatch leaf and the window shutter are torn off. It stays enterable: nothing collapsed."""
+    global DMG
+    HOLE_LOG.clear()
+    DMG = B.Damage('heavy', seed=11, collapse=False, roof=1.6, roof_size=1.7, doors=0.0, rubble=0) if damaged else None
+    b = B.Building(ID + ('_damaged' if damaged else ''), seed=31)
     b.uv_off = (0.0, 0.0)           # board joints of the texture known in building coordinates
-    R = B.roof(b, BX0, BX1, BY0, BY1, ZW, kind='gable', pitch=PITCH, overhang=OVH, verge=VERGE, thick=THICK,
-               mat=TH, under=TH, fascia=TH, proj=0.0, gutters=None, col=None)
-    foundation(b)
-    floors(b)
-    Fw = walls(b, R)
+    n0 = len(b.polys.get(TH, []))
+    orig_piece, orig_hole = B.timber_piece, B._damage_draw_hole
+
+    def deep_piece(bb, p0, p1, w, h, rng, **kw):
+        # the kit lays its laths and rafters just under the tiles; under 35 cm of straw they sit under the
+        # thatch, where ours are
+        sy = -1 if (p0[1] + p1[1]) < 0 else 1
+        off = slope_n(sy) * (THICK - 0.035)
+        return orig_piece(bb, Vector(p0) - off, Vector(p1) - off, w, h, rng, **kw)
+
+    def log_hole(bb, D, F, hl, *a, **kw):
+        HOLE_LOG.append((F, hl['H'], hl['So']))
+        return orig_hole(bb, D, F, hl, *a, **kw)
+    B.timber_piece, B._damage_draw_hole = deep_piece, log_hole
+    try:
+        R = B.roof(b, BX0, BX1, BY0, BY1, ZW, kind='gable', pitch=PITCH, overhang=OVH, verge=VERGE, thick=THICK,
+                   mat=TH, under=TH, fascia=TH, proj=0.0, gutters=None, col=None, damage=DMG)
+    finally:
+        B.timber_piece = orig_piece
+    cov = Coverage(b, R, n0)
+    thatch_surface(b, R, n0)
+    eave_rolls(b, R, cov)
+    try:
+        foundation(b)
+        floors(b)
+        Fw = walls(b, R)
+        lean_to(b)
+    finally:
+        B._damage_draw_hole = orig_hole
     frame(b)
-    roof_frame(b, R)
-    roof_cols(b, R)
+    roof_frame(b, R, cov)
+    roof_cols(b, R, cov)
     doors(b)
     gable_window(b, Fw['left'])
     hatch(b, Fw['left'])
@@ -1113,8 +1550,54 @@ def build():
     left_stack(b)
     loft(b)
     implements(b)
-    lean_to(b)
+    if DMG is not None:
+        fallen_in(b, cov)
+        DMG.finish(b)
     return b, R
+
+
+def fallen_in(b, cov):
+    """Damaged barn: what fell through the burnt roof lies on the floor under each hole - charred laths and
+    rafter ends, and drifts of burnt and loose straw (where the floor is open: the full bay and the stack
+    took the rest)."""
+    rng = B._rng(77)
+    pts = []
+    st = 0.25
+    for i in range(int((BX1 - BX0) / st)):
+        for j in range(int((BY1 - BY0) / st)):
+            x, y = BX0 + (i + 0.5) * st, BY0 + (j + 0.5) * st
+            if not cov.at(x, y):
+                pts.append((i, j))
+    # connected groups of open cells (one per roof hole)
+    left = set(pts)
+    groups = []
+    while left:
+        stack = [left.pop()]
+        g = []
+        while stack:
+            c = stack.pop()
+            g.append(c)
+            for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                q = (c[0] + d[0], c[1] + d[1])
+                if q in left:
+                    left.remove(q)
+                    stack.append(q)
+        groups.append(g)
+    for g in groups:
+        x = BX0 + (sum(c[0] for c in g) / len(g) + 0.5) * st
+        y = BY0 + (sum(c[1] for c in g) / len(g) + 0.5) * st
+        area = len(g) * st * st
+        # the hole is up on the slope; things fall plumb, a little toward the middle
+        y *= 0.85
+        x = min(max(x, IX0 + 0.9), IX1 - 0.9)
+        y = min(max(y, IY0 + FD + 0.7), IY1 - FD - 0.7)
+        on_stack = x > PART_X - 0.1 or (x < STEPS[0][1] + 0.3 and y > LEFT_Y - 0.4)
+        if on_stack:
+            continue
+        r = 0.45 + 0.35 * min(1.0, area / 2.5)
+        straw_patch(b, x, y, r * 1.2, r * 0.9, seed=int(1000 * hsh(x, y)), h=0.07)
+        B.scatter(b, x, y, r * 1.1, r * 0.85, rng, z0=-0.006, n=int(5 + 4 * area), kinds=('splinter', 'splinter', 'batten'),
+                  mat=False)
 
 
 def previews(b, R, outdir, only=None):
@@ -1188,12 +1671,13 @@ def bpy_objects():
 
 if __name__ == '__main__':
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    b, R = build()
+    b, R = build(damaged='--damaged' in argv)
     out_path = argv[argv.index('--out') + 1] if '--out' in argv else None
     if '--no-export' in argv:
         B.build_meshes(b)
     else:
-        B.export(b, path=out_path, budget=8000)
+        # a 16 x 8 m barn with a lean-to (19.6 m long) is a large building in the asset contract (25k)
+        B.export(b, path=out_path, budget=25000)
     print('RIDGE', round(R['z_ridge'], 3), 'EDGE', round(R['z_edge'], 3), 'JOINTS', [round(j, 3) for j in JOINTS])
     print('LOOPHOLES', [loophole_rects(x) for x in LOOPHOLES])
     if '--preview' in argv:

@@ -60,10 +60,10 @@ import json
 import bpy
 import bmesh
 import numpy as np
-from mathutils import Vector
+from mathutils import Vector, Matrix
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
+ROOT = r'C:\Claude\Random\ww2'  # DEV-ONLY
 OUT_DIR = os.path.join(ROOT, 'public', 'models', 'buildings')
 TEX_DIR = os.path.join(OUT_DIR, 'tex')
 TEX_URI = 'tex/'
@@ -808,6 +808,108 @@ def tex_iron(n, period, seed):
     return col, h.astype(np.float32), rough.astype(np.float32)
 
 
+# ---- battle damage materials (rubble, charred timber, soot) --------------------------------------
+def tex_rubble(n, period, seed):
+    """Brick-and-plaster rubble seen from above (heaps, spills under shell holes): broken bricks, lumps of
+    mortar and lime plaster, crushed-brick grit, a few charred splinters, all dulled by lime and brick dust,
+    dark voids between the larger pieces. Three sizes of fragments (warped Worley cells, so the pieces
+    have broken, not polygonal, outlines), the larger ones lying on the smaller."""
+    uu, vv = _grid(n)
+    d1 = fbm(uu, vv, 24, 4, seed + 1)
+    d2 = noise_at(uu, vv, 700, 700, seed + 2)
+    redish = smooth(0.35, 0.75, fbm(uu, vv, 5, 4, seed + 3))
+    base = mix(rgb('#7c7264'), rgb('#7f5244'), (redish * 0.6)[..., None])
+    col = tint(base * np.ones(uu.shape + (3,), np.float32), 0.75 + 0.3 * d1 + 0.25 * (d2 - 0.5))
+    h = 0.003 * (d1 - 0.5) + 0.0015 * (d2 - 0.5)
+    rough = np.full(uu.shape, 0.95, np.float32)
+    wu = (fbm(uu, vv, 40, 3, seed + 50) - 0.5)
+    wv = (fbm(uu, vv, 40, 3, seed + 51) - 0.5)
+    for (g, hmax, cover, sd) in ((70, 0.007, 0.55, 10), (30, 0.016, 0.45, 20), (13, 0.035, 0.36, 30)):
+        f1, f2, cid = worley(uu + wu * 0.6 / g, vv + wv * 0.6 / g, g, g, seed + sd)
+        r0, r1, r2, r3 = (_hash(cid, seed + sd + k) for k in range(1, 5))
+        present = (r0 < cover).astype(np.float32)
+        edge = f2 - f1
+        m = smooth(0.06, 0.2 + 0.15 * r3, edge + 0.08 * (d2 - 0.5)) * present
+        brick = mix(rgb('#7a3628'), rgb('#9c5438'), r2[..., None])
+        plaster = mix(rgb('#b8ad94'), rgb('#bfae84'), r2[..., None])
+        mortar = mix(rgb('#8c877d'), rgb('#a39b8b'), r2[..., None])
+        char = mix(rgb('#2a2522'), rgb('#453b33'), r2[..., None])
+        c = np.where((r1 < 0.6)[..., None], brick, np.where((r1 < 0.76)[..., None], plaster,
+                     np.where((r1 < 0.95)[..., None], mortar, char)))
+        fine = fbm(uu, vv, int(g * 6), 2, seed + sd + 7)
+        c = tint(c, (0.7 + 0.38 * (1 - np.clip(f1, 0, 1) * 0.8)) * (0.86 + 0.28 * fine))
+        # lime and brick dust settled on the pieces
+        dusted = smooth(0.35, 0.75, fbm(uu, vv, 10, 3, seed + sd + 8))
+        c = mix(c, rgb('#958a7b'), (0.18 + 0.32 * dusted)[..., None] * np.ones((1, 1, 1), np.float32))
+        fh = hmax * (0.55 + 0.45 * r3) * (1 - 0.55 * np.clip(f1, 0, 1.2) ** 2) + h * 0.3
+        top = m * (fh > h - 0.002)
+        col = mix(col, c, top)
+        h = np.where(top > 0.5, np.maximum(h, fh), h)
+        rough = np.where(top > 0.5, np.where(r1 < 0.95, 0.9, 0.7), rough)
+    # cavities between the pieces stay dark (ambient occlusion from the height field)
+    ao = smooth(-0.014, 0.006, h - blur(h, n / 120))
+    col = tint(col, 0.5 + 0.5 * ao)
+    dust = smooth(0.5, 0.8, fbm(uu, vv, 6, 4, seed + 40))
+    col = mix(col, rgb('#8f8577'), dust * 0.3)
+    return col, h.astype(np.float32), rough.astype(np.float32)
+
+
+def tex_charred(n, period, seed):
+    """Charred timber: alligatored char (cracked into blocks across the grain), black with a satin sheen,
+    grey ash in the cracks, patches where the brown wood underneath was not burnt through."""
+    uu, vv = _grid(n)
+    g1, rings = _grain(uu, vv, seed, along='u')
+    f1, f2, cid = worley(uu, vv, 40, 24, seed + 1, jitter=0.7)
+    crack = 1 - smooth(0.02, 0.1, f2 - f1)
+    r0 = _hash(cid, seed + 2)
+    base = mix(rgb('#141110'), rgb('#302a26'), r0[..., None])
+    col = tint(base * np.ones(uu.shape + (3,), np.float32), 0.8 + 0.35 * g1 + 0.25 * (1 - f1))
+    unburnt = smooth(0.7, 0.8, fbm(uu, vv, 6, 4, seed + 3))
+    wood = tint(mix(rgb('#4b3322'), rgb('#6a4a30'), g1[..., None]) * np.ones(uu.shape + (3,), np.float32), 0.75 + 0.3 * rings)
+    col = mix(col, wood, unburnt * 0.85)
+    ash = smooth(0.0, 1.0, crack) * (1 - unburnt)
+    col = mix(col, rgb('#6c6760'), ash * 0.35)
+    col = tint(col, 1 - 0.55 * smooth(0.6, 1.0, crack) * (1 - unburnt))
+    h = (0.004 * (1 - np.clip(f1, 0, 1)) - 0.006 * crack) * (1 - unburnt) + 0.0012 * (g1 - 0.5)
+    rough = 0.62 + 0.25 * crack + 0.2 * unburnt - 0.12 * (1 - np.clip(f1, 0, 1)) * (1 - unburnt)
+    return col, h.astype(np.float32), rough.astype(np.float32)
+
+
+def tex_soot(n, period, seed):
+    """Soot plumes (scorch marks above burnt-out windows and shell holes): a 2 x 2 atlas of four plumes,
+    each mapped once onto its patch (explicit UVs; the patch bottom is the opening head, its middle 55 %
+    the opening width). Returns colour, height, roughness and ALPHA: the material is alpha-tested, so the
+    soft edge is a stipple whose density follows the soot density (reads as a fade from a distance)."""
+    m = n // 2
+    col = np.zeros((n, n, 3), np.float32)
+    alpha = np.zeros((n, n), np.float32)
+    for k in range(4):
+        x, y = _grid(m)
+        s = seed + 31 * k
+        w1 = fbm(x, y, 3, 4, s)
+        w2 = fbm(x, y, 6, 4, s + 1)
+        xs = x + (w1 - 0.5) * (0.16 + 0.1 * (k % 2)) * y
+        hw = 0.28 + 0.2 * y ** 0.7
+        d = np.abs(xs - 0.5) / hw
+        streak = fbm(x, y, 10, 3, s + 2, aniso=(1, 0.2))
+        reach = 0.78 + 0.2 * streak
+        prof = np.clip(1 - y / reach, 0, 1) ** 1.25
+        across = 1 - smooth(0.3, 1.1, d + 0.35 * (w2 - 0.5))
+        dens = prof * across * (0.75 + 0.5 * streak)
+        dens = dens * smooth(0.0, 0.03, y) * smooth(0.0, 0.05, 1 - y) * smooth(0.0, 0.05, x) * smooth(0.0, 0.05, 1 - x)
+        g1 = noise_at(x, y, 320, 320, s + 4)
+        g2 = noise_at(x, y, 70, 70, s + 6)
+        a = smooth(0.47, 0.53, dens * 3.0 + 0.36 * (g1 - 0.5) + 0.2 * (g2 - 0.5))
+        c = mix(rgb('#7a6e61'), rgb('#121010'), (smooth(0.08, 0.6, dens) ** 0.7)[..., None])
+        c = tint(c, 0.9 + 0.2 * fbm(x, y, 30, 2, s + 5))
+        r0, c0 = (k // 2) * m, (k % 2) * m
+        col[r0:r0 + m, c0:c0 + m] = c
+        alpha[r0:r0 + m, c0:c0 + m] = a
+    h = np.zeros((n, n), np.float32)
+    rough = np.full((n, n), 0.97, np.float32)
+    return col, h, rough, alpha
+
+
 # name: generator, size (px), period (m per repeat), metallic, normal strength
 MATERIALS = {
     'bld_brick_red': (lambda n, p: tex_brick(n, p, 11), 1024, 2.0, 0.0, 1.0),
@@ -833,7 +935,13 @@ MATERIALS = {
     'bld_stove_tiles': (lambda n, p: tex_stove(n, p, 71), 512, 0.66, 0.0, 1.0),
     'bld_textile': (lambda n, p: tex_textile(n, p, 72), 512, 0.5, 0.0, 1.0),
     'bld_iron': (lambda n, p: tex_iron(n, p, 73), 256, 1.0, 0.35, 1.0),
+    # battle damage (Damage, rubble heaps, debris props): rubble surface, charred timber, soot plumes
+    'bld_rubble': (lambda n, p: tex_rubble(n, p, 81), 1024, 1.5, 0.0, 1.0),
+    'bld_wood_charred': (lambda n, p: tex_charred(n, p, 82), 512, 1.0, 0.0, 1.0),
+    'bld_soot': (lambda n, p: tex_soot(n, p, 83), 1024, 1.0, 0.0, 0.0),
 }
+# materials whose colour texture carries an alpha mask (PNG, glTF alphaMode MASK): decals with explicit UVs
+ALPHA_MATERIALS = {'bld_soot'}
 GLASS = 'glass'
 # collision surface per material (for walls built of it)
 SURFACE = {
@@ -842,6 +950,7 @@ SURFACE = {
     'bld_wood_logs': 'wood', 'bld_wood_planks': 'wood', 'bld_wood_paint': 'wood', 'bld_door': 'wood',
     'bld_window_frame': 'wood', 'bld_floor_boards': 'wood', 'bld_interior_plaster': 'brick', 'bld_roof_tiles': 'brick',
     'bld_roof_tin': 'steel', 'bld_roof_shingle': 'wood', 'bld_thatch': 'wood', 'bld_iron': 'steel', GLASS: 'glass',
+    'bld_rubble': 'brick', 'bld_wood_charred': 'wood',
 }
 
 
@@ -850,7 +959,27 @@ def period(name):
 
 
 def tex_paths(name):
-    return {k: os.path.join(TEX_DIR, f'{name}_{k}.jpg') for k in ('c', 'n', 'r')}
+    out = {k: os.path.join(TEX_DIR, f'{name}_{k}.jpg') for k in ('c', 'n', 'r')}
+    if name in ALPHA_MATERIALS:
+        out['c'] = os.path.join(TEX_DIR, f'{name}_c.png')
+    return out
+
+
+def _save_png_rgba(arr, alpha, path):
+    """arr: (n, n, 3), alpha: (n, n), floats 0..1, row 0 at the bottom. Atomic write."""
+    n0, n1 = arr.shape[:2]
+    img = bpy.data.images.new('_tmp_save_png', n1, n0, alpha=True)
+    rgba = np.ones((n0, n1, 4), np.float32)
+    rgba[..., :3] = np.clip(arr, 0, 1)
+    rgba[..., 3] = np.clip(alpha, 0, 1)
+    img.alpha_mode = 'STRAIGHT'
+    img.pixels.foreach_set(rgba.ravel())
+    img.file_format = 'PNG'
+    tmp = path + f'.{os.getpid()}.tmp.png'
+    img.filepath_raw = tmp
+    img.save(filepath=tmp)
+    bpy.data.images.remove(img)
+    os.replace(tmp, path)
 
 
 def _save_jpeg(arr, path, quality=90):
@@ -875,7 +1004,8 @@ def generate_texture(name, force=False):
         return paths
     gen, size, per, metal, nstr = MATERIALS[name]
     os.makedirs(TEX_DIR, exist_ok=True)
-    col, h, rough = gen(size, per)
+    res = gen(size, per)
+    col, h, rough = res[:3]
     nrm = normal_map(h, per, nstr)
     # glTF metallicRoughness: G = roughness, B = metallic (R unused, kept at 1)
     r = np.ones(h.shape + (3,), np.float32)
@@ -883,7 +1013,10 @@ def generate_texture(name, force=False):
     r[..., 2] = metal
     if size > 256:
         r = r.reshape(size // 2, 2, size // 2, 2, 3).mean(axis=(1, 3))
-    _save_jpeg(col, paths['c'], 90)
+    if len(res) > 3:
+        _save_png_rgba(col, res[3], paths['c'])
+    else:
+        _save_jpeg(col, paths['c'], 90)
     _save_jpeg(nrm, paths['n'], 92)
     _save_jpeg(r, paths['r'], 88)
     print('TEXTURE', name, size, 'px', per, 'm')
@@ -944,6 +1077,17 @@ def get_material(name):
     nt.links.new(tr.outputs['Color'], sep.inputs['Color'])
     nm = nt.nodes.new('ShaderNodeNormalMap')
     nt.links.new(tc.outputs['Color'], bsdf.inputs['Base Color'])
+    if name in ALPHA_MATERIALS:
+        # alpha test at 0.5 (glTF MASK), as the game draws it
+        gt = nt.nodes.new('ShaderNodeMath')
+        gt.operation = 'GREATER_THAN'
+        gt.inputs[1].default_value = 0.5
+        nt.links.new(tc.outputs['Alpha'], gt.inputs[0])
+        nt.links.new(gt.outputs[0], bsdf.inputs['Alpha'])
+        try:
+            mat.surface_render_method = 'DITHERED'
+        except Exception:  # noqa: BLE001
+            pass
     nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
     nt.links.new(sep.outputs['Blue'], bsdf.inputs['Metallic'])
     nt.links.new(tn.outputs['Color'], nm.inputs['Color'])
@@ -1100,6 +1244,7 @@ class Building:
         scn.unit_settings.system = 'METRIC'
         self.id = bid
         self.polys = {}
+        self.uvpolys = {}        # polygons with explicit UVs (decals, loose pieces): mat -> [(pts, uvs)]
         self.colliders = []      # (surface, centre Vector, half Vector, yaw)
         self.doors = []          # Vector
         self.covers = []         # Vector
@@ -1120,6 +1265,20 @@ class Building:
         if normal is not None and n.dot(Vector(normal)) < 0:
             pts.reverse()
         self.polys.setdefault(mat, []).append((pts, uvrot))
+
+    def uvpoly(self, mat, pts, uvs, normal=None):
+        """A planar polygon with explicit texture coordinates (one per point, in texture repeats)."""
+        pts = [Vector(p) for p in pts]
+        if len(pts) < 3:
+            return
+        n = _newell(pts)
+        if n.length < 1e-10:
+            return
+        uvs = list(uvs)
+        if normal is not None and n.dot(Vector(normal)) < 0:
+            pts.reverse()
+            uvs.reverse()
+        self.uvpolys.setdefault(mat, []).append((pts, uvs))
 
     def fpoly(self, mat, F, pts, normal_local=None, uvrot=False):
         """Polygon in frame coordinates."""
@@ -1318,20 +1477,36 @@ class Opening:
 
 
 def wall(b, p0, p1, t, z0, z1, openings=(), out='bld_plaster_ochre', inn='bld_interior_plaster', caps=(True, True),
-         top=True, col='brick', clip=(), out_from=None, in_from=None, reveal=None, inner=True, outer=True, spalls=0.0):
+         top=True, col='brick', clip=(), out_from=None, in_from=None, reveal=None, inner=True, outer=True, spalls=0.0,
+         damage=None, holes=None):
     """A straight wall. p0 -> p1 is the OUTER face line (outside on the right when walking p0 -> p1, i.e.
     walk the footprint counter-clockwise seen from above). t: thickness (inward). Openings are cut
     through (grid decomposition, no hidden faces), with reveals split at `reveal` depth (outer part in
     `out`, inner part in `inn`; default: each opening's frame depth). clip: half-planes (a, b, c) in
     (u, z) keeping a*u + b*z <= c (gables). out_from / in_from: skip the outer / inner face below this
     height (hidden behind a plinth band or below the floor). spalls: patches of fallen plaster showing the brick per 10 m2 of outer face (geometry, so they
-    do not repeat with the texture). Returns the wall frame."""
+    do not repeat with the texture). damage: a Damage (battle damage: shell holes, the collapse cut,
+    scars); holes overrides its number of shell holes for this wall (int, or a list of (u, z, w, h)).
+    Returns the wall frame."""
     p0 = Vector((p0[0], p0[1], 0.0))
     p1 = Vector((p1[0], p1[1], 0.0))
     d = p1 - p0
     L = d.length
     F = Frame(p0, math.atan2(d.y, d.x))
     ops = [o for o in openings]
+    D = Damage.of(damage)
+    dholes, dband = [], []
+    if D is not None:
+        cops, dband = _damage_collapse_ops(D, F, L, z0, z1, t, out)
+        ops += cops
+        if outer and t >= 0.04 and holes != 0:
+            zlo = max(z0, out_from if out_from is not None else z0)
+            dholes = _damage_wall_holes(D, F, L, z0, z1, t, ops, clip, zlo, out, holes)
+            ops += [hl['op'] for hl in dholes]
+        if outer and not clip:
+            if not hasattr(D, '_walls'):
+                D._walls = []
+            D._walls.append((F, L))
     us = sorted({0.0, L, *[max(0.0, min(L, o.u0)) for o in ops], *[max(0.0, min(L, o.u1)) for o in ops]})
     zset = {z0, z1, *[o.zb for o in ops], *[o.zt for o in ops]}
     for z in (out_from, in_from):
@@ -1391,7 +1566,7 @@ def wall(b, p0, p1, t, z0, z1, openings=(), out='bld_plaster_ochre', inn='bld_in
     for (i, j) in solid:
         for (di, dj) in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             o = op_at(i + di, j + dj)
-            if o is None:
+            if o is None or o.get('filled'):
                 continue
             rs = max(0.0, min(t, o.get('reveal', reveal if reveal is not None else o.get('frame_y', t / 2))))
             rmat_o = o.get('reveal_mat', out)
@@ -1410,10 +1585,13 @@ def wall(b, p0, p1, t, z0, z1, openings=(), out='bld_plaster_ochre', inn='bld_in
                     b.fpoly(o.get('sill_mat', m), F, [(a0, y0, c1), (a1, y0, c1), (a1, y1, c1), (a0, y1, c1)], (0, 0, 1))
     # ends and top
     if not clip:
-        if caps[0]:
-            b.fpoly(out, F, [(0, 0, z0), (0, t, z0), (0, t, z1), (0, 0, z1)], (-1, 0, 0))
-        if caps[1]:
-            b.fpoly(out, F, [(L, 0, z0), (L, t, z0), (L, t, z1), (L, 0, z1)], (1, 0, 0))
+        # a wall broken down at its end (collapse) has its end face only up to the break
+        za = min([o.zb for o in ops if o.get('collapse') and o.u0 <= EPS < o.u1] + [z1])
+        zc_ = min([o.zb for o in ops if o.get('collapse') and o.u0 < L - EPS <= o.u1] + [z1])
+        if caps[0] and za > z0 + EPS:
+            b.fpoly(out, F, [(0, 0, z0), (0, t, z0), (0, t, za), (0, 0, za)], (-1, 0, 0))
+        if caps[1] and zc_ > z0 + EPS:
+            b.fpoly(out, F, [(L, 0, z0), (L, t, z0), (L, t, zc_), (L, 0, zc_)], (1, 0, 0))
         if top:
             cuts = sorted((max(0.0, o.u0), min(L, o.u1)) for o in ops if o.zt >= z1 - EPS and o.zb < z1)
             u = 0.0
@@ -1423,19 +1601,48 @@ def wall(b, p0, p1, t, z0, z1, openings=(), out='bld_plaster_ochre', inn='bld_in
                 u = max(u, c1)
     elif top:
         outline = clipped([(0.0, z0), (L, z0), (L, z1), (0.0, z1)])
+        cutters = [(o.u0, o.u1) for o in ops if o.get('collapse')]
         for k, a in enumerate(outline):
             q = outline[(k + 1) % len(outline)]
             on = any(abs(aa * a[0] + bb * a[1] - c) < 1e-6 and abs(aa * q[0] + bb * q[1] - c) < 1e-6 for (aa, bb, c) in clip)
-            if on:
+            if not on:
+                continue
+            if not cutters:
                 b.fpoly(out, F, [(a[0], 0, a[1]), (q[0], 0, q[1]), (q[0], t, q[1]), (a[0], t, a[1])])
+                continue
+            # leave out the parts over a collapse
+            du = q[0] - a[0]
+            ts = [0.0, 1.0] + [(cu - a[0]) / du for (c0_, c1_) in cutters for cu in (c0_, c1_) if abs(du) > 1e-9 and 0 < (cu - a[0]) / du < 1]
+            ts = sorted(set(ts))
+            for t0_, t1_ in zip(ts, ts[1:]):
+                um = a[0] + du * (t0_ + t1_) / 2
+                if any(c0_ < um < c1_ for (c0_, c1_) in cutters):
+                    continue
+                pa_ = (a[0] + du * t0_, a[1] + (q[1] - a[1]) * t0_)
+                pq_ = (a[0] + du * t1_, a[1] + (q[1] - a[1]) * t1_)
+                b.fpoly(out, F, [(pa_[0], 0, pa_[1]), (pq_[0], 0, pq_[1]), (pq_[0], t, pq_[1]), (pa_[0], t, pa_[1])])
+    zlo_ = max(z0, out_from if out_from is not None else z0)
     if spalls and outer and out.startswith('bld_plaster'):
-        _spalls(b, F, L, max(z0, out_from if out_from is not None else z0), z1, ops, clip, spalls)
+        _spalls(b, F, L, zlo_, z1, ops, clip, spalls)
+    if D is not None:
+        for hl in dholes:
+            inner_ok = bool(inner and inn and (in_from is None or hl['R'][2] > in_from))
+            top_z = z1
+            if clip:
+                top_z = min([(c - a * hl['u']) / bb for (a, bb, c) in clip if bb > 1e-6] + [z1])
+            _damage_draw_hole(b, D, F, hl, t, out, inn, col if not clip else None, inner_ok, top_z)
+            D.add_spill('hole', F=F, u=hl['u'], z=hl['z'], w=hl['w'], h=hl['h'], t=t, wall=out)
+        if outer and out.startswith('bld_plaster'):
+            _pocks(b, D, F, L, zlo_, z1, ops, clip, dholes, D.p['pocks'], D.p['spalls'])
+            if dband:
+                _collapse_band(b, D, F, dband, zlo_, clip)
     # colliders (unclipped walls only; gables are covered by the roof bands)
     if col and not clip:
         for (i0, i1, j0, j1) in merge_rects(solid):
             b.col(col, F, us[i0], us[i1], 0.0, t, zs[j0], zs[j1])
     F.length = L
     F.t = t
+    F.z0, F.z1 = z0, z1
     return F
 
 
@@ -1473,12 +1680,17 @@ def lintel(b, F, u0, u1, zt, mat='bld_brick_red', h=0.25, ext=0.12, proud=0.012)
 
 def window(b, F, u0, u1, zb, zt, t, style='cross', fy=0.12, fd=0.075, frame='bld_window_frame', surround=None,
            head=None, shutters=None, sill='bld_roof_tin', inner_sill='bld_window_frame', double=False, cover_z=None,
-           transom=0.3, bars=1, col=True, mullion=True, glass=True, lintel_mat=None):
+           transom=0.3, bars=1, col=True, mullion=True, glass=True, lintel_mat=None, damage=None):
     """Fits a window into an opening of wall frame F (u0..u1, zb..zt). style: 'cross' (two casements and
     two transom lights - the typical Polish town window), 'casement2' (two casements), 'single', 'fixed'
     (one fixed pane, attics). surround: material of a plaster band around the opening (opaska);
     head: material of a small cornice above it; shutters: material of two opened shutter leaves;
-    double: inner second window (okno skrzynkowe). cover_z: storey floor level for a COVER_ point."""
+    double: inner second window (okno skrzynkowe). cover_z: storey floor level for a COVER_ point.
+    damage: a Damage - broken or missing panes (shards left in the putty), a sash blown open, shutter
+    leaves torn off, a soot plume above; nothing at all where the collapse took the wall."""
+    D = Damage.of(damage)
+    if D is not None and D.cuts(F, u0 - 0.1, u1 + 0.1, zb, zt + 0.15, y=t / 2):
+        return
     w = 0.062
     b.ring(frame, F, u0, u1, zb, zt, w, fy, fy + fd, wb=0.09)
     ix0, ix1, iz0, iz1 = u0 + w, u1 - w, zb + 0.09, zt - w
@@ -1503,28 +1715,59 @@ def window(b, F, u0, u1, zb, zt, t, style='cross', fy=0.12, fd=0.075, frame='bld
     else:
         lights.append((ix0, ix1, iz0, iz1, False))
     sw = 0.05
-    for (a0, a1, c0, c1, casement) in lights:
+    st = _window_state(D, style, len(lights)) if D is not None else None
+    ci = -1
+    for li, (a0, a1, c0, c1, casement) in enumerate(lights):
+        ls = st['lights'][li] if st else 'ok'
+        if casement and style != 'fixed':
+            ci += 1
         if (style == 'fixed' or not casement) and not glass:
             continue
         if style == 'fixed' or not casement:
-            b.fpoly(GLASS, F, [(a0, fy + 0.03, c0), (a1, fy + 0.03, c0), (a1, fy + 0.03, c1), (a0, fy + 0.03, c1)], (0, -1, 0))
+            if ls == 'ok':
+                b.fpoly(GLASS, F, [(a0, fy + 0.03, c0), (a1, fy + 0.03, c0), (a1, fy + 0.03, c1), (a0, fy + 0.03, c1)], (0, -1, 0))
+            elif ls == 'shards':
+                _shards(b, F, a0, a1, c0, c1, fy + 0.03, D.rng)
             continue
         s0, s1 = fy - 0.012, fy + 0.045
-        b.ring(frame, F, a0 + 0.004, a1 - 0.004, c0 + 0.004, c1 - 0.004, sw, s0, s1)
+        G, ox, oy = F, 0.0, 0.0
+        if st and st['open'] == ci:
+            # sash blown open on its hinges (outward)
+            if ci == 0:
+                G, ox, oy = F.sub(a0, s0, 0.0, -st['ang']), -a0, -s0
+            else:
+                G, ox, oy = F.sub(a1, s0, 0.0, st['ang']), -a1, -s0
+        b.ring(frame, G, a0 + 0.004 + ox, a1 - 0.004 + ox, c0 + 0.004, c1 - 0.004, sw, s0 + oy, s1 + oy)
         gx0, gx1, gz0, gz1 = a0 + 0.004 + sw, a1 - 0.004 - sw, c0 + 0.004 + sw, c1 - 0.004 - sw
+        zcs = []
         if casement and bars:
             for k in range(bars):
                 zc = gz0 + (gz1 - gz0) * (k + 1) / (bars + 1)
-                b.box(frame, F, gx0, gx1, s0 + 0.012, s1 - 0.012, zc - 0.014, zc + 0.014, skip='-x+x')
+                zcs.append(zc)
+                b.box(frame, G, gx0 + ox, gx1 + ox, s0 + 0.012 + oy, s1 - 0.012 + oy, zc - 0.014, zc + 0.014, skip='-x+x')
         gy = fy + 0.018
-        if glass:
+        if glass and st is None:
             b.fpoly(GLASS, F, [(gx0, gy, gz0), (gx1, gy, gz0), (gx1, gy, gz1), (gx0, gy, gz1)], (0, -1, 0))
+        elif glass:
+            # each small pane between the glazing bars on its own: intact, shattered or gone
+            edges_z = [gz0] + [z for zc in zcs for z in (zc - 0.014, zc + 0.014)] + [gz1]
+            for q in range(0, len(edges_z), 2):
+                pz0, pz1 = edges_z[q], edges_z[q + 1]
+                ps = ls if ls != 'shards' else ('shards' if D.rng.random() < 0.7 else 'gone')
+                if ps == 'ok':
+                    b.fpoly(GLASS, G, [(gx0 + ox, gy + oy, pz0), (gx1 + ox, gy + oy, pz0), (gx1 + ox, gy + oy, pz1), (gx0 + ox, gy + oy, pz1)], (0, -1, 0))
+                elif ps == 'shards':
+                    _shards(b, G, gx0 + ox, gx1 + ox, pz0, pz1, gy + oy, D.rng)
     if double:
         # inner window of a box window: frame, mullion and two glazed casements near the inner face
         y0 = t - 0.13
         b.ring(frame, F, u0, u1, zb, zt, 0.05, y0, y0 + 0.05, wb=0.09, front=False)
         b.box(frame, F, xm - 0.03, xm + 0.03, y0, y0 + 0.05, zb + 0.09, zt - 0.05, skip='-z+z-y')
         for (a0, a1) in ((u0 + 0.05, xm - 0.03), (xm + 0.03, u1 - 0.05)):
+            if st and st['broken'] and not st['inner']:
+                if D.rng.random() < 0.6:
+                    _shards(b, F, a0, a1, zb + 0.09, zt - 0.05, y0 + 0.025, D.rng)
+                continue
             b.fpoly(GLASS, F, [(a0, y0 + 0.025, zb + 0.09), (a1, y0 + 0.025, zb + 0.09), (a1, y0 + 0.025, zt - 0.05), (a0, y0 + 0.025, zt - 0.05)], (0, 1, 0))
     # outer sill (sheet metal) sloping outward, with a drip
     if sill:
@@ -1548,23 +1791,43 @@ def window(b, F, u0, u1, zb, zt, t, style='cross', fy=0.12, fd=0.075, frame='bld
     if shutters:
         lw = (u1 - u0) / 2 + 0.015
         yb = -0.03 if surround else 0.0
-        for (h0, h1) in ((u0 - lw - (0.15 if surround else 0.0), u0 - (0.15 if surround else 0.0)), (u1 + (0.15 if surround else 0.0), u1 + lw + (0.15 if surround else 0.0))):
+        for k_, (h0, h1) in enumerate(((u0 - lw - (0.15 if surround else 0.0), u0 - (0.15 if surround else 0.0)), (u1 + (0.15 if surround else 0.0), u1 + lw + (0.15 if surround else 0.0)))):
+            if st and not st['shutters'][k_]:
+                # torn off: lies on the ground below a ground-floor window
+                if zb < 1.6:
+                    pg = F.p((h0 + h1) / 2 + (D.rng.random() - 0.5) * 0.6, -0.6 - 0.8 * D.rng.random(), 0.0)
+                    D.add_spill('piece', what='leaf', x=pg.x, y=pg.y, yaw=F.yaw + (D.rng.random() - 0.5) * 1.5, w=h1 - h0,
+                                h=zt - zb, th=0.04, mat=shutters)
+                continue
             b.panel_grid(shutters, F, h0, h1, zb - 0.02, zt, yb - 0.04, yb, 1, [1.0, 1.25], 0.075, 0.09, inset=0.008, back=False)
     if lintel_mat:
         lintel(b, F, u0, u1, zt, lintel_mat)
-    if col and glass:
+    has_glass = glass and (st is None or any(x_ != 'gone' for x_ in st['lights']))
+    if col and has_glass:
         b.col('glass', F, u0, u1, fy, fy + fd, zb, zt)
+    if st and st['scorch'] and getattr(F, 'z1', None) is not None and zt < F.z1 - 0.35:
+        rng = D.rng
+        wd = (u1 - u0) + 0.5 + 0.4 * rng.random()
+        cu = (u0 + u1) / 2 + (rng.random() - 0.5) * 0.15
+        ztop = min(F.z1 - 0.06, zt + 1.1 + 0.9 * rng.random())
+        _soot(b, F, cu - wd / 2, cu + wd / 2, zt - 0.3, ztop, -0.03 if (surround or head) else -0.009, rng, notch=(u0, u1, zt))
     if cover_z is not None:
         b.cover(F, (u0 + u1) / 2, t + 0.55, cover_z)
 
 
 def door(b, F, u0, u1, zb, zt, t, leaves=1, fan=0.0, open_deg=92.0, fy=0.1, fd=0.1, frame='bld_window_frame',
          leaf='bld_door', glazed=False, panels=(2, [1.0, 1.6]), swing=1, handle='bld_iron', leaf_col=False,
-         marker=False, fan_bars=2, opens=None):
+         marker=False, fan_bars=2, opens=None, damage=None):
     """Door in an opening of wall frame F: frame (jambs and head), optional fanlight (fan = its height),
     one or two panelled leaves standing open by open_deg (swing=+1 into the building (+y), -1 out).
     glazed: upper panels glazed. marker: DOOR_ empty in the middle of the doorway (ground floor, outside
-    doors only). opens: per-leaf opening angles overriding open_deg."""
+    doors only). opens: per-leaf opening angles overriding open_deg. damage: a Damage - leaves blown off
+    (lying on the ground), glazing broken; nothing but the marker where the collapse took the wall."""
+    D = Damage.of(damage)
+    if D is not None and D.cuts(F, u0 - 0.1, u1 + 0.1, zb, zt + 0.15, y=t / 2):
+        if marker:
+            b.door_marker(F, (u0 + u1) / 2, t / 2, zb)
+        return
     w = 0.07
     b.ring(frame, F, u0, u1, zb, zt + 0.09, w, fy, fy + fd, wb=-0.09 + 1e-4, inner=False)
     b.box(frame, F, u0 + w, u1 - w, fy, fy + fd, zt - w, zt, skip='-x+x+z')
@@ -1575,7 +1838,10 @@ def door(b, F, u0, u1, zb, zt, t, leaves=1, fan=0.0, open_deg=92.0, fy=0.1, fd=0
         zd = ztop - fan
         b.box(frame, F, u0 + w, u1 - w, fy, fy + fd, zd - 0.07, zd, skip='-x+x')
         gy = fy + fd / 2
-        b.fpoly(GLASS, F, [(u0 + w, gy, zd), (u1 - w, gy, zd), (u1 - w, gy, ztop), (u0 + w, gy, ztop)], (0, -1, 0))
+        if D is None or D.rng.random() > D.p['glass']:
+            b.fpoly(GLASS, F, [(u0 + w, gy, zd), (u1 - w, gy, zd), (u1 - w, gy, ztop), (u0 + w, gy, ztop)], (0, -1, 0))
+        elif D.rng.random() < 0.6:
+            _shards(b, F, u0 + w, u1 - w, zd, ztop, gy, D.rng)
         for k in range(fan_bars):
             xb = u0 + w + (u1 - u0 - 2 * w) * (k + 1) / (fan_bars + 1)
             b.box(frame, F, xb - 0.018, xb + 0.018, gy - 0.02, gy + 0.02, zd, ztop, skip='-z+z')
@@ -1584,6 +1850,11 @@ def door(b, F, u0, u1, zb, zt, t, leaves=1, fan=0.0, open_deg=92.0, fy=0.1, fd=0
     th = 0.048
     hinge_y = fy + fd if swing > 0 else fy
     for k in range(leaves):
+        if D is not None and D.rng.random() < D.p['doors']:
+            # blown off its hinges: the leaf lies on the ground in front of the door
+            pg = F.p((u0 + u1) / 2 + (D.rng.random() - 0.5) * 0.8, -1.0 - 0.9 * D.rng.random(), 0.0)
+            D.add_spill('piece', what='leaf', x=pg.x, y=pg.y, yaw=F.yaw + (D.rng.random() - 0.5) * 1.2, w=lw, h=ztop - zb, th=0.048, mat=leaf)
+            continue
         ang = math.radians((opens[k] if opens else open_deg))
         if k == 0:
             hx = u0 + w + 0.002
@@ -1600,6 +1871,8 @@ def door(b, F, u0, u1, zb, zt, t, leaves=1, fan=0.0, open_deg=92.0, fy=0.1, fd=0
         fills = [['panel'] * cols for _ in range(nrows)]
         if glazed:
             fills[-1] = ['glass'] * cols
+            if D is not None and D.rng.random() < D.p['glass']:
+                fills[-1] = [None] * cols
         b.panel_grid(leaf, LF, x0, x1, zb + 0.005, ztop - 0.004, ys[0], ys[1], cols, rows, 0.11, 0.1, fills=fills)
         if handle:
             hxp = x1 - 0.07
@@ -1669,10 +1942,23 @@ def text(b, F, s, xc, zc, y, mat, size=0.3, width=None):
 
 
 def slab(b, x0, x1, y0, y1, z_top, thick, holes=(), top='bld_floor_boards', regions=(), bottom='bld_interior_plaster',
-         edge='bld_interior_plaster', col='wood', F=None):
+         edge='bld_interior_plaster', col='wood', F=None, damage=None):
     """Floor/ceiling slab over the rectangle (frame coords) with rectangular holes (stairwells).
-    regions: [((x0, x1, y0, y1), material)] for the top surface (first match wins, default `top`)."""
+    regions: [((x0, x1, y0, y1), material)] for the top surface (first match wins, default `top`).
+    damage: a Damage with a collapse - the slab is broken away where the collapse passes (colliders too),
+    with boards and joists sticking out and a section hanging down."""
     F = F or b.F
+    D = Damage.of(damage)
+    if D is not None and D.c and z_top > 0.3:
+        cx, cy = D.c['x'], D.c['y']
+        hit = False
+        for (qx, qy) in ((min(x1, max(x0, cx)), min(y1, max(y0, cy))), (x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+            p_ = F.p(qx, qy, z_top)
+            if D.z_break(p_.x, p_.y) < z_top + 0.25:
+                hit = True
+        if hit:
+            _damaged_slab(b, D, x0, x1, y0, y1, z_top, thick, holes, top, regions, bottom, edge, col, F)
+            return
     xs = sorted({x0, x1, *[h[0] for h in holes], *[h[1] for h in holes], *[r[0][0] for r in regions], *[r[0][1] for r in regions]})
     ys = sorted({y0, y1, *[h[2] for h in holes], *[h[3] for h in holes], *[r[0][2] for r in regions], *[r[0][3] for r in regions]})
     xs = [x for x in xs if x0 - EPS <= x <= x1 + EPS]
@@ -1835,7 +2121,10 @@ def roof(b, x0, x1, y0, y1, z_wall, kind='gable', pitch=42.0, overhang=0.45, ver
     falling to the front), 'flat' (deck behind parapet walls `parapet` m high). Builds slabs with thickness (tiles on top, boarded soffit under, fascia at the
     eaves), ridge and hip tiles, gutters and downpipes, roof colliders (stepped bands). Returns a dict
     with 'clip' (gable wall clip planes per side), 'z_ridge', 'top(x, y)' (roof surface height),
-    'wall_top' (eave wall height at the outer face)."""
+    'wall_top' (eave wall height at the outer face). damage: a Damage (or the old dict(seed, holes)) - holes
+    torn along the tile courses with battens and rafters showing (some broken), slipped and fallen tiles,
+    hanging gutters, broken downpipes, the collapsed corner cut away (colliders too)."""
+    DM = Damage.of(damage)
     if kind == 'flat':
         # tar-paper deck just above the top ceiling, hidden behind parapet walls (shell raises the
         # walls by `parapet`); falls to the back for drainage
@@ -1901,15 +2190,13 @@ def roof(b, x0, x1, y0, y1, z_wall, kind='gable', pitch=42.0, overhang=0.45, ver
                 za, zb = z_edge + h0, z_edge + h1
                 pts = [Vector((gx0, ya, za)), Vector((gx1, ya, za)), Vector((gx1, yb, zb)), Vector((gx0, yb, zb))]
                 flags = ['eave' if si == 0 else None, 'verge', ('eave' if kind == 'shed' else None), 'verge']
-                if damage:
-                    _damaged_slope(b, pts, cth[min(si, len(cth) - 1)], flags, damage, mat, under, fascia)
-                else:
+                if DM is None or not _damaged_slope(b, pts, cth[min(si, len(cth) - 1)], flags, DM, mat, under, fascia):
                     slab_poly(pts, cth[min(si, len(cth) - 1)], flags)
         # ridge tiles
         rm = ridge_mat or mat
         if kind != 'shed':
-            b.cyl(rm, (gx0 - 0.02, (y0 + y1) / 2, z_ridge - 0.02), (gx1 + 0.02, (y0 + y1) / 2, z_ridge - 0.02), 0.13, segs=6,
-                  arc=(-math.pi / 2 - 0.9, -math.pi / 2 + 0.9 + math.pi), caps=(False, False))
+            _cyl_trimmed(b, DM, rm, (gx0 - 0.02, (y0 + y1) / 2, z_ridge - 0.02), (gx1 + 0.02, (y0 + y1) / 2, z_ridge - 0.02), 0.13, segs=6,
+                         arc=(-math.pi / 2 - 0.9, -math.pi / 2 + 0.9 + math.pi), caps=(False, False))
             for xx in (gx0 - 0.02, gx1 + 0.02):
                 pass
     else:  # hip types: rings of trapezoids, flat deck if any
@@ -1937,17 +2224,18 @@ def roof(b, x0, x1, y0, y1, z_wall, kind='gable', pitch=42.0, overhang=0.45, ver
                 if len(clean) < 3:
                     continue
                 flags = ['eave' if si == 0 else None] + [None] * (len(clean) - 1)
-                slab_poly(clean, cth[min(si, len(cth) - 1)], flags)
+                if DM is None or not _damaged_slope(b, clean, cth[min(si, len(cth) - 1)], flags, DM, mat, under, fascia):
+                    slab_poly(clean, cth[min(si, len(cth) - 1)], flags)
             # hip tiles along the corner lines
             for k in range(4):
-                b.cyl(ridge_mat or mat, c0[k] + Vector((0, 0, -0.02)), c1[k] + Vector((0, 0, -0.02)), 0.11, segs=4,
-                      arc=(-math.pi / 2 - 0.9, -math.pi / 2 + 0.9 + math.pi), caps=(False, False))
+                _cyl_trimmed(b, DM, ridge_mat or mat, c0[k] + Vector((0, 0, -0.02)), c1[k] + Vector((0, 0, -0.02)), 0.11, segs=4,
+                             arc=(-math.pi / 2 - 0.9, -math.pi / 2 + 0.9 + math.pi), caps=(False, False))
         if (ex1 - ex0) != (ey1 - ey0):
             last = prof[-1][0]
             r0, r1 = Vector((ex0 + last, (ey0 + ey1) / 2, z_ridge)), Vector((ex1 - last, (ey0 + ey1) / 2, z_ridge))
             if (r1 - r0).length > 0.05:
-                b.cyl(ridge_mat or mat, r0 - Vector((0.05, 0, 0.02)), r1 + Vector((0.05, 0, -0.02)), 0.13, segs=6,
-                      arc=(-math.pi / 2 - 0.9, -math.pi / 2 + 0.9 + math.pi), caps=(False, False))
+                _cyl_trimmed(b, DM, ridge_mat or mat, r0 - Vector((0.05, 0, 0.02)), r1 + Vector((0.05, 0, -0.02)), 0.13, segs=6,
+                             arc=(-math.pi / 2 - 0.9, -math.pi / 2 + 0.9 + math.pi), caps=(False, False))
     # gutters along the eaves (half-round, hung in front of the fascia), downpipes
     if gutters:
         gr = 0.075
@@ -1962,6 +2250,9 @@ def roof(b, x0, x1, y0, y1, z_wall, kind='gable', pitch=42.0, overhang=0.45, ver
                      ((ex0 - gr, ey0 - gr), (ex0 - gr, ey1 + gr)), ((ex1 + gr, ey0 - gr), (ex1 + gr, ey1 + gr))]
         for (a, c) in eaves:
             pa, pc = Vector((a[0], a[1], zg)), Vector((c[0], c[1], zg))
+            if DM is not None:
+                _gutter_damaged(b, DM, gutters, pa, pc, gr)
+                continue
             b.cyl(gutters, pa, pc, gr, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False))
             b.cyl(gutters, pa, pc, gr - 0.006, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False), inside=True)
         for (px, py) in (downpipes or []):
@@ -1969,12 +2260,22 @@ def roof(b, x0, x1, y0, y1, z_wall, kind='gable', pitch=42.0, overhang=0.45, ver
             yw = (y0 if sy < 0 else y1) + sy * 0.1
             ye = (ey0 - gr) if sy < 0 else (ey1 + gr)
             zpt = z_wall - 0.75
+            zlow = 0.25
+            if DM is not None:
+                if DM.c and DM.z_break(px, yw) < z_wall + 0.5:
+                    DM.add_spill('piece', what='pipe', x=px + (DM.rng.random() - 0.5) * 2, y=yw + sy * (0.5 + DM.rng.random()), L=1.5 + 2 * DM.rng.random(), mat=gutters)
+                    continue
+                if DM.rng.random() < DM.p['gutters'] * 0.5:
+                    # torn off below a bracket: the lower length lies on the ground
+                    zlow = 1.2 + 1.4 * DM.rng.random()
+                    DM.add_spill('piece', what='pipe', x=px + (DM.rng.random() - 0.5) * 1.2, y=yw + sy * (0.4 + 0.8 * DM.rng.random()), L=zlow - 0.1, mat=gutters)
             b.cyl(gutters, (px, ye, zg - 0.03), (px, ye, zpt + 0.3), 0.05, segs=6, caps=(False, False))
             b.cyl(gutters, (px, ye, zpt + 0.3), (px, yw, zpt), 0.05, segs=6, caps=(False, False))
-            b.cyl(gutters, (px, yw, zpt), (px, yw, 0.25), 0.05, segs=6, caps=(False, False))
-            b.cyl(gutters, (px, yw, 0.25), (px, yw + sy * 0.22, 0.05), 0.05, segs=6, caps=(False, True))
+            b.cyl(gutters, (px, yw, zpt), (px, yw, zlow), 0.05, segs=6, caps=(False, zlow > 0.3))
+            if zlow <= 0.3:
+                b.cyl(gutters, (px, yw, 0.25), (px, yw + sy * 0.22, 0.05), 0.05, segs=6, caps=(False, True))
             for zz in (1.4, 4.2):
-                if zz < zpt - 0.2:
+                if zz < zpt - 0.2 and zz > zlow:
                     b.box('bld_iron', b.F, px - 0.06, px + 0.06, min(yw, yw - sy * 0.1) if sy > 0 else yw, max(yw, yw - sy * 0.1) if sy < 0 else yw, zz, zz + 0.025,
                           skip='-z' + ('+y' if sy < 0 else '-y'))
     # colliders: stepped bands filling the attic under the roof surface
@@ -1993,16 +2294,19 @@ def roof(b, x0, x1, y0, y1, z_wall, kind='gable', pitch=42.0, overhang=0.45, ver
         return prof[-1][0]
 
     if col:
+        cut = DM.collapse_rect() if (DM is not None and DM.c) else None
         z = z_wall
         while z < z_ridge - 0.05:
             zt = min(z_ridge, z + band)
             ins = max(overhang, inset_at((z + zt) / 2))
             if kind in ('gable', 'mansard'):
-                b.col(col, b.F, x0, x1, ey0 + ins, ey1 - ins, z, zt)
+                box = (x0, x1, ey0 + ins, ey1 - ins)
             elif kind == 'shed':
-                b.col(col, b.F, x0, x1, ey0 + ins, y1, z, zt)
+                box = (x0, x1, ey0 + ins, y1)
             else:
-                b.col(col, b.F, ex0 + ins, ex1 - ins, ey0 + ins, ey1 - ins, z, zt)
+                box = (ex0 + ins, ex1 - ins, ey0 + ins, ey1 - ins)
+            for (bx0, bx1, by0, by1) in (_box_minus(box, cut) if cut else [box]):
+                b.col(col, b.F, bx0, bx1, by0, by1, z, zt)
             z = zt
     # clip planes for the gable walls (side walls): wall u runs along y (left wall: from y1 to y0;
     # right wall: from y0 to y1). Keep z <= roof underside.
@@ -2033,44 +2337,6 @@ def roof(b, x0, x1, y0, y1, z_wall, kind='gable', pitch=42.0, overhang=0.45, ver
             clips[side] = planes
     return {'clip': clips, 'z_ridge': z_ridge, 'z_edge': z_edge, 'wall_top': z_plate - cth[0], 'top_at': top_at,
             'prof': prof, 'eave_y': (ey0, ey1)}
-
-
-def _damaged_slope(b, pts, vthick, flags, damage, mat, under, fascia):
-    """A roof slope with missing tiles/boards: the slope is split into a grid and some cells are left out;
-    rafters are visible across the holes."""
-    rng = _rng(damage.get('seed', 7))
-    p00, p10, p11, p01 = pts
-    nu, nv = 8, 6
-    holes = set()
-    for _ in range(damage.get('holes', 3)):
-        cu, cv = rng.integers(0, nu), rng.integers(0, nv)
-        for du in range(-1, 2):
-            for dv in range(-1, 2):
-                if rng.random() < 0.7:
-                    holes.add((cu + du, cv + dv))
-    for i in range(nu):
-        for j in range(nv):
-            if (i, j) in holes:
-                continue
-            a = p00.lerp(p10, i / nu).lerp(p01.lerp(p11, i / nu), j / nv)
-            c = p00.lerp(p10, (i + 1) / nu).lerp(p01.lerp(p11, (i + 1) / nu), j / nv)
-            d = p00.lerp(p10, (i + 1) / nu).lerp(p01.lerp(p11, (i + 1) / nu), (j + 1) / nv)
-            e = p00.lerp(p10, i / nu).lerp(p01.lerp(p11, i / nu), (j + 1) / nv)
-            q = [a, c, d, e]
-            n = _newell(q)
-            b.poly(mat, q, normal=n if n.z > 0 else -n)
-            qb = [p - Vector((0, 0, vthick)) for p in q]
-            b.poly(under, qb, normal=-n if n.z > 0 else n)
-    # rafters every 0.9 m
-    L = (p10 - p00).length
-    k = int(L / 0.9)
-    for r in range(k + 1):
-        t = r / max(1, k)
-        a = p00.lerp(p10, t) - Vector((0, 0, vthick * 0.6))
-        c = p01.lerp(p11, t) - Vector((0, 0, vthick * 0.6))
-        d = c - a
-        rot = d.to_track_quat('X', 'Z').to_matrix()
-        b.obox('bld_wood_planks', (a + c) / 2, (d.length, 0.08, 0.14), rot)
 
 
 def chimney(b, x, y, w, d, z_from, z_top, mat='bld_brick_red', top_mat='bld_brick_dark', cap='bld_concrete', col='brick'):
@@ -2128,36 +2394,10 @@ def balcony(b, F, x0, x1, depth, z, mat='bld_concrete', rail='bld_iron', bracket
 
 
 def rubble(b, cx, cy, r, h, seed=3, mats=('bld_brick_red', 'bld_plaster_ochre'), n=14, col='brick'):
-    """Pile of broken masonry (damaged variants): irregular chunks around (cx, cy), radius r, height h."""
-    rng = _rng(seed)
-    seg, rings = 9, 3
-    pts = []
-    for k in range(rings + 1):
-        f = 1 - k / rings
-        ring = []
-        for i in range(seg):
-            a = 2 * math.pi * (i + 0.5 * (k % 2)) / seg
-            rr = r * f * (0.75 + 0.5 * rng.random()) if k < rings else 0.0
-            zz = -0.3 if k == 0 else h * (1 - f ** 1.6) * (0.85 + 0.3 * rng.random())
-            ring.append(Vector((cx + math.cos(a) * rr, cy + math.sin(a) * rr, zz)))
-        pts.append(ring)
-    for k in range(rings):
-        for i in range(seg):
-            j = (i + 1) % seg
-            q = [pts[k][i], pts[k][j], pts[k + 1][j], pts[k + 1][i]] if k < rings - 1 else [pts[k][i], pts[k][j], pts[k + 1][0]]
-            m = mats[0] if (k + i) % 3 else mats[1 % len(mats)]
-            b.poly(m, q, normal=Vector((0, 0, 1)))
-    for i in range(n):
-        a, d = rng.random() * 2 * math.pi, r * (0.3 + 0.75 * rng.random())
-        x, y = cx + math.cos(a) * d, cy + math.sin(a) * d
-        s = 0.08 + 0.16 * rng.random()
-        zt = max(0.0, h * (1 - (d / r) ** 1.6))
-        rot = Vector((rng.random(), rng.random(), rng.random() + 0.5)).normalized().to_track_quat('Z', 'Y').to_matrix()
-        b.obox(mats[i % len(mats)], (x, y, zt), (s * 2.0, s, s * 0.7), rot)
-    if col:
-        for k in range(3):
-            f = (3 - k) / 3
-            b.col(col, b.F, cx - r * f * 0.8, cx + r * f * 0.8, cy - r * f * 0.8, cy + r * f * 0.8, -0.3, h * (k + 1) / 3 * 0.8)
+    """Pile of broken masonry: a rubble heap (see heap()) round (cx, cy), radius r, height h; mats[1] is the
+    plaster of the wall it came from."""
+    heap(b, cx, cy, r, r * 0.8, h, _rng(seed), wall=mats[1] if len(mats) > 1 else 'bld_plaster_grey', chunks=n + 6,
+         timber=1, tiles=2 if 'bld_roof_tiles' in mats else 0, col=col)
 
 
 # ---- furniture (each also cover) ----------------------------------------------------------------
@@ -2305,7 +2545,9 @@ def shell(b, spec):
     chimneys        [(x, y, w, d)]
     cover_upper     also COVER_ points at upper-floor windows (default False: the game's AI navigates in
                     2D only and would walk to the spot under the window on the ground floor)
-    damage          dict(seed, holes, roof, glass, rubble) - shell-damaged variant
+    damage          a Damage (see class Damage), or a dict of its options (level, seed, holes, ...; the old
+                    keys seed/holes/roof/glass/rubble still work) - battle-damaged variant: everything
+                    (walls, windows, doors, roof, floors, the collapsed corner, rubble) follows it
     gable           material of the gable triangles (default: the wall material)
     spalls          plaster spalls (geometry) per 10 m2 of plastered facade, e.g. 0.4
     Returns a dict with the levels, z_wall, the roof info and the wall frames per side."""
@@ -2320,10 +2562,24 @@ def shell(b, spec):
     inner_m = spec.get('inner', 'bld_interior_plaster')
     pl = spec.get('plinth', dict(mat='bld_stone_plinth', top=0.45, proj=0.04))
     rf = dict(spec.get('roof', {}))
-    dmg = spec.get('damage')
-    rng = _rng(dmg.get('seed', 5)) if dmg else None
-    if dmg and dmg.get('roof', 0):
-        rf['damage'] = dict(seed=dmg.get('seed', 5), holes=dmg['roof'])
+    D = Damage.of(spec.get('damage'))
+    if D is not None:
+        D.levels = levels[:len(spec['storeys'])]
+        if D.p['holes_total'] is not None:
+            D.p['holes'] = D.p['holes_total'] * 10.0 / (2 * (w + d))
+        corner = D.p['collapse']
+        if corner and D.c is None:
+            names = ('front_left', 'front_right', 'back_left', 'back_right')
+            if corner is True:
+                corner = names[int(D.rng.random() * 4)]
+            cx = x0 if 'left' in corner else x1
+            cy = y0 if 'front' in corner else y1
+            nst = len(spec['storeys'])
+            zc = (levels[-2] + 0.45 + 0.5 * D.rng.random()) if nst >= 2 else (1.0 + 0.5 * D.rng.random())
+            D.set_collapse(cx, cy, zc, z_wall + 0.4, max(2.4, min(4.4, min(w, d) * (0.42 + 0.08 * D.rng.random()))),
+                           floor=levels[-2] if nst >= 2 else 0.0, inner=(x0 + t, x1 - t, y0 + t, y1 - t),
+                           out=((1 if cx > 0 else -1) * 0.7071, (1 if cy > 0 else -1) * 0.7071), wall=spec.get('wall', 'bld_plaster_ochre'))
+        rf['damage'] = D
     kind = rf.get('kind', 'gable')
     proj = spec.get('cornice', {}).get('proj', 0.3) if spec.get('cornice') else 0.12
     rf.setdefault('proj', proj)
@@ -2353,13 +2609,9 @@ def shell(b, spec):
             kw.setdefault('frame_y', o.get('fy', 0.12 if o['kind'] == 'window' else 0.1))
             if o['kind'] in ('door', 'gate'):
                 kw.setdefault('sill_mat', pl['mat'])
-            if dmg and o['kind'] == 'window' and rng.random() < dmg.get('glass', 0.0):
-                kw['glass'] = False
             op = Opening(o['kind'], u0, u1, zb, zt, **kw)
             op.level = lvl
             ops.append(op)
-        if dmg:
-            ops += _shell_holes(rng, ops, abs((p1[0] - p0[0]) + (p1[1] - p0[1])), levels, dmg.get('holes', 0) / 4.0)
         long_side = side in ('front', 'back')
         caps = (True, True) if long_side else (False, False)
         surf = SURFACE.get(wall_m, 'brick')
@@ -2370,12 +2622,12 @@ def shell(b, spec):
             low = [o for o in ops if o.zb < z_wall]
             high = [o for o in ops if o.zb >= z_wall]
             Fw = wall(b, p0, p1, t, -0.6, z_wall, low, out=wall_m, inn=inner_m, caps=caps, top=False,
-                      out_from=pl['top'] if pl else None, in_from=0.0, col=surf, spalls=spec.get('spalls', 0.0))
+                      out_from=pl['top'] if pl else None, in_from=0.0, col=surf, spalls=spec.get('spalls', 0.0), damage=D)
             wall(b, p0, p1, t, z_wall, R['z_ridge'], high, out=spec.get('gable', wall_m), inn=inner_m, caps=caps,
-                 clip=R['clip'].get(side, ()), col=None, spalls=spec.get('spalls', 0.0))
+                 clip=R['clip'].get(side, ()), col=None, spalls=spec.get('spalls', 0.0), damage=D)
         else:
             Fw = wall(b, p0, p1, t, -0.6, eave_top, ops, out=wall_m, inn=inner_m, caps=caps,
-                      out_from=pl['top'] if pl else None, in_from=0.0, col=surf, spalls=spec.get('spalls', 0.0))
+                      out_from=pl['top'] if pl else None, in_from=0.0, col=surf, spalls=spec.get('spalls', 0.0), damage=D)
         frames[side] = Fw
         # plinth band
         if pl:
@@ -2400,24 +2652,28 @@ def shell(b, spec):
                    surround=kw.get('surround'), head=kw.get('head'), shutters=kw.get('shutters'),
                    double=kw.get('double', False),
                    cover_z=o.level if kw.get('cover', True) and (o.level == 0.0 or spec.get('cover_upper')) else None,
-                   bars=kw.get('bars', 1), transom=kw.get('transom', 0.3), lintel_mat=kw.get('lintel'))
+                   bars=kw.get('bars', 1), transom=kw.get('transom', 0.3), lintel_mat=kw.get('lintel'), damage=D)
         elif o.kind in ('door', 'gate'):
             door(b, Fw, o.u0, o.u1, o.zb, o.zt, t, leaves=kw.get('leaves', 2 if o.kind == 'gate' else 1), fan=kw.get('fan', 0.0),
                  open_deg=kw.get('open', 92.0), glazed=kw.get('glazed', False), panels=kw.get('panels', (2, [1.0, 1.6])),
-                 marker=(o.level == 0.0), fy=kw.get('frame_y', 0.1), opens=kw.get('opens'))
-            if kw.get('lintel'):
+                 marker=(o.level == 0.0), fy=kw.get('frame_y', 0.1), opens=kw.get('opens'), damage=D)
+            if kw.get('lintel') and not (D is not None and D.cuts(Fw, o.u0 - 0.2, o.u1 + 0.2, o.zt, o.zt + 0.3, y=t / 2)):
                 lintel(b, Fw, o.u0, o.u1, o.zt, kw['lintel'])
         elif o.kind == 'shop':
-            shop_window(b, Fw, o.u0, o.u1, o.zb, o.zt, t, cover_z=o.level, **{k: v for k, v in kw.items() if k in ('mullions', 'fy')})
+            shop_window(b, Fw, o.u0, o.u1, o.zb, o.zt, t, cover_z=o.level, damage=D, **{k: v for k, v in kw.items() if k in ('mullions', 'fy')})
     if wall_m == 'bld_wood_logs':
-        log_corners(b, x0, x1, y0, y1, pl['top'] if pl else 0.0, z_wall, t)
+        log_corners(b, x0, x1, y0, y1, pl['top'] if pl else 0.0, z_wall, t, damage=D)
     # --- string courses, quoins, cornice --------------------------------------------------------
     path_ccw = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
     st = spec.get('string')
     if st:
         for li in st.get('levels', [1]):
             z = levels[li] - 0.1
-            sweep(b, st['mat'], path_ccw, z, st.get('profile', STRING), closed=True)
+            if D is not None and D.c:
+                for sub in D.trim_path(path_ccw, z + 0.16, closed=True):
+                    sweep(b, st['mat'], sub, z, st.get('profile', STRING))
+            else:
+                sweep(b, st['mat'], path_ccw, z, st.get('profile', STRING), closed=True)
             b.col('brick', b.F, x0 - 0.05, x1 + 0.05, y0 - 0.05, y0, z, z + 0.16)
     q = spec.get('quoins')
     if q:
@@ -2425,17 +2681,28 @@ def shell(b, spec):
         for (cx, sx) in ((x0, 1), (x1, -1)):
             for (cy, sy) in ((y0, 1), (y1, -1)):
                 zlo = pl['top'] if pl else 0.0
-                b.box(q, b.F, min(cx, cx + sx * qw), max(cx, cx + sx * qw), cy - (qd if sy > 0 else 0) - (0 if sy > 0 else -qd) * 0, cy + (qd if sy < 0 else 0), zlo, z_wall - 0.4, skip='-z+z' + ('+y' if sy > 0 else '-y'))
-                b.box(q, b.F, cx - (qd if sx > 0 else 0), cx + (qd if sx < 0 else 0), min(cy, cy + sy * qw), max(cy, cy + sy * qw), zlo, z_wall - 0.4, skip='-z+z' + ('+x' if sx > 0 else '-x'))
+                zq = z_wall - 0.4
+                if D is not None and D.c:
+                    zq = min(zq, D.z_break(cx, cy) - 0.1)
+                    if zq < zlo + 0.2:
+                        continue
+                b.box(q, b.F, min(cx, cx + sx * qw), max(cx, cx + sx * qw), cy - (qd if sy > 0 else 0) - (0 if sy > 0 else -qd) * 0, cy + (qd if sy < 0 else 0), zlo, zq, skip=('-z+z' if zq >= z_wall - 0.4 else '-z') + ('+y' if sy > 0 else '-y'))
+                b.box(q, b.F, cx - (qd if sx > 0 else 0), cx + (qd if sx < 0 else 0), min(cy, cy + sy * qw), max(cy, cy + sy * qw), zlo, zq, skip=('-z+z' if zq >= z_wall - 0.4 else '-z') + ('+x' if sx > 0 else '-x'))
     cn = spec.get('cornice')
     if cn:
         prof = cn.get('profile', CORNICE)
         hgt = prof[-1][1]
         ret = cn.get('return', 0.45)
         if kind in ('gable', 'mansard', 'shed'):
-            sweep(b, cn['mat'], [(x0, y0 + ret), (x0, y0), (x1, y0), (x1, y0 + ret)], z_wall - hgt, prof)
+            paths = [[(x0, y0 + ret), (x0, y0), (x1, y0), (x1, y0 + ret)]]
             if kind != 'shed':
-                sweep(b, cn['mat'], [(x1, y1 - ret), (x1, y1), (x0, y1), (x0, y1 - ret)], z_wall - hgt, prof)
+                paths.append([(x1, y1 - ret), (x1, y1), (x0, y1), (x0, y1 - ret)])
+            for pth in paths:
+                for sub in (D.trim_path(pth, z_wall) if (D is not None and D.c) else [pth]):
+                    sweep(b, cn['mat'], sub, z_wall - hgt, prof)
+        elif D is not None and D.c:
+            for sub in D.trim_path(path_ccw, z_wall, closed=True):
+                sweep(b, cn['mat'], sub, z_wall - hgt, prof)
         else:
             sweep(b, cn['mat'], path_ccw, z_wall - hgt, prof, closed=True)
     # --- floors ---------------------------------------------------------------------------------
@@ -2447,26 +2714,23 @@ def shell(b, spec):
         if li >= len(levels):
             break
         slab(b, ix0, ix1, iy0, iy1, levels[li], slab_t, holes=fl.get('holes', ()), top=fl.get('top', 'bld_floor_boards'),
-             regions=fl.get('regions', ()), bottom=inner_m, edge=fl.get('edge', 'bld_wood_paint'))
+             regions=fl.get('regions', ()), bottom=inner_m, edge=fl.get('edge', 'bld_wood_paint'), damage=D)
     # attic floor (ceiling of the top storey)
-    slab(b, ix0, ix1, iy0, iy1, z_wall, slab_t, top=None if kind == 'flat' else 'bld_wood_planks', bottom=inner_m, col='wood')
+    slab(b, ix0, ix1, iy0, iy1, z_wall, slab_t, top=None if kind == 'flat' else 'bld_wood_planks', bottom=inner_m, col='wood', damage=D)
     if kind == 'flat':
         zc = eave_top
         cm = spec.get('coping', 'bld_concrete')
         for (a0, a1, c0, c1) in ((x0 - 0.04, x1 + 0.04, y0 - 0.04, y0 + t + 0.03), (x0 - 0.04, x1 + 0.04, y1 - t - 0.03, y1 + 0.04),
                                  (x0 - 0.04, x0 + t + 0.03, y0 + t + 0.03, y1 - t - 0.03), (x1 - t - 0.03, x1 + 0.04, y0 + t + 0.03, y1 - t - 0.03)):
             b.box(cm, b.F, a0, a1, c0, c1, zc, zc + 0.07)
-    if dmg:
-        for k in range(dmg.get('rubble', 0)):
-            side = ('front', 'back', 'left', 'right')[int(rng.random() * 4)]
-            Fw = frames[side]
-            pt = Fw.p(0.8 + rng.random() * (Fw.length - 1.6), -1.0 - rng.random() * 0.8, 0.0)
-            rubble(b, pt.x, pt.y, 1.0 + rng.random() * 0.8, 0.5 + rng.random() * 0.5, seed=int(rng.random() * 1000),
-                   mats=('bld_brick_red', wall_m, 'bld_roof_tiles'))
     for (cx, cy, cw, cd) in spec.get('chimneys', []):
+        if D is not None and D.c and D.roof_gone(cx, cy):
+            continue
         zr = R['top_at'](min(cy - R['eave_y'][0], R['eave_y'][1] - cy)) if kind != 'hip' else R['z_ridge']
         chimney(b, cx, cy, cw, cd, zr - 0.6, max(R['z_ridge'] + 0.6, zr + 0.9))
-    return {'levels': levels, 'z_wall': z_wall, 'roof': R, 'frames': frames, 'inner': (ix0, ix1, iy0, iy1)}
+    if D is not None:
+        D.finish(b)
+    return {'levels': levels, 'z_wall': z_wall, 'roof': R, 'frames': frames, 'inner': (ix0, ix1, iy0, iy1), 'damage': D}
 
 
 def portico(b, F, x0, x1, depth, h, n=4, mat='bld_plaster_white', roof_mat='bld_roof_tiles', pitch=28.0, steps_n=3,
@@ -2510,9 +2774,10 @@ def portico(b, F, x0, x1, depth, h, n=4, mat='bld_plaster_white', roof_mat='bld_
     b.col('wood', F, x0 - 0.1, x1 + 0.1, -depth - 0.1, 0.0, h, zb + hp * 0.5)
 
 
-def log_corners(b, x0, x1, y0, y1, z0, z1, t, log=0.2, stick=0.28, mat='bld_wood_logs'):
+def log_corners(b, x0, x1, y0, y1, z0, z1, t, log=0.2, stick=0.28, mat='bld_wood_logs', damage=None):
     """Corner joints of a log house (wegly): the logs of the two walls cross alternately and their ends
-    stick out past the corner, one course per `log` of height."""
+    stick out past the corner, one course per `log` of height. damage: a Damage (no logs above a collapse)."""
+    D = Damage.of(damage)
     k = 0
     z = z0
     while z < z1 - 0.05:
@@ -2525,35 +2790,19 @@ def log_corners(b, x0, x1, y0, y1, z0, z1, t, log=0.2, stick=0.28, mat='bld_wood
                 else:            # log of the side wall (along y)
                     xa, xb = (cx, cx + t) if sx < 0 else (cx - t, cx)
                     ya, yb = (cy - stick, cy) if sy < 0 else (cy, cy + stick)
+                if D is not None and D.z_break(cx, cy) < zt:
+                    continue
                 b.box(mat, b.F, xa - 0.01, xb + 0.01, ya - 0.01, yb + 0.01, z + 0.012, zt - 0.012)
         z = zt
         k += 1
 
 
-def _shell_holes(rng, ops, L, levels, n):
-    """Ragged shell holes for damaged variants: each a union of 2-4 overlapping rectangles (a stepped
-    outline like broken brickwork), placed in solid wall between the existing openings."""
-    out = []
-    tries = 0
-    want = int(n) + (1 if rng.random() < n - int(n) else 0)
-    while len(out) < want and tries < 60:
-        tries += 1
-        cu = 0.8 + rng.random() * max(0.1, L - 1.6)
-        lv = levels[int(rng.random() * (len(levels) - 1))]
-        cz = lv + 0.6 + rng.random() * 1.8
-        w0, h0 = 0.6 + rng.random() * 0.9, 0.5 + rng.random() * 0.8
-        if any(o.u0 - 0.35 < cu + w0 / 2 and cu - w0 / 2 < o.u1 + 0.35 and o.zb - 0.35 < cz + h0 / 2 and cz - h0 / 2 < o.zt + 0.35 for o in ops):
-            continue
-        for k in range(2 + int(rng.random() * 3)):
-            ww, hh = w0 * (0.5 + 0.5 * rng.random()), h0 * (0.5 + 0.5 * rng.random())
-            du, dz = (rng.random() - 0.5) * w0 * 0.6, (rng.random() - 0.5) * h0 * 0.6
-            out.append(Opening('hole', cu + du - ww / 2, cu + du + ww / 2, cz + dz - hh / 2, cz + dz + hh / 2,
-                               reveal_mat='bld_brick_red', reveal_mat_in='bld_brick_red', frame_y=0.02, sill_mat='bld_brick_red'))
-    return out
-
-
-def shop_window(b, F, u0, u1, zb, zt, t, fy=0.08, mullions=2, frame='bld_wood_paint', cover_z=0.0):
-    """Shop display window: frame, mullions, a transom with small upper lights, glass, wooden sill board."""
+def shop_window(b, F, u0, u1, zb, zt, t, fy=0.08, mullions=2, frame='bld_wood_paint', cover_z=0.0, damage=None):
+    """Shop display window: frame, mullions, a transom with small upper lights, glass, wooden sill board.
+    damage: a Damage - the plate glass shattered (shards left in the frame) or gone."""
+    D = Damage.of(damage)
+    if D is not None and D.cuts(F, u0 - 0.1, u1 + 0.1, zb, zt + 0.15, y=t / 2):
+        return
     fd, w = 0.1, 0.07
     b.ring(frame, F, u0, u1, zb, zt, w, fy, fy + fd, wb=0.08)
     ix0, ix1, iz0, iz1 = u0 + w, u1 - w, zb + 0.08, zt - w
@@ -2565,10 +2814,27 @@ def shop_window(b, F, u0, u1, zb, zt, t, fy=0.08, mullions=2, frame='bld_wood_pa
         b.box(frame, F, x - 0.03, x + 0.03, fy, fy + fd, iz0, ztr - 0.035, skip='-z+z')
         b.box(frame, F, x - 0.03, x + 0.03, fy, fy + fd, ztr + 0.035, iz1, skip='-z+z')
     gy = fy + 0.03
-    b.fpoly(GLASS, F, [(ix0, gy, iz0), (ix1, gy, iz0), (ix1, gy, ztr - 0.035), (ix0, gy, ztr - 0.035)], (0, -1, 0))
-    b.fpoly(GLASS, F, [(ix0, gy, ztr + 0.035), (ix1, gy, ztr + 0.035), (ix1, gy, iz1), (ix0, gy, iz1)], (0, -1, 0))
+    left = 0
+    if D is None:
+        b.fpoly(GLASS, F, [(ix0, gy, iz0), (ix1, gy, iz0), (ix1, gy, ztr - 0.035), (ix0, gy, ztr - 0.035)], (0, -1, 0))
+        b.fpoly(GLASS, F, [(ix0, gy, ztr + 0.035), (ix1, gy, ztr + 0.035), (ix1, gy, iz1), (ix0, gy, iz1)], (0, -1, 0))
+        left = 2
+    else:
+        broken = D.rng.random() < D.p['glass']
+        cuts_ = [ix0] + xs + [ix1]
+        for (pz0, pz1) in ((iz0, ztr - 0.035), (ztr + 0.035, iz1)):
+            for a0, a1 in zip(cuts_, cuts_[1:]):
+                a0_, a1_ = a0 + (0.03 if a0 != ix0 else 0.0), a1 - (0.03 if a1 != ix1 else 0.0)
+                r = D.rng.random()
+                if not broken or r > 0.85:
+                    b.fpoly(GLASS, F, [(a0_, gy, pz0), (a1_, gy, pz0), (a1_, gy, pz1), (a0_, gy, pz1)], (0, -1, 0))
+                    left += 1
+                elif r > 0.35:
+                    _shards(b, F, a0_, a1_, pz0, pz1, gy, D.rng)
+                    left += 1
     b.box(frame, F, u0 - 0.02, u1 + 0.02, fy + fd, t + 0.05, zb + 0.04, zb + 0.08, skip='-y')
-    b.col('glass', F, u0, u1, fy, fy + fd, zb, zt)
+    if left:
+        b.col('glass', F, u0, u1, fy, fy + fd, zb, zt)
     if cover_z is not None:
         b.cover(F, (u0 + u1) / 2, t + 0.7, cover_z)
 
@@ -2614,6 +2880,1453 @@ def interior_door(b, Fw, uc, wd=0.9, hd=2.05, z0=0.0, open_deg=90.0, swing=1, t=
 
 
 # ================================================================================================
+# 5b. Battle damage (September 1939): shell holes, scorch, broken glass, broken roofs, collapse, rubble
+# ================================================================================================
+DAMAGE_LEVELS = {'light': 0.35, 'medium': 0.65, 'heavy': 1.0}
+COURSE = 0.0769          # brick course (bld_brick_red texture: Flemish bond, 2 m period)
+INF = float('inf')
+
+
+class Damage:
+    """Battle damage of one building (shelling and bombing of September 1939). One object is shared by
+    every wall, window, door, roof and slab of the building, so the damage is consistent (the same seed
+    always gives the same building) and the ground debris (rubble under the holes, tiles under the eaves,
+    the heap of a collapsed corner) is placed at the end by finish().
+
+        D = B.Damage('heavy', seed=4)                 # or 'light' / 'medium' / 0.0..1.0, plus overrides
+        shell(b, dict(spec, damage=D))                # everything automatic (finish() included)
+      or, for buildings made of single elements:
+        D.set_collapse(x, y, z0, z1, r)               # optional: collapsed upper corner (before building)
+        D.levels = [0.0, 3.45, 6.75]                  # optional: floor levels, for rubble spills inside
+        B.roof(b, ..., damage=D); B.wall(b, ..., damage=D); B.window(b, ..., damage=D); B.door(...,
+        damage=D); B.slab(b, ..., damage=D); B.shop_window(..., damage=D)
+        ... interior: skip furniture where D.in_collapse(x, y, z) ...
+        D.finish(b)                                   # ground debris and heaps (with colliders)
+
+    Options (defaults follow the level; light 0.35, medium 0.65, heavy 1.0):
+      holes       shell holes per 10 m of wall (light 0.3, heavy 1.2); wall(..., holes=n | [(u, z, w, h)])
+                  overrides per wall. Holes in masonry have a stepped outline along the brick courses,
+                  plaster knocked off round them (brick behind), larger scabbing inside, loose bricks on
+                  the ledge; in timber walls a splintered outline with a charred ring.
+      hole_size   size factor of the shell holes (light 0.9, heavy 1.25; 1.0 = about 0.75 x 0.65 m)
+      roof        roof holes per 40 m2 of slope (light 0.55, heavy 2.25): missing tiles along the courses,
+                  exposed battens and rafters (some broken and sagging), slipped tiles in the holes, tiles
+                  fallen to the ground below the eaves
+      roof_size   size factor of the roof holes (light 0.95, heavy 1.45; 1.0 = about 1.6 x 1.3 m)
+      glass       chance that a window is broken: panes missing or shattered (shards left in the frames),
+                  sashes blown open, shutter leaves torn off (light 0.5, heavy 0.97)
+      scorch      chance of a soot plume above a broken window (and around a shell hole)
+      spalls      extra patches of fallen plaster per 10 m2 of plastered wall
+      pocks       shrapnel and bullet scars per 10 m2 of plastered wall (plus a cluster round each hole)
+      gutters     chance that a gutter run hangs down or has fallen, or a downpipe is broken
+      rafters     chance that a rafter crossing a roof hole is broken
+      doors       chance that an outer door leaf has been blown off (it lies on the ground)
+      rubble      extra rubble heaps along the walls (besides those under holes and the collapse)
+      tiles       factor for the fallen tiles under the eaves (0 = none)
+      collapse    True: shell() collapses one upper corner (heavy default); a corner name 'front_left',
+                  'front_right', 'back_left', 'back_right'; or False. Single-element buildings call
+                  set_collapse() instead.
+      detail      factor for the number of loose pieces (triangle budget), default 1.0
+      inside      rubble spills on the floors inside below the holes (needs D.levels), default True
+
+    Colliders follow the damage: shell holes are open in the middle (shoot or climb through), the frame
+    round them stays solid; broken wall tops are stepped; collapsed floors and roof bands are cut away;
+    rubble heaps are solid stepped boxes (cover). Helpers: in_collapse(x, y, z), z_break(x, y)."""
+
+    def __init__(self, level='heavy', seed=5, **kw):
+        lv = DAMAGE_LEVELS[level] if isinstance(level, str) else float(level)
+        lv = max(0.0, min(1.0, lv))
+        self.level = lv
+        self.seed = seed
+        self.rng = _rng(seed * 7919 + 13)
+        p = dict(
+            holes=max(0.0, -0.2 + 1.4 * lv), hole_size=0.75 + 0.5 * lv, holes_total=None,
+            roof=max(0.0, -0.35 + 2.6 * lv), roof_size=0.65 + 0.8 * lv,
+            glass=min(0.97, 0.25 + 0.72 * lv), scorch=0.05 + 0.45 * lv,
+            spalls=0.1 + 0.5 * lv, pocks=0.3 + 1.2 * lv, gutters=0.2 + 0.6 * lv, rafters=0.25 + 0.45 * lv,
+            doors=0.15 * lv, rubble=0, tiles=1.0, collapse=lv >= 0.85, detail=1.0, inside=True,
+        )
+        for k, v in kw.items():
+            if k not in p:
+                raise KeyError(f'Damage: unknown option {k!r}')
+            p[k] = v
+        self.p = p
+        self.c = None
+        self.levels = None
+        self.spills = []
+        self.finished = False
+
+    @staticmethod
+    def of(d):
+        """Damage from a Damage, a dict (new options, or the old shell keys seed/holes/roof/glass/rubble)
+        or None."""
+        if d is None or d is False:
+            return None
+        if isinstance(d, Damage):
+            return d
+        d = dict(d)
+        seed = d.pop('seed', 5)
+        if 'level' in d:
+            lv = d.pop('level')
+        else:
+            lv = 'heavy' if (d.get('holes', 0) >= 3 or d.get('roof', 0) >= 3) else 'light'
+        if 'holes' in d and isinstance(d['holes'], int) and 'level' not in d and d['holes'] >= 2:
+            d['holes_total'] = d.pop('holes')     # old shell key: holes over the whole building
+        if 'roof' in d and isinstance(d['roof'], int):
+            d['roof'] = d['roof'] * 0.7            # old key: holes per slope -> per 40 m2
+        return Damage(lv, seed, **d)
+
+    # ---- collapse region ------------------------------------------------------------------------
+    def set_collapse(self, x, y, z0, z1, r=3.5, floor=None, inner=None, out=None, wall='bld_plaster_ochre', heap=True):
+        """Collapsed upper part round the plan point (x, y), usually a corner of the footprint: walls are
+        broken down to z0 at that point, the break rises to z1 (their top) at distance r (ragged); the
+        roof, ceilings and floors above the break are gone within r. finish() piles the fallen masonry
+        outside (toward `out`, default away from the building centre); with floor (level of the floor under
+        the break) and inner (x0, x1, y0, y1: the inside faces of the outer walls) also a heap inside in
+        that corner. wall: plaster material of the facade (chunks in the heaps)."""
+        rng = self.rng
+        if out is None:
+            ln = math.hypot(x, y) or 1.0
+            out = (x / ln, y / ln)
+        self.c = dict(x=x, y=y, z0=z0, z1=z1, r=r, ph=[float(rng.random() * 6.283) for _ in range(4)], floor=floor,
+                      inner=inner, out=out, wall=wall, heap=heap)
+
+    def _r_at(self, x, y):
+        c = self.c
+        a = math.atan2(y - c['y'], x - c['x'])
+        w = 1 + 0.1 * math.sin(2 * a + c['ph'][0]) + 0.07 * math.sin(3 * a + c['ph'][1]) + 0.05 * math.sin(5 * a + c['ph'][2])
+        return c['r'] * w
+
+    def z_break(self, x, y):
+        """Height above which everything is gone at plan point (x, y) (inf outside the collapse)."""
+        c = self.c
+        if not c:
+            return INF
+        d = math.hypot(x - c['x'], y - c['y'])
+        rr = self._r_at(x, y)
+        if d >= rr:
+            return INF
+        s = d / rr
+        return c['z0'] + (c['z1'] - c['z0']) * s ** 1.5 + 0.12 * math.sin(d * 7.3 + c['ph'][3])
+
+    def roof_gone(self, x, y):
+        c = self.c
+        if not c:
+            return False
+        return math.hypot(x - c['x'], y - c['y']) < self._r_at(x, y) * 1.06
+
+    def in_collapse(self, x, y, z):
+        """True if the point (x, y, z) of the building frame lies in the collapsed part (skip furniture,
+        fittings and props there)."""
+        return z > self.z_break(x, y) - 0.05
+
+    def cuts(self, F, u0, u1, zb, zt, y=0.2):
+        """True if the collapse removes any part of the wall rectangle u0..u1, zb..zt of wall frame F."""
+        if not self.c:
+            return False
+        for k in range(7):
+            u = u0 + (u1 - u0) * k / 6
+            p = F.p(u, y, 0.0)
+            if self.z_break(p.x, p.y) < zt + 0.05:
+                return True
+        return False
+
+    def collapse_rect(self, shrink=0.72):
+        """Axis-aligned plan square well inside the collapsed area (colliders are removed there)."""
+        c = self.c
+        a = c['r'] * shrink * 0.8
+        return (c['x'] - a, c['x'] + a, c['y'] - a, c['y'] + a)
+
+    def trim_path(self, path, z, closed=False):
+        """Splits a plan polyline (cornice, string course, gutter) into the pieces that survive at height z."""
+        if not self.c:
+            return [list(path)]
+        pts = list(path) + ([path[0]] if closed else [])
+        out, cur = [], []
+        for a, c in zip(pts, pts[1:]):
+            L = math.hypot(c[0] - a[0], c[1] - a[1])
+            k = max(1, int(L / 0.25))
+            for i in range(k + (1 if (a, c) == (pts[-2], pts[-1]) else 0)):
+                t = i / k
+                p = (a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t)
+                if self.z_break(p[0], p[1]) > z + 0.1:
+                    cur.append(p)
+                else:
+                    if len(cur) >= 2:
+                        out.append(cur)
+                    cur = []
+        if len(cur) >= 2:
+            out.append(cur)
+        # drop the intermediate sample points on straight runs (keep the corners)
+        clean = []
+        for seg in out:
+            s2 = [seg[0]]
+            for i in range(1, len(seg) - 1):
+                a, p, c = s2[-1], seg[i], seg[i + 1]
+                if abs((p[0] - a[0]) * (c[1] - p[1]) - (p[1] - a[1]) * (c[0] - p[0])) > 1e-6:
+                    s2.append(p)
+            s2.append(seg[-1])
+            clean.append(s2)
+        return clean
+
+    def _count(self, x):
+        """Stochastic rounding of an expected count."""
+        n = int(x)
+        return n + (1 if self.rng.random() < x - n else 0)
+
+    def add_spill(self, kind, **kw):
+        self.spills.append((kind, kw))
+
+    def finish(self, b):
+        """Places the ground debris collected while building (rubble under the holes, tiles under the eaves,
+        fallen gutters and shutters, the heap of a collapsed corner) with their colliders. Call once, after
+        all walls and roofs (shell() does it)."""
+        if self.finished:
+            return
+        self.finished = True
+        _damage_finish(self, b)
+
+
+def _wall_kind(out):
+    if out is None:
+        return 'plaster'
+    if out.startswith('bld_plaster') or out == 'bld_interior_plaster':
+        return 'plaster'
+    if out.startswith('bld_brick') or out == 'bld_stone_plinth':
+        return 'brick'
+    if out == 'bld_concrete':
+        return 'concrete'
+    if SURFACE.get(out) == 'wood':
+        return 'wood'
+    return 'plaster'
+
+
+def _pip(pt, poly):
+    """Point in polygon (even-odd)."""
+    x, y = pt
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y):
+            xx = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+            if xx > x:
+                inside = not inside
+    return inside
+
+
+def _bbox(poly):
+    xs = [p[0] for p in poly]
+    ys = [p[1] for p in poly]
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def _dedupe(pts, eps=1e-5):
+    out = []
+    for p in pts:
+        if not out or abs(p[0] - out[-1][0]) > eps or abs(p[1] - out[-1][1]) > eps:
+            out.append(p)
+    while len(out) > 2 and abs(out[0][0] - out[-1][0]) < eps and abs(out[0][1] - out[-1][1]) < eps:
+        out.pop()
+    clean = []
+    n = len(out)
+    for k in range(n):
+        a, p, c = out[k - 1], out[k], out[(k + 1) % n]
+        if abs((p[0] - a[0]) * (c[1] - p[1]) - (p[1] - a[1]) * (c[0] - p[0])) > 1e-9:
+            clean.append(p)
+    return clean
+
+
+def _star(cx, cz, rx, rz, rng, n=16, jit=0.25, spikes=0.0):
+    """Ragged closed outline (CCW) round (cx, cz): jittered radii, optional splinter spikes."""
+    pts = []
+    for i in range(n):
+        a = 2 * math.pi * (i + 0.35 * (rng.random() - 0.5)) / n
+        r = 1 - jit * rng.random()
+        if spikes and i % 2 == 1:
+            r *= 1 - spikes * rng.random()
+        pts.append((cx + math.cos(a) * rx * r, cz + math.sin(a) * rz * r))
+    return pts
+
+
+def _stair(cu, cz, rx, rz, rng, course=COURSE, q=0.0625):
+    """Shell hole in brickwork (CCW): rows of one or two brick courses, each broken off at its own length
+    (quarter-brick steps), so the outline steps along the joints like real broken masonry."""
+    zs = [round((cz - rz) / course) * course]
+    while zs[-1] < cz + rz - course * 0.5:
+        zs.append(zs[-1] + course * (1 if rng.random() < 0.55 else 2))
+    while len(zs) < 4:
+        zs.append(zs[-1] + course)
+    zc = (zs[0] + zs[-1]) / 2
+    hz = (zs[-1] - zs[0]) / 2
+    rows = []
+    for j in range(len(zs) - 1):
+        zm = (zs[j] + zs[j + 1]) / 2
+        e = max(0.0, 1 - ((zm - zc) / (hz * 1.12)) ** 2) ** 0.5
+        hw = max(0.08, rx * e)
+        lft = round((cu - hw * (0.72 + 0.5 * rng.random())) / q) * q
+        rgt = round((cu + hw * (0.72 + 0.5 * rng.random())) / q) * q
+        if rgt - lft < 0.125:
+            m = round(cu / q) * q
+            lft, rgt = m - 0.0625, m + 0.0625
+        rows.append([lft, rgt])
+    for j in range(1, len(rows)):
+        pl, pr = rows[j - 1]
+        if rows[j][0] > pr - 0.0625:
+            rows[j][0] = pr - 0.0625
+        if rows[j][1] < pl + 0.0625:
+            rows[j][1] = pl + 0.0625
+    pts = [(rows[0][0], zs[0]), (rows[0][1], zs[0])]
+    for j in range(len(rows)):
+        pts.append((rows[j][1], zs[j + 1]))
+        if j + 1 < len(rows):
+            pts.append((rows[j + 1][1], zs[j + 1]))
+    pts.append((rows[-1][0], zs[-1]))
+    for j in range(len(rows) - 1, 0, -1):
+        pts.append((rows[j][0], zs[j]))
+        pts.append((rows[j - 1][0], zs[j]))
+    return _dedupe(pts), zs, rows
+
+
+def _around(inner, cx, cz, rng, kmin, kmax, n=14, jit=0.22):
+    """Ragged outline round `inner` (which it contains), kmin..kmax times its half extents."""
+    x0, x1, z0, z1 = _bbox(inner)
+    hx, hz = (x1 - x0) / 2, (z1 - z0) / 2
+    k = kmin + (kmax - kmin) * rng.random()
+    for _ in range(14):
+        s = _star(cx, cz, hx * k + 0.04, hz * k + 0.04, rng, n=n, jit=jit)
+        if all(_pip(p, s) for p in inner):
+            return s
+        k *= 1.1
+    return [(x0 - 0.1, z0 - 0.1), (x1 + 0.1, z0 - 0.1), (x1 + 0.1, z1 + 0.1), (x0 - 0.1, z1 + 0.1)]
+
+
+def _tess_face(b, mat, F, loops, y, ny):
+    """Fills loops (even-odd) in the x-z plane of wall frame F at depth y, facing (0, ny, 0)."""
+    for tri in tess_loops(loops):
+        b.fpoly(mat, F, [(p[0], y, p[1]) for p in tri], (0, ny, 0))
+
+
+def _loop_wall(b, F, loop, y0, y1, mat):
+    """Side faces along a closed CCW loop (u, z) of wall frame F between depths y0 and y1, facing into the
+    loop (reveals of a hole, the broken edge of the plaster round it)."""
+    if y1 - y0 < EPS:
+        return
+    n = len(loop)
+    for k in range(n):
+        a, c = loop[k], loop[(k + 1) % n]
+        du, dz = c[0] - a[0], c[1] - a[1]
+        if abs(du) + abs(dz) < 1e-6:
+            continue
+        b.fpoly(mat, F, [(a[0], y0, a[1]), (c[0], y0, c[1]), (c[0], y1, c[1]), (a[0], y1, a[1])], (-dz, 0, du))
+
+
+def _rot(yaw=0.0, pitch=0.0, roll=0.0):
+    from mathutils import Euler
+    return Euler((roll, pitch, yaw), 'XYZ').to_matrix()
+
+
+def _piece(b, mat, center, size, rot, uv=None, per=None, off=(0.0, 0.0), skip=(), swap=False):
+    """Loose piece (brick, chunk, tile, board): box `size` at `center`, rotated by `rot`, with its own UVs:
+    uv = (u0, v0, u1, v1) (one texture region on every face; or a dict per face axis 'x', 'y', 'z'), or
+    metric UVs (texture at true scale, offset `off`) when uv is None. skip: faces to leave out ('-z', ...)."""
+    c = Vector(center)
+    h = (size[0] / 2, size[1] / 2, size[2] / 2)
+    ax = [rot.col[0] * h[0], rot.col[1] * h[1], rot.col[2] * h[2]]
+    per = per or period(mat)
+    names = 'xyz'
+    for i in range(3):
+        for s in (-1, 1):
+            if (('-' if s < 0 else '+') + names[i]) in skip:
+                continue
+            a, bb = [k for k in range(3) if k != i]
+            nrm = ax[i] * s
+            corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            pts = [c + nrm + ax[a] * sa + ax[bb] * sb for sa, sb in corners]
+            if uv is None:
+                uvs = [((off[0] + sa * h[a]) / per, (off[1] + sb * h[bb]) / per) for sa, sb in corners]
+                if swap:   # texture grain along the piece's x axis for materials whose grain runs along V
+                    uvs = [(v, u) for (u, v) in uvs] if a == 0 else uvs
+
+            else:
+                r = uv[names[i]] if isinstance(uv, dict) else uv
+                uvs = [(r[0] + (sa + 1) / 2 * (r[2] - r[0]), r[1] + (sb + 1) / 2 * (r[3] - r[1])) for sa, sb in corners]
+            b.uvpoly(mat, pts, uvs, normal=nrm)
+
+
+def _brick_uv(rng, face='stretcher'):
+    """Texture region (units of the 2 m repeat) of one single brick face in bld_brick_red."""
+    c = int(rng.integers(0, 26))
+    m = int(rng.integers(0, 5))
+    v0, v1 = c * COURSE + 0.008, (c + 1) * COURSE - 0.008
+    um = m * 0.4 - (c % 2) * 0.2
+    a0, a1 = (um + 0.278, um + 0.392) if face == 'header' else (um + 0.008, um + 0.262)
+    return (a0 / 2.0, v0 / 2.0, a1 / 2.0, v1 / 2.0)
+
+
+def _tile_uv(rng, part=1.0):
+    """Texture region of the exposed tail of one beaver-tail tile in bld_roof_tiles (2.16 m repeat)."""
+    k = int(rng.integers(0, 16))
+    i = int(rng.integers(0, 12))
+    w, g = 0.18, 0.135
+    off = (k % 2) * w / 2
+    u0 = off + i * w + 0.03
+    u1 = u0 + (w - 0.06) * part
+    v0 = k * g + 0.008
+    v1 = v0 + 0.075 * part
+    return (u0 / 2.16, v0 / 2.16, u1 / 2.16, v1 / 2.16)
+
+
+def brick_piece(b, center, rng, yaw=None, tilt=0.35, half=False, mat='bld_brick_red'):
+    """One loose brick (25 x 12 x 6.5 cm, or a broken half), textured as a single brick."""
+    L = 0.25 if not half else 0.1 + 0.08 * rng.random()
+    rot = _rot(rng.random() * 6.283 if yaw is None else yaw, (rng.random() - 0.5) * tilt, (rng.random() - 0.5) * tilt)
+    st, hd = _brick_uv(rng), _brick_uv(rng, 'header')
+    _piece(b, mat, center, (L, 0.12, 0.065), rot, uv={'x': hd, 'y': st, 'z': st}, skip=('-z',))
+
+
+def tile_piece(b, center, rng, yaw=None, tilt=0.5, broken=None, mat='bld_roof_tiles'):
+    """One beaver-tail roof tile (18 x 38 x 1.4 cm) or a broken piece of one."""
+    broken = rng.random() < 0.55 if broken is None else broken
+    L = 0.38 if not broken else 0.08 + 0.2 * rng.random()
+    W = 0.18 if not broken or rng.random() < 0.5 else 0.07 + 0.1 * rng.random()
+    rot = _rot(rng.random() * 6.283 if yaw is None else yaw, (rng.random() - 0.5) * tilt, (rng.random() - 0.5) * tilt)
+    r = _tile_uv(rng, 0.8 if broken else 1.0)
+    if mat == 'bld_roof_tiles':
+        _piece(b, mat, center, (W, L, 0.014), rot, uv=r)
+    else:
+        _piece(b, mat, center, (W, L, 0.014 if mat != 'bld_roof_tin' else 0.004), rot, off=(rng.random() * 4, rng.random() * 4))
+
+
+GRAIN_V = {'bld_wood_planks'}   # library wood textures whose grain runs along V (vertical boards)
+
+
+def timber_piece(b, p0, p1, w, h, rng, mat='bld_wood_charred', splinter=True, ends=True):
+    """Beam or board from p0 to p1 (cross-section w x h, h roughly vertical), with a splintered end at p1.
+    ends=False leaves out the end faces (both ends hidden, e.g. under the tiles)."""
+    p0, p1 = Vector(p0), Vector(p1)
+    d = p1 - p0
+    L = d.length
+    if L < 0.05:
+        return
+    rot = d.to_track_quat('X', 'Z').to_matrix()
+    swap = mat in GRAIN_V
+    _piece(b, mat, (p0 + p1) / 2, (L, w, h), rot, off=(rng.random() * 3, rng.random() * 3), skip=() if ends else ('-x', '+x'), swap=swap)
+    if splinter:
+        ax = d / L
+        for k in range(1):
+            sl = 0.08 + 0.18 * rng.random()
+            sw = w * (0.25 + 0.2 * rng.random())
+            yo = (rng.random() - 0.5) * (w - sw)
+            zo = (rng.random() - 0.5) * (h * 0.6)
+            cen = p1 + ax * (sl / 2 - 0.01) + rot.col[1] * yo + rot.col[2] * zo
+            _piece(b, mat, cen, (sl, sw, h * 0.35), rot @ _rot((rng.random() - 0.5) * 0.3, (rng.random() - 0.5) * 0.3, 0.0),
+                   off=(rng.random() * 3, rng.random() * 3), skip=('-x',), swap=swap)
+
+
+def _surface_heap(rx, ry, h, rho, ang, ph):
+    """Height of a rubble heap at normalised radius rho and angle ang."""
+    base = (max(0.0, 1 - rho ** 1.7)) ** 1.25
+    lump = 0.12 * math.sin(3 * ang + ph[0]) * math.sin(rho * 5 + ph[1]) + 0.08 * math.sin(5 * ang + ph[2])
+    return h * base * (1 + lump * (1 - rho))
+
+
+def heap(b, cx, cy, rx, ry, h, rng, yaw=0.0, z0=-0.04, half=False, skirt=-0.35, wall='bld_plaster_ochre',
+         chunks=24, timber=2, tiles=0, plaster=True, col='brick', inside=False, kind=None):
+    """Rubble heap: a lumpy mound of brick-and-plaster rubble (bld_rubble) over an ellipse rx x ry (local
+    x along yaw) rising h above z0, with loose bricks, lumps of bonded brickwork, slabs of plaster from the
+    wall (`wall` material), broken timber and tiles on it. half: only the half on the local +y side (a heap
+    against a wall standing on the local x axis). skirt: the edge runs down to this height below z0 so the
+    heap never floats on sloping ground. Colliders: stepped boxes (cover) unless col is None. kind 'timber'
+    (default for a timber `wall` material): the remains of a log or timber house - charred logs and
+    boards, a few bricks from the stove."""
+    if kind is None:
+        kind = 'timber' if _wall_kind(wall) == 'wood' else 'masonry'
+    smat = 'bld_wood_charred' if kind == 'timber' else 'bld_rubble'
+    if kind == 'timber':
+        chunks = int(chunks * 0.6)
+    F = Frame((cx, cy, z0), yaw)
+    ph = [rng.random() * 6.283 for _ in range(3)]
+    segs = 14 if not half else 9
+    a0, a1 = (0.0, 2 * math.pi) if not half else (0.0, math.pi)
+    rings = [1.08, 1.0, 0.82, 0.58, 0.32, 0.12]
+    out = [1 + 0.13 * math.sin(3 * (a0 + (a1 - a0) * i / segs) + ph[0]) + 0.08 * (rng.random() - 0.5) for i in range(segs + 1)]
+    grid = []
+    for k, rho in enumerate(rings):
+        ring = []
+        for i in range(segs + (1 if half else 0)):
+            a = a0 + (a1 - a0) * i / segs
+            o = out[i] if half or i < segs else out[0]
+            rr = rho * o
+            x, y = math.cos(a) * rx * rr, math.sin(a) * ry * rr
+            if half:
+                y = max(y, -0.05)
+            if k == 0:
+                z = skirt
+            elif k == 1:
+                z = 0.0
+            else:
+                z = _surface_heap(rx, ry, h, rho, a, ph) * (0.9 + 0.2 * rng.random())
+            ring.append(F.p(x, y, z))
+        grid.append(ring)
+    top = F.p(0.0, 0.0 if not half else 0.05 * ry, h * (0.95 + 0.1 * rng.random()))
+    nseg = len(grid[0])
+    for k in range(len(rings) - 1):
+        for i in range(nseg - (1 if half else 0)):
+            j = (i + 1) % nseg
+            q = [grid[k][i], grid[k][j], grid[k + 1][j], grid[k + 1][i]]
+            b.poly(smat, [q[0], q[1], q[2]], normal=Vector((0, 0, 1)))
+            b.poly(smat, [q[0], q[2], q[3]], normal=Vector((0, 0, 1)))
+    for i in range(nseg - (1 if half else 0)):
+        j = (i + 1) % nseg
+        b.poly(smat, [grid[-1][i], grid[-1][j], top], normal=Vector((0, 0, 1)))
+
+    def surf(x, y):
+        rho = math.sqrt((x / rx) ** 2 + (y / ry) ** 2)
+        return _surface_heap(rx, ry, h, rho, math.atan2(y / ry, x / rx), ph)
+
+    def spot(rmax=0.9):
+        for _ in range(20):
+            a = a0 + (a1 - a0) * rng.random()
+            d = math.sqrt(rng.random()) * rmax
+            x, y = math.cos(a) * rx * d, math.sin(a) * ry * d
+            if not half or y > 0.12:
+                return x, y
+        return 0.0, 0.3 * ry
+
+    for _ in range(chunks):
+        x, y = spot()
+        z = surf(x, y)
+        r = rng.random()
+        if kind == 'timber' and r < 0.75:
+            a = rng.random() * 6.283
+            L = 0.5 + 1.6 * rng.random() * max(rx, ry) / 1.5
+            dx, dy = math.cos(a) * L / 2, math.sin(a) * L / 2
+            za, zc = surf(x - dx, y - dy) + 0.05, surf(x + dx, y + dy) + 0.05
+            if r < 0.5:
+                timber_piece(b, F.p(x - dx, y - dy, za), F.p(x + dx, y + dy, zc + rng.random() * 0.2 * h), 0.2, 0.18, rng,
+                             mat='bld_wood_charred' if rng.random() < 0.7 else (wall if wall == 'bld_wood_logs' else 'bld_wood_charred'))
+            else:
+                timber_piece(b, F.p(x - dx, y - dy, za), F.p(x + dx, y + dy, zc), 0.16, 0.03, rng,
+                             mat='bld_wood_charred' if rng.random() < 0.5 else 'bld_wood_planks')
+            continue
+        if r < 0.5:
+            brick_piece(b, F.p(x, y, z + 0.015), rng, yaw=F.yaw + rng.random() * 6.283, tilt=0.9, half=rng.random() < 0.4)
+        elif r < 0.7:
+            # lump of bricks still bonded in mortar
+            s = (0.25 + 0.3 * rng.random(), 0.12 + 0.25 * rng.random(), 0.13 + 0.1 * rng.random())
+            rot = _rot(F.yaw + rng.random() * 6.283, (rng.random() - 0.5) * 0.7, (rng.random() - 0.5) * 0.7)
+            _piece(b, 'bld_brick_red', F.p(x, y, z + s[2] * 0.2), s, rot, off=(rng.random() * 2, rng.random() * 2))
+        elif r < 0.85 and plaster:
+            s = (0.18 + 0.3 * rng.random(), 0.14 + 0.2 * rng.random(), 0.025)
+            rot = _rot(F.yaw + rng.random() * 6.283, (rng.random() - 0.5) * 0.8, (rng.random() - 0.5) * 0.8)
+            _piece(b, wall if wall and wall.startswith('bld_plaster') else ('bld_wood_charred' if kind == 'timber' else 'bld_plaster_grey'), F.p(x, y, z + 0.01), s, rot,
+                   off=(rng.random() * 4, rng.random() * 4))
+        else:
+            tile_piece(b, F.p(x, y, z + 0.01), rng, yaw=F.yaw + rng.random() * 6.283, tilt=0.8)
+    for _ in range(tiles):
+        x, y = spot(1.0)
+        tile_piece(b, F.p(x, y, surf(x, y) + 0.01), rng, yaw=F.yaw + rng.random() * 6.283, tilt=0.6)
+    for _ in range(timber):
+        x, y = spot(0.5)
+        a = rng.random() * 6.283
+        L = (0.8 + 1.4 * rng.random()) * max(rx, ry) / 1.5
+        dx, dy = math.cos(a) * L / 2, math.sin(a) * L / 2
+        za, zc = surf(x - dx, y - dy) + 0.02, surf(x + dx, y + dy) + 0.02
+        lift = rng.random() * 0.35 * h
+        m = 'bld_wood_charred' if rng.random() < 0.6 else 'bld_wood_planks'
+        timber_piece(b, F.p(x - dx, y - dy, za), F.p(x + dx, y + dy, zc + lift), 0.08 + 0.08 * rng.random(), 0.06 + 0.1 * rng.random(), rng, mat=m)
+    if col:
+        steps = 3 if h > 0.5 else 2
+        for k in range(steps):
+            f = [0.82, 0.55, 0.3][k] if steps == 3 else [0.75, 0.4][k]
+            zt = _surface_heap(rx, ry, h, f * 0.75, 0.0, ph) if k else _surface_heap(rx, ry, h, 0.62, 0.0, ph)
+            zt = max(0.05, min(h, zt))
+            if half:
+                b.col(col, F, -rx * f, rx * f, -0.02, ry * f * 1.05, skirt, zt)
+            else:
+                b.col(col, F, -rx * f, rx * f, -ry * f, ry * f, skirt, zt)
+
+
+def scatter(b, cx, cy, rx, ry, rng, yaw=0.0, z0=-0.04, n=16, kinds=('tile',), mat_tile='bld_roof_tiles', mat=True, skirt=-0.3):
+    """Thin spread of debris on the ground (tiles and battens under the eaves, bricks under an upper-floor
+    hole): an ankle-high dusty mat (bld_rubble) with the loose pieces lying on it. No collider."""
+    F = Frame((cx, cy, z0), yaw)
+    if mat:
+        segs = 10
+        ph = rng.random() * 6.283
+        outer, inner = [], []
+        for i in range(segs):
+            a = 2 * math.pi * i / segs
+            o = 1 + 0.18 * math.sin(3 * a + ph) + 0.12 * (rng.random() - 0.5)
+            outer.append(F.p(math.cos(a) * rx * o * 1.06, math.sin(a) * ry * o * 1.06, skirt))
+            inner.append(F.p(math.cos(a) * rx * o * 0.92, math.sin(a) * ry * o * 0.92, 0.012 + 0.012 * rng.random()))
+        cen = F.p(0, 0, 0.03)
+        for i in range(segs):
+            j = (i + 1) % segs
+            b.poly('bld_rubble', [outer[i], outer[j], inner[j]], normal=Vector((0, 0, 1)))
+            b.poly('bld_rubble', [outer[i], inner[j], inner[i]], normal=Vector((0, 0, 1)))
+            b.poly('bld_rubble', [inner[i], inner[j], cen], normal=Vector((0, 0, 1)))
+    for _ in range(n):
+        a = rng.random() * 6.283
+        d = math.sqrt(rng.random()) * 0.95
+        x, y = math.cos(a) * rx * d, math.sin(a) * ry * d
+        z = 0.03 * (1 - d) + 0.012
+        kd = kinds[int(rng.random() * len(kinds))]
+        if kd == 'tile':
+            tile_piece(b, F.p(x, y, z + 0.008), rng, tilt=0.25, mat=mat_tile)
+        elif kd == 'brick':
+            brick_piece(b, F.p(x, y, z + 0.03), rng, tilt=0.4, half=rng.random() < 0.5)
+        elif kd == 'batten':
+            aa = rng.random() * 6.283
+            L = 0.5 + 1.0 * rng.random()
+            p0 = F.p(x - math.cos(aa) * L / 2, y - math.sin(aa) * L / 2, z + 0.02)
+            p1 = F.p(x + math.cos(aa) * L / 2, y + math.sin(aa) * L / 2, z + 0.02 + 0.05 * rng.random())
+            timber_piece(b, p0, p1, 0.05, 0.035, rng, mat='bld_wood_planks')
+        elif kd == 'splinter':
+            aa = rng.random() * 6.283
+            L = 0.3 + 0.8 * rng.random()
+            p0 = F.p(x - math.cos(aa) * L / 2, y - math.sin(aa) * L / 2, z + 0.02)
+            p1 = F.p(x + math.cos(aa) * L / 2, y + math.sin(aa) * L / 2, z + 0.02 + 0.04 * rng.random())
+            timber_piece(b, p0, p1, 0.06 + 0.1 * rng.random(), 0.025 + 0.03 * rng.random(), rng,
+                         mat='bld_wood_charred' if rng.random() < 0.6 else 'bld_wood_planks')
+        elif kd == 'plaster':
+            s = (0.12 + 0.2 * rng.random(), 0.1 + 0.14 * rng.random(), 0.02)
+            _piece(b, 'bld_plaster_grey', F.p(x, y, z + 0.01), s, _rot(rng.random() * 6.283, (rng.random() - 0.5) * 0.3, 0.0),
+                   off=(rng.random() * 4, rng.random() * 4))
+
+
+# ---- walls: shell holes, collapse cut, scars ------------------------------------------------------
+def _damage_wall_holes(D, F, L, z0, z1, t, ops, clip, zlo, out, holes):
+    """Places shell holes in a wall; returns hole dicts (polygons, frame rectangle, collider core)."""
+    rng = D.rng
+    kind = _wall_kind(out)
+    if isinstance(holes, (list, tuple)):
+        specs = list(holes)
+    else:
+        if holes is None:
+            n = D._count(D.p['holes'] * L / 10.0 * min(1.0, max(0.0, (z1 - zlo) / 3.0)))
+        else:
+            n = int(holes)
+        specs = [None] * n
+    zlo = zlo + 0.25
+    zhi = z1 - 0.3
+    placed = []
+    for sp in specs:
+        for _ in range(40):
+            sz = D.p['hole_size'] * (0.7 + 0.6 * rng.random())
+            if sp:
+                u, z, w, h = sp
+            else:
+                w, h = 0.75 * sz * (0.8 + 0.4 * rng.random()), 0.65 * sz * (0.8 + 0.4 * rng.random())
+                if zhi - zlo < h + 0.4 or L < w + 1.4:
+                    break
+                u = 0.7 + w / 2 + rng.random() * (L - 1.4 - w)
+                z = zlo + 0.2 + h / 2 + rng.random() * (zhi - zlo - h - 0.4)
+            if kind == 'wood':
+                H = _star(u, z, w / 2, h / 2, rng, n=22, jit=0.35, spikes=0.45)
+                So = _around(H, u, z, rng, 1.25, 1.6, n=16, jit=0.25)
+                Si = _around(H, u, z, rng, 1.15, 1.4, n=14, jit=0.25)
+                hx0, hx1, hz0, hz1 = _bbox(H)
+                core = (u - (hx1 - hx0) * 0.22, u + (hx1 - hx0) * 0.22, z - (hz1 - hz0) * 0.22, z + (hz1 - hz0) * 0.22)
+                zs = rows = None
+            else:
+                H, zs, rows = _stair(u, z, w / 2, h / 2, rng)
+                if kind == 'plaster':
+                    So = _around(H, u, z, rng, 1.35, 1.75, n=16, jit=0.24)
+                elif kind == 'brick':
+                    So = _around(H, u, z, rng, 1.12, 1.3, n=14, jit=0.18)
+                else:
+                    So = _around(H, u, z, rng, 1.15, 1.35, n=12, jit=0.25)
+                Si = _around(H, u, z, rng, 1.45, 1.95, n=14, jit=0.24)
+                nr = len(rows)
+                mid = [j for j in range(nr) if 0.25 * nr <= j < 0.75 * nr] or [nr // 2]
+                core = (max(rows[j][0] for j in mid), min(rows[j][1] for j in mid), zs[mid[0]], zs[mid[-1] + 1])
+            bx = _bbox(So + Si + H)
+            R = (bx[0] - 0.03, bx[1] + 0.03, bx[2] - 0.03, bx[3] + 0.03)
+            if R[0] < 0.25 or R[1] > L - 0.25 or R[2] < zlo - 0.2 or R[3] > z1 - 0.12:
+                if sp:
+                    break
+                continue
+            if any(o.u0 - 0.12 < R[1] and R[0] < o.u1 + 0.12 and o.zb - 0.12 < R[3] and R[2] < o.zt + 0.12 for o in ops):
+                if sp:
+                    break
+                continue
+            if any(q['R'][0] - 0.1 < R[1] and R[0] < q['R'][1] + 0.1 and q['R'][2] - 0.1 < R[3] and R[2] < q['R'][3] + 0.1 for q in placed):
+                continue
+            if clip and any(a * uu + bb * zz > c - 0.15 for (a, bb, c) in clip for uu in (R[0], R[1]) for zz in (R[2], R[3])):
+                if sp:
+                    break
+                continue
+            if D.c and D.cuts(F, R[0] - 0.4, R[1] + 0.4, R[2], R[3] + 0.6, y=t / 2):
+                continue
+            if core[1] - core[0] < 0.1 or core[3] - core[2] < 0.1:
+                core = None
+            op = Opening('hole', R[0], R[1], R[2], R[3], filled=True)
+            placed.append(dict(H=H, So=So, Si=Si, R=R, core=core, u=u, z=z, w=w, h=h, zs=zs, rows=rows, kind=kind, op=op))
+            break
+    return placed
+
+
+def _damage_draw_hole(b, D, F, hl, t, out, inn, col, inner_ok, top_z):
+    """Fill of one shell hole: wall faces round it, the knocked-off plaster ring (brick behind), reveals,
+    inner scabbing, loose bricks on the ledge, a soot plume, the frame colliders."""
+    rng = D.rng
+    H, So, Si, R = hl['H'], hl['So'], hl['Si'], hl['R']
+    kind = hl['kind']
+    rect = [(R[0], R[2]), (R[1], R[2]), (R[1], R[3]), (R[0], R[3])]
+    brick = 'bld_brick_red'
+    if kind == 'plaster':
+        dp, ring, edge, rev = 0.02, brick, 'bld_plaster_grey', brick
+    elif kind == 'brick':
+        dp, ring, edge, rev = 0.055, out, out, out
+    elif kind == 'concrete':
+        dp, ring, edge, rev = 0.03, out, out, out
+    else:
+        dp, ring, edge, rev = 0.0, 'bld_wood_charred', None, 'bld_wood_charred'
+    dp = min(dp, t * 0.3)
+    _tess_face(b, out, F, [rect, So], 0.0, -1)
+    _tess_face(b, ring, F, [So, H], dp, -1)
+    if dp > 0:
+        _loop_wall(b, F, So, 0.0, dp, edge)
+    ty = t
+    if inner_ok and inn:
+        ik = _wall_kind(inn)
+        dpi = 0.0 if ik == 'wood' else min(0.015, t * 0.2)
+        iring = 'bld_wood_charred' if ik == 'wood' else (rev if kind != 'wood' else 'bld_wood_charred')
+        _tess_face(b, inn, F, [rect, Si], t, 1)
+        _tess_face(b, iring, F, [Si, H], t - dpi, 1)
+        if dpi > 0:
+            _loop_wall(b, F, Si, t - dpi, t, inn)
+        ty = t - dpi
+    _loop_wall(b, F, H, dp, ty, rev)
+    # loose bricks lying on the bottom ledge of the hole
+    if kind in ('plaster', 'brick') and t >= 0.25 and hl['rows']:
+        lft, rgt = hl['rows'][0]
+        zb = hl['zs'][0]
+        for _ in range(int(rng.random() * 3 * D.p['detail'])):
+            if rgt - lft < 0.3:
+                break
+            uu = lft + 0.12 + rng.random() * (rgt - lft - 0.24)
+            yy = dp + 0.08 + rng.random() * max(0.01, ty - dp - 0.16)
+            brick_piece(b, F.p(uu, yy, zb + 0.034), rng, yaw=F.yaw + (rng.random() - 0.5) * 1.2, tilt=0.15, half=rng.random() < 0.5)
+    # soot round the burst (not on timber: the charred ring is enough)
+    if kind != 'wood' and rng.random() < D.p['scorch'] * 0.7:
+        bx0, bx1, bz0, bz1 = R
+        wd = (bx1 - bx0) * (1.1 + 0.3 * rng.random())
+        cu = (bx0 + bx1) / 2
+        zt = min(top_z - 0.08, bz1 + 0.8 + 1.0 * rng.random())
+        if zt > bz1 + 0.2:
+            _soot(b, F, cu - wd / 2, cu + wd / 2, bz0 - 0.02, zt, -0.009, rng, hole=So)
+    if col:
+        c = hl['core']
+        if c is None:
+            b.col(col, F, R[0], R[1], 0.0, t, R[2], R[3])
+        else:
+            b.col(col, F, R[0], c[0], 0.0, t, R[2], R[3])
+            b.col(col, F, c[1], R[1], 0.0, t, R[2], R[3])
+            b.col(col, F, c[0], c[1], 0.0, t, R[2], c[2])
+            b.col(col, F, c[0], c[1], 0.0, t, c[3], R[3])
+
+
+def _soot(b, F, u0, u1, z0, z1, y, rng, hole=None, notch=None):
+    """Soot plume decal (bld_soot, alpha-tested, one atlas cell mapped onto the patch) on the wall plane
+    y of frame F over u0..u1 x z0..z1, minus a hole outline or a notch rectangle (the window opening)."""
+    k = int(rng.random() * 4)
+    cu0, cv0 = (k % 2) * 0.5, (k // 2) * 0.5
+    rect = [(u0, z0), (u1, z0), (u1, z1), (u0, z1)]
+    if notch:
+        a0, a1, nz = notch
+        poly = [(u0, z0), (a0, z0), (a0, nz), (a1, nz), (a1, z0), (u1, z0), (u1, z1), (u0, z1)]
+        loops = [poly]
+    elif hole:
+        loops = [rect, hole]
+    else:
+        loops = [rect]
+    for tri in tess_loops(loops):
+        pts = [F.p(p[0], y, p[1]) for p in tri]
+        uvs = [(cu0 + 0.5 * (p[0] - u0) / (u1 - u0), cv0 + 0.5 * (p[1] - z0) / (z1 - z0)) for p in tri]
+        b.uvpoly('bld_soot', pts, uvs, normal=F.dir(0, -1, 0) if y <= 0 else F.dir(0, 1, 0))
+
+
+def _pocks(b, D, F, L, z0, z1, ops, clip, holes, area_density, spall_density=0.0):
+    """Shrapnel and bullet scars on a plastered face (small irregular chips: the grey base coat, the
+    brick showing in the bigger ones), spread over the wall and clustered round the shell holes; and
+    irregular patches of plaster fallen off (spall_density per 10 m2), the brick showing inside."""
+    rng = D.rng
+    n = D._count(area_density * L * (z1 - z0) / 10.0 * D.p['detail'])
+    centres = [(None, None, 0)] * n
+    for hl in holes:
+        centres += [(hl['u'], hl['z'], 0)] * int((3 + 4 * rng.random()) * D.p['detail'])
+    centres += [(None, None, 1)] * D._count(spall_density * L * (z1 - z0) / 10.0)
+    for (cu, cz, big) in centres:
+        for _ in range(8):
+            if big:
+                rx, rz = 0.14 + 0.3 * rng.random(), 0.1 + 0.2 * rng.random()
+            else:
+                rx = rz = 0.012 + 0.035 * rng.random() ** 2
+            if cu is None:
+                u = 0.2 + rx + rng.random() * max(0.01, L - 0.4 - 2 * rx)
+                z = z0 + 0.15 + rz + rng.random() * max(0.01, z1 - z0 - 0.3 - 2 * rz)
+            else:
+                a = rng.random() * 6.283
+                d = 0.45 + 1.1 * rng.random()
+                u, z = cu + math.cos(a) * d, cz + math.sin(a) * d * 0.8
+            if not (0.1 + rx < u < L - 0.1 - rx and z0 + 0.1 + rz < z < z1 - 0.1 - rz):
+                continue
+            if any(o.u0 - rx - 0.05 < u < o.u1 + rx + 0.05 and o.zb - rz - 0.05 < z < o.zt + rz + 0.05 for o in ops):
+                continue
+            if clip and any(a_ * u + bb * (z + rz) > c - 0.1 for (a_, bb, c) in clip):
+                continue
+            ring = _star(u, z, rx, rz, rng, n=11 if big else 6, jit=0.4 if big else 0.45)
+            b.fpoly('bld_plaster_grey', F, [(x, -0.003, y) for (x, y) in ring], (0, -1, 0))
+            if big or rx > 0.03:
+                k0 = (0.78 + 0.12 * rng.random()) if big else (0.5 + 0.2 * rng.random())
+                inner = [(u + (x - u) * k0 * (0.8 + 0.4 * rng.random()), z + (y - z) * k0 * (0.8 + 0.4 * rng.random())) for (x, y) in ring]
+                if all(_pip(q, ring) for q in inner):
+                    b.fpoly('bld_brick_red', F, [(x, -0.005, y) for (x, y) in inner], (0, -1, 0))
+            break
+
+
+def _damage_collapse_ops(D, F, L, z0, z1, t, out):
+    """Stepped openings that break a wall down where the collapsed region passes (broken brickwork steps
+    along the courses), plus the band of brick showing where the plaster fell off along the break."""
+    if not D.c:
+        return [], []
+    rng = D.rng
+    kind = _wall_kind(out)
+    rev = 'bld_wood_charred' if kind == 'wood' else ('bld_brick_red' if kind == 'plaster' else out)
+    ops, band = [], []
+    u = -0.35
+    while u < L + 0.35:
+        w = 0.16 + 0.3 * rng.random()
+        um = min(L, max(0.0, u + w / 2))
+        p = F.p(um, t / 2, 0.0)
+        zb = D.z_break(p.x, p.y)
+        if zb < z1 - 0.05:
+            q_ = 0.2 if kind == 'wood' else COURSE
+            zb = round(zb / q_) * q_ + q_ * int(rng.random() * 3 - 1)
+            if zb < z0 + 0.25:
+                zb = z0 - 0.02
+            if zb < z1 - 0.05:
+                ops.append(Opening('hole', u, u + w, zb, z1 + 4.0, reveal_mat=rev, reveal_mat_in=rev, frame_y=0.02,
+                                   sill_mat=rev, collapse=True))
+                band.append((max(0.0, u), min(L, u + w), zb))
+        u += w
+    return ops, band
+
+
+def _collapse_band(b, D, F, band, z0, clip=()):
+    """Brick showing along a broken wall top where the plaster came off with the masonry."""
+    rng = D.rng
+
+    def draw(mat, pts, y):
+        for (a, bb, c) in clip:
+            pts = clip_poly(pts, a, bb, c - 0.01)
+            if len(pts) < 3:
+                return
+        b.fpoly(mat, F, [(x, y, z) for (x, z) in pts], (0, -1, 0))
+
+    for k, (ua, ub, zb) in enumerate(band):
+        if ub - ua < 0.02 or zb < z0 + 0.12:
+            continue
+        bw = 0.12 + 0.3 * rng.random()
+        zl = max(z0 + 0.05, zb - bw)
+        n = 3
+        lower = [(ua + (ub - ua) * i / n, zl - 0.06 * rng.random()) for i in range(n, -1, -1)]
+        poly = [(ua, zb), (ub, zb)] + lower
+        draw('bld_plaster_grey', [(ua, zb), (ub, zb)] + [(x, y - 0.04) for (x, y) in lower], -0.003)
+        draw('bld_brick_red', poly, -0.005)
+        # the step face beside a higher neighbour
+        if k + 1 < len(band) and band[k + 1][2] > zb + 0.02:
+            zn = band[k + 1][2]
+            sw = 0.1 + 0.15 * rng.random()
+            draw('bld_brick_red', [(ub, zl), (ub + sw, zl + 0.05), (ub + sw * 0.7, zn), (ub, zn)], -0.005)
+        if k > 0 and band[k - 1][2] > zb + 0.02:
+            zn = band[k - 1][2]
+            sw = 0.1 + 0.15 * rng.random()
+            draw('bld_brick_red', [(ua - sw, zl + 0.05), (ua, zl), (ua, zn), (ua - sw * 0.7, zn)], -0.005)
+
+
+# ---- windows -----------------------------------------------------------------------------------
+def _shards(b, F, a0, a1, c0, c1, y, rng):
+    """Glass pane with a jagged hole: shards left in the putty round the edge."""
+    w, h = a1 - a0, c1 - c0
+    cu = a0 + w * (0.35 + 0.3 * rng.random())
+    cz = c0 + h * (0.35 + 0.3 * rng.random())
+    rx = min(cu - a0, a1 - cu) - 0.012
+    rz = min(cz - c0, c1 - cz) - 0.012
+    if rx < 0.03 or rz < 0.03:
+        return
+    star = _star(cu, cz, rx, rz, rng, n=11, jit=0.55, spikes=0.5)
+    for tri in tess_loops([[(a0, c0), (a1, c0), (a1, c1), (a0, c1)], star]):
+        b.fpoly(GLASS, F, [(p[0], y, p[1]) for p in tri], (0, -1, 0))
+
+
+def _window_state(D, style, n_lights):
+    rng = D.rng
+    broken = rng.random() < D.p['glass']
+    st = dict(broken=broken, lights=['ok'] * n_lights, open=None, ang=0.0, scorch=False, shutters=[True, True], inner=True)
+    if not broken:
+        return st
+    for i in range(n_lights):
+        r = rng.random()
+        st['lights'][i] = 'gone' if r < 0.5 else ('shards' if r < 0.88 else 'ok')
+    if style in ('cross', 'casement2', 'single') and rng.random() < 0.35:
+        st['open'] = int(rng.random() * 2)
+        st['ang'] = math.radians(25 + 60 * rng.random())
+    st['scorch'] = rng.random() < D.p['scorch']
+    st['shutters'] = [rng.random() > 0.35, rng.random() > 0.35]
+    st['inner'] = rng.random() < 0.4
+    return st
+
+
+# ---- roofs -------------------------------------------------------------------------------------
+def _clip_seg(a, c, planes):
+    """Clips segment a-c to the half-planes (a*x + b*y <= c); returns (p, q) or None."""
+    t0, t1 = 0.0, 1.0
+    for (pa, pb, pc) in planes:
+        fa = pa * a[0] + pb * a[1] - pc
+        fc = pa * c[0] + pb * c[1] - pc
+        if fa > 1e-9 and fc > 1e-9:
+            return None
+        if fa > 1e-9 or fc > 1e-9:
+            t = fa / (fa - fc)
+            if fa > 1e-9:
+                t0 = max(t0, t)
+            else:
+                t1 = min(t1, t)
+    if t1 - t0 < 1e-6:
+        return None
+    return ((a[0] + (c[0] - a[0]) * t0, a[1] + (c[1] - a[1]) * t0), (a[0] + (c[0] - a[0]) * t1, a[1] + (c[1] - a[1]) * t1))
+
+
+def _damaged_slope(b, pts, vthick, flags, damage, mat, under, fascia):
+    """A roof slope (convex polygon whose first edge is its lower, horizontal edge) with battle damage:
+    holes torn along the tile courses, the collapse cut away, exposed battens and rafters (some broken,
+    sagging or hanging), slipped tiles in the holes; records the tiles fallen below the eaves. Returns False
+    (draws nothing) when this slope is undamaged."""
+    D = Damage.of(damage)
+    rng = D.rng
+    p0, p1 = pts[0], pts[1]
+    e = Vector((p1.x - p0.x, p1.y - p0.y, 0.0))
+    if e.length < 1e-6:
+        return False
+    e.normalize()
+    n = _newell(pts).normalized()
+    if n.z < 0:
+        n = -n
+    v = n.cross(e)
+    if v.z < 0:
+        v = -v
+    uv2 = [((p - p0).dot(e), (p - p0).dot(v)) for p in pts]
+
+    def to3(u, w, depth=0.0):
+        return p0 + e * u + v * w - n * depth
+
+    U0, U1 = min(p[0] for p in uv2), max(p[0] for p in uv2)
+    V0, V1 = min(p[1] for p in uv2), max(p[1] for p in uv2)
+    area = abs(sum(uv2[i][0] * uv2[(i + 1) % len(uv2)][1] - uv2[(i + 1) % len(uv2)][0] * uv2[i][1] for i in range(len(uv2)))) / 2
+    if area < 0.5:
+        return False
+    # convex clip planes of the slope polygon (CCW)
+    sgn = 1.0 if sum(uv2[i][0] * uv2[(i + 1) % len(uv2)][1] - uv2[(i + 1) % len(uv2)][0] * uv2[i][1] for i in range(len(uv2))) > 0 else -1.0
+    planes = []
+    for i in range(len(uv2)):
+        a, c = uv2[i], uv2[(i + 1) % len(uv2)]
+        if sgn < 0:
+            a, c = c, a
+        pa, pb = (c[1] - a[1]), -(c[0] - a[0])
+        planes.append((pa, pb, pa * a[0] + pb * a[1]))
+    rect = all(any(abs(p[0] - cu) < 1e-4 and abs(p[1] - cv) < 1e-4 for p in uv2) for cu in (U0, U1) for cv in (V0, V1))
+
+    def inside(u, w, m=0.0):
+        return all(pa * u + pb * w <= pc - m * math.hypot(pa, pb) for (pa, pb, pc) in planes)
+
+    # holes on this slope
+    holes = []
+    nh = D._count(D.p['roof'] * area / 40.0)
+    for _ in range(nh):
+        for _t in range(30):
+            sz = D.p['roof_size'] * (0.75 + 0.5 * rng.random())
+            ru, rv = 1.0 * sz, 0.8 * sz
+            cu = U0 + ru + 0.3 + rng.random() * max(0.01, U1 - U0 - 2 * ru - 0.6)
+            cv = V0 + rv + 0.5 + rng.random() * max(0.01, V1 - V0 - 2 * rv - 0.8)
+            if not inside(cu, cv, max(ru, rv) * 0.6):
+                continue
+            if any(math.hypot(cu - h[0], cv - h[1]) < 0.9 * (max(ru, rv) + h[2]) for h in holes):
+                continue
+            holes.append((cu, cv, max(ru, rv), _star(cu, cv, ru, rv, rng, n=14, jit=0.4)))
+            break
+    tiles_mat = mat in ('bld_roof_tiles', 'bld_roof_shingle')
+    cw = 0.18 if mat != 'bld_roof_shingle' else 0.14
+    rh = {'bld_roof_tiles': 0.135, 'bld_roof_shingle': 0.2, 'bld_roof_tin': 0.26, 'bld_thatch': 0.26}.get(mat, 0.2)
+    jf = 0.55 if tiles_mat else 0.85        # torn sheet metal and burnt thatch: more ragged than tile courses
+    if mat in ('bld_roof_tin', 'bld_thatch'):
+        cw = 0.26
+    nu = max(1, int(math.ceil((U1 - U0) / cw)))
+    nv = max(1, int(math.ceil((V1 - V0) / rh)))
+    xs = [U0 + (U1 - U0) * i / nu for i in range(nu + 1)]
+    ys = [V0 + (V1 - V0) * j / nv for j in range(nv + 1)]
+    removed = set()
+    for i in range(nu):
+        for j in range(nv):
+            cu, cv = (xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2
+            if any(_pip((cu, cv), h[3]) for h in holes):
+                removed.add((i, j))
+                continue
+            if D.c:
+                q = to3(cu, cv)
+                if D.roof_gone(q.x, q.y):
+                    removed.add((i, j))
+    if not removed:
+        return False
+    # no cells touching only at a corner (keeps every outline a simple loop)
+    changed = True
+    while changed:
+        changed = False
+        for i in range(nu - 1):
+            for j in range(nv - 1):
+                a, b2, c, d = (i, j) in removed, (i + 1, j) in removed, (i, j + 1) in removed, (i + 1, j + 1) in removed
+                if (a and d and not b2 and not c) or (b2 and c and not a and not d):
+                    removed.add((i + 1, j) if not b2 else (i, j))
+                    changed = True
+    solid = {(i, j) for i in range(nu) for j in range(nv) if (i, j) not in removed}
+    loops = region_loops(list(range(nu + 1)), list(range(nv + 1)), solid)
+
+    def jit(i, j):
+        i, j = int(round(i)), int(round(j))
+        x, y = xs[i], ys[j]
+        if 0 < i < nu:
+            x += (_hash(np.array([i * 7919 + j * 104729]), D.seed + 3)[0] - 0.5) * cw * jf
+        if 0 < j < nv:
+            y += (_hash(np.array([i * 6007 + j * 7727]), D.seed + 5)[0] - 0.5) * rh * jf * 0.8
+        return (x, y)
+
+    jl = [[jit(i, j) for (i, j) in lp] for lp in loops]
+    top_mat_d = 0.035
+    for tri in tess_loops(jl):
+        polys = [list(tri)]
+        if not rect:
+            pp = list(tri)
+            for (pa, pb, pc) in planes:
+                pp = clip_poly(pp, pa, pb, pc)
+                if len(pp) < 3:
+                    break
+            polys = [pp] if len(pp) >= 3 else []
+        for pp in polys:
+            b.poly(mat, [to3(u, w) for (u, w) in pp], normal=n)
+            if under:
+                b.poly(under, [to3(u, w) - Vector((0, 0, vthick)) for (u, w) in pp], normal=-n)
+    # faces along the edges: torn edges (tile ends over board ends), eaves and verges where they remain
+    side = fascia if fascia else mat
+    for lp, jlp in zip(loops, jl):
+        m = len(lp)
+        for k in range(m):
+            (ia, ja), (ic, jc) = lp[k], lp[(k + 1) % m]
+            a, c = jlp[k], jlp[(k + 1) % m]
+            on_u0 = abs(ia) < 1e-6 and abs(ic) < 1e-6
+            on_u1 = abs(ia - nu) < 1e-6 and abs(ic - nu) < 1e-6
+            on_v0 = abs(ja) < 1e-6 and abs(jc) < 1e-6
+            on_v1 = abs(ja - nv) < 1e-6 and abs(jc - nv) < 1e-6
+            seg = _clip_seg(a, c, planes) if not rect else (a, c)
+            if not seg:
+                continue
+            a2, c2 = seg
+            du, dw = c2[0] - a2[0], c2[1] - a2[1]
+            nrm = e * dw - v * du          # outward (solid on the left of a CCW loop)
+            ta, tc = to3(*a2), to3(*c2)
+            dz = Vector((0, 0, vthick))
+            if on_u0 or on_u1 or on_v0 or on_v1:
+                # border of the slope's box: an edge of the original slope
+                if rect:
+                    fl = flags[3] if on_u0 else flags[1] if on_u1 else flags[0] if on_v0 else flags[2]
+                else:
+                    fl = flags[0] if on_v0 else None
+                if fl:
+                    b.poly(fascia if fl in ('eave', 'verge') else mat, [ta, tc, tc - dz, ta - dz], normal=nrm)
+                continue
+            dt = Vector((0, 0, top_mat_d / max(0.2, n.z)))
+            b.poly(mat, [ta, tc, tc - dt, ta - dt], normal=nrm)
+            b.poly(under or 'bld_wood_planks', [ta - dt, tc - dt, tc - dz, ta - dz], normal=nrm)
+    # structure under the tiles: rafters every 0.9 m along the slope, battens across
+    def gone(u, w):
+        i = min(nu - 1, max(0, int((u - U0) / (U1 - U0) * nu)))
+        j = min(nv - 1, max(0, int((w - V0) / (V1 - V0) * nv)))
+        return (i, j) in removed
+
+    def intervals(fixed, lo, hi, step, along_u):
+        out, cur = [], None
+        k = int((hi - lo) / step) + 1
+        for s in range(k + 1):
+            x = lo + (hi - lo) * s / k
+            g = gone(x, fixed) if along_u else gone(fixed, x)
+            if g and inside(*((x, fixed) if along_u else (fixed, x)), m=-0.05):
+                if cur is None:
+                    cur = [x, x]
+                cur[1] = x
+            elif cur is not None:
+                out.append(cur)
+                cur = None
+        if cur is not None:
+            out.append(cur)
+        return out
+
+    wood = 'bld_wood_charred' if mat == 'bld_thatch' else 'bld_wood_planks'
+    rd = 0.075 + 0.07                     # rafter centre depth under the roof surface
+    if True:
+        uo = U0 + 0.35
+        u = uo
+        while u < U1 - 0.2:
+            for (va, vb) in intervals(u, V0, V1, rh * 0.5, along_u=False):
+                lo_ok = va > V0 + rh and inside(u, va - rh, 0.02)
+                hi_ok = vb < V1 - rh and inside(u, vb + rh, 0.02)
+                charred = D.c is not None and rng.random() < 0.5
+                wm = 'bld_wood_charred' if charred else wood
+                a3, c3 = to3(u, va - 0.12, rd), to3(u, vb + 0.12, rd)
+                r = rng.random()
+                if lo_ok and hi_ok:
+                    if r > D.p['rafters']:
+                        timber_piece(b, a3, c3, 0.08, 0.14, rng, mat=wm, splinter=False, ends=False)
+                    else:
+                        # snapped: the upper part sticks out, the lower part sags into the attic
+                        vbk = va + (vb - va) * (0.3 + 0.4 * rng.random())
+                        timber_piece(b, c3, to3(u, vbk, rd), 0.08, 0.14, rng, mat=wm)
+                        ang = math.radians(15 + 30 * rng.random())
+                        L = (vbk - va + 0.12) * (0.8 + 0.2 * rng.random())
+                        dvec = (v * math.cos(ang) - n * math.sin(ang)).normalized()
+                        timber_piece(b, a3, a3 + dvec * L, 0.08, 0.14, rng, mat=wm)
+                elif hi_ok:
+                    st = min(vb - va, 0.3 + 0.9 * rng.random())
+                    tip = to3(u, vb - st, rd)
+                    timber_piece(b, c3, tip, 0.08, 0.14, rng, mat=wm)
+                    if rng.random() < 0.45:
+                        ang = math.radians(30 + 30 * rng.random())
+                        dvec = (-v * math.cos(ang) - Vector((0, 0, 1)) * math.sin(ang)).normalized()
+                        timber_piece(b, tip, tip + dvec * (0.8 + 1.2 * rng.random()), 0.08, 0.14, rng, mat='bld_wood_charred' if charred else wm)
+                elif lo_ok:
+                    st = min(vb - va, 0.25 + 0.7 * rng.random())
+                    timber_piece(b, a3, to3(u, va + st, rd + 0.08 * rng.random()), 0.08, 0.14, rng, mat=wm)
+            u += 0.9
+        # battens
+        bs = 0.38 if tiles_mat else (0.5 if mat == 'bld_roof_tin' else 0.4)
+        w = V0 + bs * 0.5
+        bd = 0.035 + 0.02
+        while w < V1 - 0.1:
+            for (ua, ub) in intervals(w, U0, U1, cw * 0.5, along_u=True):
+                lo_ok = ua > U0 + cw and inside(ua - cw, w, 0.02)
+                hi_ok = ub < U1 - cw and inside(ub + cw, w, 0.02)
+                r = rng.random()
+                a3, c3 = to3(ua - 0.1, w, bd), to3(ub + 0.1, w, bd)
+                if lo_ok and hi_ok and r < 0.45:
+                    timber_piece(b, a3, c3, 0.05, 0.035, rng, mat=wood, splinter=False, ends=False)
+                elif r < 0.85:
+                    if lo_ok:
+                        L = min(ub - ua, 0.15 + 0.8 * rng.random())
+                        timber_piece(b, a3, to3(ua + L, w, bd + 0.06 * rng.random()), 0.05, 0.035, rng, mat=wood)
+                    if hi_ok:
+                        L = min(ub - ua, 0.15 + 0.8 * rng.random())
+                        timber_piece(b, c3, to3(ub - L, w, bd + 0.06 * rng.random()), 0.05, 0.035, rng, mat=wood)
+            w += bs
+    # slipped tiles lying in the holes, and the spill on the ground below the eave
+    for (cu, cv, rr, star) in holes:
+        if tiles_mat:
+            # tiles that lost their battens hang over the upper edge of the hole, tipped down into it
+            for _ in range(int((2 + 4 * rng.random()) * D.p['detail'])):
+                uu = cu + (rng.random() - 0.5) * rr * 1.2
+                ww = cv
+                while ww < V1 - rh and gone(uu, ww):
+                    ww += rh * 0.5
+                if not gone(uu, ww - rh * 0.6) or ww >= V1 - rh or not inside(uu, ww + 0.2, 0.15):
+                    continue
+                tip = math.radians(12 + 30 * rng.random())
+                rot = Matrix((e, v, n)).transposed() @ _rot((rng.random() - 0.5) * 0.5, 0.0, 0.0) @ Matrix.Rotation(-tip, 3, 'X')
+                hang = rot.col[1]
+                pos = to3(uu, ww, 0.025) - hang * 0.12
+                _piece(b, mat, pos, (0.18, 0.38, 0.014), rot, uv=_tile_uv(rng) if mat == 'bld_roof_tiles' else None,
+                       off=(rng.random() * 3, rng.random() * 3))
+        q = to3(cu, V0)
+        outd = Vector((-v.x, -v.y, 0.0))
+        if outd.length > 1e-6 and D.p['tiles'] > 0:
+            outd.normalize()
+            g = q + outd * (0.8 + 1.2 * rng.random())
+            D.add_spill('roof', x=g.x, y=g.y, r=rr, yaw=math.atan2(e.y, e.x), mat=mat)
+    if D.c:
+        # a share of the collapsed roof lies in the heap: remember the eave line over the collapse
+        pass
+    return True
+
+
+def _gutter_damaged(b, D, gutters, pa, pc, gr):
+    """A gutter run with damage: cut where the collapse took the eave, pieces missing (lying below),
+    pieces hanging down from one bracket."""
+    rng = D.rng
+    runs = []
+    if D.c:
+        L = (pc - pa).length
+        k = max(2, int(L / 0.2))
+        cur = None
+        for i in range(k + 1):
+            q = pa.lerp(pc, i / k)
+            ok = D.z_break(q.x, q.y) > q.z + 0.3 and not D.roof_gone(q.x, q.y)
+            if ok and cur is None:
+                cur = q
+            if (not ok or i == k) and cur is not None:
+                end = q if ok else pa.lerp(pc, (i - 1) / k)
+                if (end - cur).length > 0.3:
+                    runs.append((cur, end))
+                cur = None
+    else:
+        runs = [(pa, pc)]
+    for (ra, rc) in runs:
+        L = (rc - ra).length
+        d = (rc - ra) / L
+        k = max(1, int(L / 1.6))
+        for s_ in range(k):
+            a = ra + d * (L * s_ / k)
+            c = ra + d * (L * (s_ + 1) / k)
+            r = rng.random()
+            if r < D.p['gutters'] * 0.15:
+                D.add_spill('piece', what='gutter', x=(a.x + c.x) / 2, y=(a.y + c.y) / 2, dx=d.x, dy=d.y, L=(c - a).length, gr=gr, mat=gutters)
+                continue
+            if r < D.p['gutters'] * 0.3:
+                ang = math.radians(10 + 30 * rng.random())
+                piv, dirv = (a, d) if rng.random() < 0.5 else (c, -d)
+                hang = (dirv * math.cos(ang) - Vector((0, 0, 1)) * math.sin(ang)).normalized()
+                q = piv + hang * (c - a).length
+                b.cyl(gutters, piv, q, gr, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False))
+                b.cyl(gutters, piv, q, gr - 0.006, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False), inside=True)
+                continue
+            b.cyl(gutters, a, c, gr, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False))
+            b.cyl(gutters, a, c, gr - 0.006, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False), inside=True)
+
+
+def _cyl_trimmed(b, D, mat, p0, p1, r, **kw):
+    """Cylinder (ridge/hip tiles) with the parts over the collapse left out."""
+    if not D or not D.c:
+        b.cyl(mat, p0, p1, r, **kw)
+        return
+    p0, p1 = Vector(p0), Vector(p1)
+    k = max(2, int((p1 - p0).length / 0.3))
+    run = None
+    for i in range(k + 1):
+        q = p0.lerp(p1, i / k)
+        ok = not D.roof_gone(q.x, q.y)
+        if ok and run is None:
+            run = q
+        if (not ok or i == k) and run is not None:
+            end = q if ok else p0.lerp(p1, (i - 1) / k)
+            if (end - run).length > 0.1:
+                b.cyl(mat, run, end, r, **kw)
+            run = None
+
+
+def _box_minus(box, cut):
+    """Plan rectangle box minus rectangle cut -> up to four rectangles (x0, x1, y0, y1)."""
+    x0, x1, y0, y1 = box
+    c0, c1, d0, d1 = cut
+    if c1 <= x0 or c0 >= x1 or d1 <= y0 or d0 >= y1:
+        return [box]
+    out = []
+    if c0 > x0:
+        out.append((x0, c0, y0, y1))
+    if c1 < x1:
+        out.append((c1, x1, y0, y1))
+    a0, a1 = max(x0, c0), min(x1, c1)
+    if d0 > y0:
+        out.append((a0, a1, y0, d0))
+    if d1 < y1:
+        out.append((a0, a1, d1, y1))
+    return [r for r in out if r[1] - r[0] > 0.02 and r[3] - r[2] > 0.02]
+
+
+# ---- slabs ---------------------------------------------------------------------------------------
+def _damaged_slab(b, D, x0, x1, y0, y1, z_top, thick, holes, top, regions, bottom, edge, col, F):
+    """slab() with the collapse cut out: the floor broken along a ragged line, boards and joists sticking
+    out over the void, a section of floor hanging down into the room below."""
+    rng = D.rng
+    step = 0.3
+    gx = sorted({x0, x1, *[h[0] for h in holes], *[h[1] for h in holes], *[r[0][0] for r in regions], *[r[0][1] for r in regions],
+                 *[x0 + step * k for k in range(1, int((x1 - x0) / step))]})
+    gy = sorted({y0, y1, *[h[2] for h in holes], *[h[3] for h in holes], *[r[0][2] for r in regions], *[r[0][3] for r in regions],
+                 *[y0 + step * k for k in range(1, int((y1 - y0) / step))]})
+    xs = [x for x in gx if x0 - EPS <= x <= x1 + EPS]
+    ys = [y for y in gy if y0 - EPS <= y <= y1 + EPS]
+    zb = z_top - thick
+    solid, gonec = set(), set()
+    bymat = {}
+    for i in range(len(xs) - 1):
+        for j in range(len(ys) - 1):
+            xm, ym = (xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2
+            if any(h[0] < xm < h[1] and h[2] < ym < h[3] for h in holes):
+                continue
+            p = F.p(xm, ym, z_top)
+            if D.z_break(p.x, p.y) < z_top + 0.25:
+                gonec.add((i, j))
+                continue
+            solid.add((i, j))
+            m = next((mm for (r, mm) in regions if r[0] <= xm <= r[1] and r[2] <= ym <= r[3]), top)
+            if m:
+                bymat.setdefault(m, set()).add((i, j))
+    for m, cells in bymat.items():
+        b.region(m, F, xs, ys, cells, z_top, 1, plane='xy')
+    if bottom and solid:
+        b.region(bottom, F, xs, ys, solid, zb, -1, plane='xy')
+    nx, ny = len(xs) - 1, len(ys) - 1
+    edges = []
+    for (i, j) in solid:
+        for (di, dj) in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ii, jj = i + di, j + dj
+            if not (0 <= ii < nx and 0 <= jj < ny) or (ii, jj) in solid:
+                continue
+            a0, a1, c0, c1 = xs[i], xs[i + 1], ys[j], ys[j + 1]
+            if di == -1:
+                q = [(a0, c1), (a0, c0)]
+            elif di == 1:
+                q = [(a1, c0), (a1, c1)]
+            elif dj == -1:
+                q = [(a0, c0), (a1, c0)]
+            else:
+                q = [(a1, c1), (a0, c1)]
+            b.fpoly(edge, F, [(q[0][0], q[0][1], zb), (q[1][0], q[1][1], zb), (q[1][0], q[1][1], z_top), (q[0][0], q[0][1], z_top)], (di, dj, 0))
+            if (ii, jj) in gonec:
+                edges.append(((a0 + a1) / 2 + di * (a1 - a0) / 2, (c0 + c1) / 2 + dj * (c1 - c0) / 2, di, dj))
+    # broken boards and joists over the void, one hanging section
+    rng.shuffle(edges)
+    for (ex, ey, di, dj) in edges[:int(10 * D.p['detail'])]:
+        L = 0.25 + 0.9 * rng.random()
+        drop = math.radians(5 + 35 * rng.random())
+        dvec = Vector((di, dj, 0)) * math.cos(drop) - Vector((0, 0, 1)) * math.sin(drop)
+        if rng.random() < 0.82:
+            a = F.p(ex - di * 0.05, ey - dj * 0.05, z_top - 0.012)
+            timber_piece(b, a, a + F.dir(dvec.x, dvec.y, dvec.z) * L, 0.14, 0.024, rng, mat='bld_floor_boards')
+        else:
+            a = F.p(ex - di * 0.05, ey - dj * 0.05, z_top - 0.13)
+            timber_piece(b, a, a + F.dir(dvec.x, dvec.y, dvec.z) * (0.5 + 0.6 * rng.random()), 0.12, 0.2, rng,
+                         mat='bld_wood_charred' if rng.random() < 0.4 else 'bld_wood_planks')
+    if edges:
+        # a section of floor hanging down from the broken edge: boards of different lengths on two joists
+        ex, ey, di, dj = edges[0]
+        ang = math.radians(35 + 25 * rng.random())
+        side = Vector((-dj, di, 0))
+        dvec = Vector((di, dj, 0)) * math.cos(ang) - Vector((0, 0, 1)) * math.sin(ang)
+        nb = 5 + int(rng.random() * 3)
+        for k in range(nb):
+            o = (k - (nb - 1) / 2) * 0.15
+            L = 0.7 + 0.8 * rng.random()
+            a = Vector((ex, ey, z_top - 0.012)) + side * o
+            q = a + dvec * L
+            timber_piece(b, F.p(a.x, a.y, a.z), F.p(q.x, q.y, q.z), 0.14, 0.024, rng, mat=top or 'bld_floor_boards', splinter=rng.random() < 0.5)
+        for o in (-0.4, 0.35):
+            a = Vector((ex, ey, z_top - 0.12)) + side * o
+            q = a + dvec * (0.6 + 0.5 * rng.random())
+            timber_piece(b, F.p(a.x, a.y, a.z), F.p(q.x, q.y, q.z), 0.1, 0.18, rng, mat='bld_wood_charred')
+    if col:
+        for (j0, j1, i0, i1) in merge_rects({(j, i) for (i, j) in solid}):
+            b.col(col, F, xs[i0], xs[i1], ys[j0], ys[j1], zb, z_top)
+
+
+# ---- ground debris -------------------------------------------------------------------------------
+def _clear_of_doors(b, x, y, r, z=0.0):
+    """True if a heap of radius r at (x, y) on level z keeps 1.3 m clear of every doorway on that level."""
+    return all(math.hypot(x - d.x, y - d.y) > r + 1.3 for d in b.doors if abs(d.z - z) < 1.5)
+
+
+def _damage_finish(D, b):
+    rng = D.rng
+    det = D.p['detail']
+    for kind, s in D.spills:
+        if kind == 'hole':
+            F, u, z, w, h, t, wall_m = s['F'], s['u'], s['z'], s['w'], s['h'], s['t'], s['wall']
+            size = max(0.4, (w * h) ** 0.5)
+            if _wall_kind(wall_m) == 'wood':
+                p = F.p(u, -0.6 - 0.6 * rng.random(), 0.0)
+                if _clear_of_doors(b, p.x, p.y, 0.8):
+                    scatter(b, p.x, p.y, 0.6 + 0.3 * size, 0.45 + 0.2 * size, rng, yaw=F.yaw, n=int(10 * det), kinds=('splinter',))
+            elif z - h / 2 < 2.6:
+                rx, ry = 0.7 + 0.5 * size + 0.3 * rng.random(), 0.5 + 0.35 * size + 0.2 * rng.random()
+                p = F.p(u + (rng.random() - 0.5) * 0.4, -0.02, 0.0)
+                if _clear_of_doors(b, p.x, p.y, rx):
+                    heap(b, p.x, p.y, rx, ry, 0.3 + 0.3 * size, rng, yaw=F.yaw + math.pi, half=True, wall=wall_m,
+                         chunks=int(16 * det), timber=0, tiles=0)
+            else:
+                p = F.p(u, -1.0 - 1.2 * rng.random(), 0.0)
+                if _clear_of_doors(b, p.x, p.y, 1.0):
+                    scatter(b, p.x, p.y, 0.8 + 0.4 * size, 0.6 + 0.3 * size, rng, yaw=F.yaw, n=int(12 * det),
+                            kinds=('brick', 'brick', 'plaster'))
+            if D.p['inside'] and D.levels and t >= 0.2 and _wall_kind(wall_m) != 'wood':
+                cands = [lv_ for lv_ in D.levels if lv_ <= z - h / 2 + 0.05]
+                lv = max(cands) if cands else None
+                if lv is not None:
+                    q = F.p(u, t + 0.55, 0.0)
+                    if _clear_of_doors(b, q.x, q.y, 0.6, lv) and not D.in_collapse(q.x, q.y, lv + 0.1):
+                        heap(b, q.x, q.y, 0.55 + 0.25 * size, 0.4 + 0.15 * size, 0.12 + 0.08 * size, rng, yaw=F.yaw, half=True,
+                             z0=lv + 0.005, skirt=-0.01, wall=wall_m, chunks=int(8 * det), timber=0, col=None)
+        elif kind == 'roof':
+            if not _clear_of_doors(b, s['x'], s['y'], s['r']):
+                continue
+            mt = s['mat'] if s['mat'] in ('bld_roof_tiles', 'bld_roof_shingle', 'bld_roof_tin', 'bld_thatch') else 'bld_roof_tiles'
+            n = int((6 + 8 * s['r']) * det * D.p['tiles'])
+            if n <= 0:
+                continue
+            if mt == 'bld_thatch':
+                kinds = ('batten', 'splinter')
+            else:
+                kinds = ('tile', 'tile', 'tile', 'batten')
+            scatter(b, s['x'], s['y'], 0.7 + 0.8 * s['r'], 0.5 + 0.5 * s['r'], rng, yaw=s['yaw'], n=n, kinds=kinds, mat_tile=mt,
+                    mat=mt != 'bld_thatch')
+        elif kind == 'piece':
+            if s['what'] == 'gutter':
+                d = Vector((s['dx'], s['dy'], 0))
+                side = Vector((-d.y, d.x, 0))
+                c = Vector((s['x'], s['y'], 0.0)) + side * (0.4 + 0.6 * rng.random()) * (1 if rng.random() < 0.5 else -1)
+                a = math.atan2(d.y, d.x) + (rng.random() - 0.5) * 0.8
+                dv = Vector((math.cos(a), math.sin(a), 0))
+                L = s['L'] * (0.5 + 0.5 * rng.random())
+                b.cyl(s['mat'], c - dv * L / 2 + Vector((0, 0, 0.0)), c + dv * L / 2 + Vector((0, 0, 0.02)), s['gr'], segs=6,
+                      arc=(math.pi / 2 - 0.4, math.pi * 1.5 - 0.4), caps=(False, False))
+            elif s['what'] == 'pipe':
+                c = Vector((s['x'], s['y'], 0.02))
+                a = rng.random() * 6.283
+                dv = Vector((math.cos(a), math.sin(a), 0))
+                b.cyl(s['mat'], c - dv * s['L'] / 2, c + dv * s['L'] / 2 + Vector((0, 0, 0.03)), 0.05, segs=6)
+            elif s['what'] == 'leaf':
+                rot = _rot(s['yaw'] + (rng.random() - 0.5) * 0.6, 0.0, 0.0)
+                _piece(b, s['mat'], (s['x'], s['y'], 0.0 + s['th'] / 2 - 0.01), (s['w'], s['h'], s['th']), rot,
+                       off=(rng.random(), rng.random()), skip=('-z',))
+    # the collapsed corner: one big heap outside, one inside on the floor below the break
+    if D.c and D.c.get('heap', True):
+        c = D.c
+        ox, oy = c.get('out', (0.0, 0.0))
+        r = c['r']
+        hx, hy = c['x'] + ox * r * 0.35, c['y'] + oy * r * 0.35
+        yaw = math.atan2(oy, ox) if (ox or oy) else 0.0
+        heap(b, hx, hy, r * 0.75, r * 0.6, min(1.6, 0.6 + (c['z1'] - c['z0']) * 0.22), rng, yaw=yaw,
+             wall=c.get('wall', 'bld_plaster_ochre'), chunks=int(40 * det), timber=int(5 * det), tiles=int(10 * det))
+        if c.get('floor') is not None and c.get('inner'):
+            # inside, in the corner under the break (kept inside the walls)
+            fz = c['floor']
+            ix0, ix1, iy0, iy1 = c['inner']
+            cxi = ix0 if abs(c['x'] - ix0) < abs(c['x'] - ix1) else ix1
+            cyi = iy0 if abs(c['y'] - iy0) < abs(c['y'] - iy1) else iy1
+            rr = min(1.1, (ix1 - ix0) / 3, (iy1 - iy0) / 3)
+            ix = cxi + (rr if cxi == ix0 else -rr)
+            iy = cyi + (rr if cyi == iy0 else -rr)
+            if _clear_of_doors(b, ix, iy, rr, fz):
+                heap(b, ix, iy, rr * 0.95, rr * 0.95, 0.4 + 0.15 * rng.random(), rng, yaw=0.0, z0=fz + 0.005, skirt=-0.01,
+                     wall=c.get('wall', 'bld_plaster_ochre'), chunks=int(14 * det), timber=int(2 * det), tiles=int(3 * det))
+    for _ in range(D.p['rubble']):
+        if not getattr(D, '_walls', None):
+            break
+        F, L = D._walls[int(rng.random() * len(D._walls))]
+        p = F.p(0.8 + rng.random() * max(0.1, L - 1.6), -0.02, 0.0)
+        if _clear_of_doors(b, p.x, p.y, 1.2):
+            heap(b, p.x, p.y, 1.0 + 0.6 * rng.random(), 0.7 + 0.4 * rng.random(), 0.45 + 0.35 * rng.random(), rng,
+                 yaw=F.yaw + math.pi, half=True, chunks=int(16 * det), timber=1)
+
+
+# ================================================================================================
 # 6. Mesh building, export (glb + shared textures), previews
 # ================================================================================================
 def _uv_axes(n):
@@ -2633,9 +4346,11 @@ def build_meshes(b, smooth_angle=32.0):
     """One mesh object per material: welded, coplanar faces dissolved, world-space UVs, sharp edges by
     angle. Returns (objects, triangles per material)."""
     objs, tris = [], {}
-    for mname in sorted(b.polys):
-        plist = b.polys[mname]
+    uvpolys = getattr(b, 'uvpolys', {})
+    for mname in sorted(set(b.polys) | set(uvpolys)):
+        plist = b.polys.get(mname, [])
         bm = bmesh.new()
+        uvl = bm.loops.layers.uv.new('UVMap')
         for pts, rot in plist:
             vs = [bm.verts.new(p) for p in pts]
             try:
@@ -2643,6 +4358,15 @@ def build_meshes(b, smooth_angle=32.0):
             except ValueError:
                 continue
             f.material_index = 1 if rot else 0
+        for pts, uvs in uvpolys.get(mname, []):
+            vs = [bm.verts.new(p) for p in pts]
+            try:
+                f = bm.faces.new(vs)
+            except ValueError:
+                continue
+            f.material_index = 2
+            for lp, uv in zip(f.loops, uvs):
+                lp[uvl].uv = uv
         bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=2e-4)
         # drop duplicated faces (same vertex set) left by welding coincident polygons
         seen = {}
@@ -2661,9 +4385,12 @@ def build_meshes(b, smooth_angle=32.0):
         bmesh.ops.triangulate(bm, faces=bm.faces[:], quad_method='BEAUTY', ngon_method='BEAUTY')
         bm.normal_update()
         per = period(mname)
-        uvl = bm.loops.layers.uv.new('UVMap')
         ou, ov = b.uv_off
         for f in bm.faces:
+            if f.material_index == 2:
+                f.material_index = 0
+                f.smooth = True
+                continue
             U, V = _uv_axes(f.normal)
             for lp in f.loops:
                 p = lp.vert.co
@@ -2786,13 +4513,17 @@ def relink_textures(path):
             m.pop(k, None)
         if name in MATERIALS:
             m['pbrMetallicRoughness'] = {
-                'baseColorTexture': {'index': tex(f'{TEX_URI}{name}_c.jpg')},
+                'baseColorTexture': {'index': tex(TEX_URI + os.path.basename(tex_paths(name)['c']))},
                 'metallicRoughnessTexture': {'index': tex(f'{TEX_URI}{name}_r.jpg')},
                 'metallicFactor': 1.0, 'roughnessFactor': 1.0,
             }
             m['normalTexture'] = {'index': tex(f'{TEX_URI}{name}_n.jpg')}
             m.pop('alphaMode', None)
+            m.pop('alphaCutoff', None)
             m.pop('doubleSided', None)
+            if name in ALPHA_MATERIALS:
+                m['alphaMode'] = 'MASK'
+                m['alphaCutoff'] = 0.5
         elif name == GLASS:
             m['pbrMetallicRoughness'] = {'baseColorFactor': [0.06, 0.075, 0.08, 0.3], 'metallicFactor': 0.0, 'roughnessFactor': 0.05}
             m['alphaMode'] = 'BLEND'

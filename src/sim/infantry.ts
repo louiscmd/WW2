@@ -102,6 +102,25 @@ export const CLASS_NAMES: Record<InfantryClass, string> = {
   [InfantryClass.SquadLeader]: 'Squad Leader',
 };
 
+/**
+ * Rank shown in kill notices: the usual 1939 private / NCO rank for the job. Wehrmacht: Schütze (rifle private),
+ * Gefreiter (MG and medical lance-corporal), Obergefreiter (picked marksman), Pionier (engineer private),
+ * Unteroffizier (Gruppenführer). Polish Army: strzelec, starszy strzelec, saper (engineer private), kapral (section leader).
+ */
+export function rankName(side: Faction, cls: InfantryClass): string {
+  const de: Record<InfantryClass, string> = {
+    [InfantryClass.Rifleman]: 'Schütze', [InfantryClass.Medic]: 'Gefreiter', [InfantryClass.MachineGunner]: 'Gefreiter',
+    [InfantryClass.Sniper]: 'Obergefreiter', [InfantryClass.Engineer]: 'Pionier', [InfantryClass.AntiTank]: 'Schütze',
+    [InfantryClass.SquadLeader]: 'Unteroffizier',
+  };
+  const pl: Record<InfantryClass, string> = {
+    [InfantryClass.Rifleman]: 'Strzelec', [InfantryClass.Medic]: 'Strzelec', [InfantryClass.MachineGunner]: 'Starszy strzelec',
+    [InfantryClass.Sniper]: 'Starszy strzelec', [InfantryClass.Engineer]: 'Saper', [InfantryClass.AntiTank]: 'Strzelec',
+    [InfantryClass.SquadLeader]: 'Kapral',
+  };
+  return (side === Faction.Germany ? de : pl)[cls] ?? '';
+}
+
 export interface Loadout {
   side: Faction;
   cls: InfantryClass;

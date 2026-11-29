@@ -157,16 +157,18 @@ def holed_disc(name, r0, r1, x_face, thick, n, hole_rc, hole_r, m=3, dish=0.0, p
             hf.append(bm.verts.new((X(hr), hy, hz)))
             hb.append(bm.verts.new((X(hr) - thick, hy, hz)))
         N = len(pol)
+        # wound outward by construction (the sector outline runs clockwise seen from +X): outer face +X, back face
+        # -X, hole walls toward the hole, rim walls toward the hub and the rim
         for i in range(N):
             j = (i + 1) % N
-            bm.faces.new((bf[i], bf[j], hf[j], hf[i]))
-            bm.faces.new((bb[j], bb[i], hb[i], hb[j]))
-            bm.faces.new((hf[i], hf[j], hb[j], hb[i]))
+            bm.faces.new((hf[i], hf[j], bf[j], bf[i]))
+            bm.faces.new((hb[j], hb[i], bb[i], bb[j]))
+            bm.faces.new((hb[i], hb[j], hf[j], hf[i]))
         for i in list(range(0, m)) + list(range(2 * m, 3 * m)):  # inner and outer rim walls
             j = i + 1
-            bm.faces.new((bf[j], bf[i], bb[i], bb[j]))
+            bm.faces.new((bb[j], bb[i], bf[i], bf[j]))
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
-    return T._obj(name, bm)
+    return mk(name, bm)
 
 
 # ------------------------------------------------------------------------------------------------
@@ -297,7 +299,7 @@ def hull(k):
         front, rear = ('right', 'left') if s > 0 else ('left', 'right')
         hatch(k, f, s * 0.75, 1.30, 0.39, 0.42, hinge_side=front, lift=0.015, chamfer=0.02)
         hatch(k, f, s * 0.35, 1.30, 0.39, 0.42, hinge_side=rear, lift=0.015, chamfer=0.02)
-        k.add(f.plate('hatch_frame', rect(0.86, 0.5, s * 0.55, 1.30, chamfer=0.03), 0.01, h=0.004), 'dark')
+        k.add(f.plate('hatch_frame', rect(0.81, 0.445, s * 0.55, 1.30, chamfer=0.025), 0.01, h=0.004), 'dark')  # 1-1.5 cm seam
         # white cross on the rear of the superstructure side
         cross(k, f, s * -1.28, 1.32, 0.4, 0.095, 0.004)
         fl1 = side_frame(s, SX)
@@ -523,6 +525,10 @@ def turret_shell(name, lod=False):
         if i == 0 and not lod:
             continue
         bm.faces.new((b[i], b[j], t[j], t[i]))
+    # the wall quads at the joints with the cupola bulge are twisted: split every one along the same diagonal so the
+    # shell and its inset liner are triangulated alike (left to the exporter, the liner poked through the shell there)
+    walls = [f for f in bm.faces if len(f.verts) == 4]
+    bmesh.ops.triangulate(bm, faces=walls, quad_method='FIXED')
     ob = mk(name, bm)
     return ob, base, top
 
@@ -530,7 +536,9 @@ def turret_shell(name, lod=False):
 def turret(k):
     RT = k.rivets_turret
     shell, base, top = turret_shell('turret_shell')
-    k.add(T.bevel(shell, 0.01, angle=50), 'paint', group='turret')
+    # bevel the roof and floor edges only: at 50 degrees the bevel also caught the concave joint of the side walls
+    # with the cupola bulge and folded faces inside out there
+    k.add(T.bevel(shell, 0.01, angle=62), 'paint', group='turret')
     # the shell is open behind the front plate: a dark inward-facing liner 12 mm inside it closes the view into the
     # turret through the plate joints (they read as dark seams instead of see-through gaps)
     liner, _, _ = turret_shell('turret_liner')
@@ -538,12 +546,15 @@ def turret(k):
     bm.from_mesh(liner.data)
     bmesh.ops.reverse_faces(bm, faces=bm.faces)
     zt = max(v.co.z for v in bm.verts)
+    zb = min(v.co.z for v in bm.verts)
     for v in bm.verts:
         d = V((v.co.x - TUR.x, v.co.y - TUR.y, 0))
         if d.length > 0.02:
             v.co -= d.normalized() * 0.012
         if v.co.z > zt - 1e-6:
             v.co.z -= 0.012
+        elif v.co.z < zb + 1e-6:  # clear of the shell's bevelled floor edge too
+            v.co.z += 0.012
     bm.to_mesh(liner.data)
     bm.free()
     k.add(T.mark_cavity(liner), 'dark', group='turret')
@@ -567,8 +578,11 @@ def turret(k):
     zg = 0.30                                   # gun axis above the wall bottom
     bg = zg / math.cos(math.radians(SLOPE['front']))
     ac = XF                                     # frame a of the centre line (u = -X from the front-right corner)
-    ow, oh = 0.66, 0.38                         # mantlet opening
-    b0, b1 = bg - oh / 2, bg + oh / 2
+    # mantlet opening: only as low as the barrel collar needs at full depression (-10 deg), so the cylindrical mantlet,
+    # which curves away behind the 15 deg plate, does not leave a deep dark slot under the gun
+    ow = 0.66
+    b0, b1 = bg - 0.165, bg + 0.19
+    oh = b1 - b0
     o0, o1 = ac - ow / 2, ac + ow / 2
     # the plate laps 8 mm over the side walls and below the shell's floor edge, so the bevelled joints never open
     # a view into the (open-fronted) shell
@@ -590,11 +604,20 @@ def turret(k):
     corners = ((o0, b0), (o1, b0), (o1, b1), (o0, b1))
     v0 = [bm.verts.new(ff.p(x, y, -0.035)) for x, y in corners]
     v1 = [bm.verts.new(ff.p(x, y, -0.2)) for x, y in corners]
-    for i in range(4):
+    for i in (0, 2):  # top and bottom: dark (the turret interior over and under the mantlet)
         j = (i + 1) % 4
         bm.faces.new((v0[i], v0[j], v1[j], v1[i]))
     bm.faces.new(v1)
     k.add(T.mark_cavity(mk('opening', bm)), 'dark', group='turret')
+    # the opening's side walls are the mantlet's painted cheek plates: they show in the wedge where the drum curves
+    # away behind the plate, which read as two dark slivers beside the mantlet when they were left dark
+    bm = bmesh.new()
+    v0 = [bm.verts.new(ff.p(x, y, -0.035)) for x, y in corners]
+    v1 = [bm.verts.new(ff.p(x, y, -0.2)) for x, y in corners]
+    for i in (1, 3):
+        j = (i + 1) % 4
+        bm.faces.new((v0[i], v0[j], v1[j], v1[i]))
+    k.add(T.mark_cavity(mk('opening_cheeks', bm)), 'paint', group='turret')
     # rain guard over the opening
     k.add(ff.plate('rain_guard', rect(ow + 0.1, 0.045, ac, b1 + 0.03), 0.012, h=0.014, bev=0.003), 'paint', group='turret')
     for sgn in (-1, 1):
@@ -621,7 +644,7 @@ def turret(k):
               handle=False)
         hatch(k, f, ay(yr), hb, dw, dh, hinge_side='left' if s > 0 else 'right', lift=0.015, group='turret', chamfer=0.02)
         T.vision_slit(k, f.p(ay(yf), hb + 0.08, 0.03), f.u, f.v, 0.12, 0.02, frame=0.025, group='turret')
-        k.add(f.plate('door_seam', rect(0.6, 0.43, ay(0.15), hb), 0.01, h=0.004), 'dark', group='turret')
+        k.add(f.plate('door_seam', rect(0.595, 0.415, ay(0.15), hb), 0.01, h=0.004), 'dark', group='turret')
         cross(k, f, ay(-0.34), hb, 0.27, 0.065, 0.004, group='turret')
         cross(k, f, ay(-0.34), hb, 0.27, 0.065, 0.006, group='turret', lod=1)
         # pistol port in the rear corner plate
@@ -719,7 +742,7 @@ def replace_sprocket_idler(k, sp, idl, sgap, sw, igap, iw):
         parts = []
         for s in (-1, 1):
             ring = T.sprocket_ring(f'spr{side}{s}', rp, n, sw, sgap / 2 if s > 0 else -sgap / 2 - sw, tip=0.006, root=0.034, inner=0.075,
-                                   caps=(True, True))
+                                   caps=(True, True), bore=True)
             W.assign(ring, k.mats['paint'])
             parts.append(ring)
         drum = T.revolve('spr_drum', [(-sgap / 2, rp - 0.07), (sgap / 2, rp - 0.07), (sgap / 2, rp - 0.078), (-sgap / 2, rp - 0.078),

@@ -17,7 +17,9 @@ Ground floor (floor 0.0, storey 3.6 m):
 - left, platform side: baggage room (przechowalnia bagazu) with a platform door, a door from the waiting
   room, counter, shelves with luggage, decimal scale and trunks;
 - left, street side: the stair hall of the station master's flat with its own door in the left gable and
-  a straight stair of 19 risers (0.189 m, 0.235 m treads) up to the flat.
+  a dog-leg stair (schody dwubiegowe) of 2 x 10 risers (0.18 m rise, 0.26 m treads, about 35 degrees) with
+  a half landing at 1.8 m against the gable wall, a plastered spine wall between the flights and a boarded
+  closet under the upper flight.
 First floor (3.6 m): station master's flat (mieszkanie zawiadowcy stacji): hall with the stairwell railing,
 living room (tiled stove, table, four chairs, wardrobe, sideboard), bedroom (bed, wardrobe, stove, chair),
 kitchen (coal range, table, chairs, dresser).
@@ -28,12 +30,21 @@ platform canopy on timber brackets with a sawn valance, the separate flat for th
 the ticket window between waiting room and office and the black-on-white name boards are typical. The
 station name BORKOWO is invented (the battle's town is fictional).
 
+The ground floor sits at grade (the game puts the floor 0.03 m above the highest ground under the
+footprint), so the stone plinth is a low band (0.22 m) and the street and gable doors have a flush stone
+threshold slab instead of steps.
+
 AI notes: the game's 2 m navigation grid carves straight 3 m lanes through DOOR_ points; it picks the
 door's axis from its position in the footprint, and the canopy makes the footprint deep, so the front and
 platform doors are kept within |x| < 5.2 m. Every ground-floor room has its own outside door (street,
-platform or gable), so every COVER_ point at a ground-floor window can be reached.
+platform or gable), so every COVER_ point at a ground-floor window can be reached. Every ground-floor
+window has a COVER_ point (the game finds its firing direction by probing the colliders); upper-floor
+windows have none (the AI navigates in 2D only).
 
-    blender -b --factory-startup --python tools/blender/buildings/pl_station.py -- [--preview <dir>] [--only a,b] [--no-export]
+    blender -b --factory-startup --python tools/blender/buildings/pl_station.py -- [--damaged] [--preview <dir>] [--only a,b] [--no-export]
+
+--damaged builds and exports pl_station_damaged: the same station after the bombing of September 1939
+(see damage_spec()): same footprint, front and doors, so a map can swap it for the intact one.
 
 Frame: origin at the ground-floor floor level in the middle of the footprint, street front toward -Y,
 platform toward +Y.
@@ -88,6 +99,9 @@ PAINT = 'bld_window_frame'              # cream paint (valance, fascia, boards)
 IRON = 'bld_iron'
 TIN = 'bld_roof_tin'
 INNER = 'bld_interior_plaster'
+PLINTH = 0.22                           # top of the stone plinth band above the floor
+PITCH, OVERHANG, RTHICK = 40.0, 0.55, 0.18   # roof (RTHICK: the kit's slab thickness, square to the slope)
+DM = None                               # B.Damage of the variant being built (None: the intact station)
 
 AX = (-7.0, -4.8, -1.9, 0.0, 1.9, 4.8, 7.0)     # street-front axes
 BX = (-7.2, -4.6, -1.9, 0.0, 1.9, 4.6, 7.2)     # platform-side axes
@@ -126,11 +140,12 @@ def spec():
     return dict(
         w=W, d=D, t=T, storeys=[GF, FF], slab=SLAB,
         wall=BRICK, inner=INNER,
-        plinth=dict(mat='bld_stone_plinth', top=0.5, proj=0.05),
+        plinth=dict(mat='bld_stone_plinth', top=PLINTH, proj=0.05),
         string=dict(mat=TRIM, levels=[1]),
         cornice=dict(mat=TRIM, proj=0.3),
         quoins=BRICK,
-        roof=dict(kind='hip', pitch=40.0, overhang=0.55, mat='bld_roof_tiles',
+        # plastered eave soffit all round (cream, as the cornice); own roof colliders (roof_colliders())
+        roof=dict(kind='hip', pitch=PITCH, overhang=OVERHANG, mat='bld_roof_tiles', under=TRIM, col=None,
                   downpipes=[(X0 + 0.2, Y0), (X1 - 0.2, Y0), (X0 + 0.2, Y1), (X1 - 0.2, Y1)]),
         openings=dict(front=front, back=back, left=left, right=right),
         ground=dict(top='bld_floor_boards', regions=[((PA_IN, PB_IN, IY0, IY1), 'bld_concrete'),
@@ -241,10 +256,15 @@ def frustum(b, mat, c, z0, z1, r0, r1, segs=10, inside=None, cap=False):
         (ca, sa), (cb, sb) = pts[i], pts[(i + 1) % segs]
         q = [(c[0] + ca * r0, c[1] + sa * r0, z0), (c[0] + cb * r0, c[1] + sb * r0, z0), (c[0] + cb * r1, c[1] + sb * r1, z1),
              (c[0] + ca * r1, c[1] + sa * r1, z1)]
-        nm = ((ca + cb) / 2 * (z1 - z0), (sa + sb) / 2 * (z1 - z0), r0 - r1)
+        # outward normal of the cone surface (radial part positive whichever way the frustum runs)
+        k = 1.0 if z1 > z0 else -1.0
+        nm = ((ca + cb) / 2 * (z1 - z0) * k, (sa + sb) / 2 * (z1 - z0) * k, (r0 - r1) * k)
         b.poly(mat, q, normal=nm)
         if inside:
-            b.poly(inside, q, normal=(-nm[0], -nm[1], -nm[2]))
+            # inner face 4 mm inside the outer one (no coincident faces)
+            qi = [(c[0] + (p[0] - c[0]) * (1 - 0.004 / max(0.02, math.hypot(p[0] - c[0], p[1] - c[1]))),
+                   c[1] + (p[1] - c[1]) * (1 - 0.004 / max(0.02, math.hypot(p[0] - c[0], p[1] - c[1]))), p[2]) for p in q]
+            b.poly(inside, qi, normal=(-nm[0], -nm[1], -nm[2]))
     if cap:
         b.poly(mat, [(c[0] + ca * r1, c[1] + sa * r1, z1) for (ca, sa) in pts], normal=(0, 0, 1))
 
@@ -263,7 +283,7 @@ def lantern(b, F, u, z_mount, reach=0.5):
     end = pts[-1]
     b.cyl(IRON, end, end - Vector((0, 0, 0.12)), 0.014, segs=5, caps=(False, False))
     zs = end.z - 0.12
-    b.cyl(IRON, (end.x, end.y, zs + 0.03), (end.x, end.y, zs - 0.02), 0.035, segs=8, caps=(True, False))
+    b.cyl(IRON, (end.x, end.y, zs + 0.03), (end.x, end.y, zs - 0.02), 0.035, segs=8, caps=(True, True))
     frustum(b, IRON, (end.x, end.y), zs - 0.02, zs - 0.13, 0.05, 0.2, segs=12, inside='bld_plaster_white')
     b.cyl(B.GLASS, (end.x, end.y, zs - 0.03), (end.x, end.y, zs - 0.12), 0.04, segs=8, caps=(False, True))
 
@@ -399,10 +419,19 @@ def canopy(b, xs):
     b.cyl(TIN, (CX0 - 0.05, yg, zg), (CX1 + 0.05, yg, zg), gr, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False))
     b.cyl(TIN, (CX0 - 0.05, yg, zg), (CX1 + 0.05, yg, zg), gr - 0.006, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False), inside=True)
     for xe in (CX0 + 0.12, CX1 - 0.12):
-        zp = zg - 0.32
-        b.cyl(TIN, (xe, yg, zg - 0.04), (xe, yg, zp), 0.045, segs=6, caps=(False, False))
-        b.cyl(TIN, (xe, yg, zp), (xe, CY0 + 0.09, zp - 0.25), 0.045, segs=6, caps=(False, False))
-        b.cyl(TIN, (xe, CY0 + 0.09, zp - 0.25), (xe, CY0 + 0.09, 0.22), 0.045, segs=6, caps=(False, False))
+        # outlet drop below the valance points, then a level pipe back to the wall hung from the soffit on
+        # iron straps, an elbow and the downpipe down the wall
+        zp = Z_OUT - vh - tip - 0.09
+        zw2 = zp - 0.03
+        b.cyl(TIN, (xe, yg, zg - 0.04), (xe, yg, zp + 0.045), 0.045, segs=6, caps=(False, False))
+        b.cyl(TIN, (xe, yg, zp + 0.045), (xe, yg - 0.06, zp), 0.045, segs=6, caps=(False, False))
+        b.cyl(TIN, (xe, yg - 0.06, zp), (xe, CY0 + 0.16, zw2), 0.045, segs=6, caps=(False, False))
+        b.cyl(TIN, (xe, CY0 + 0.16, zw2), (xe, CY0 + 0.09, zw2 - 0.07), 0.045, segs=6, caps=(False, False))
+        for yy in (CY0 + 0.6, CY0 + 1.5, CY1 - 0.45):
+            zz = zp + (zw2 - zp) * (yy - (yg - 0.06)) / ((CY0 + 0.16) - (yg - 0.06))
+            b.cyl(IRON, (xe, yy, zz + 0.04), (xe, yy, ztop(yy) - CTH + 0.005), 0.008, segs=4, caps=(False, False))
+            b.cyl(IRON, (xe - 0.05, yy, zz), (xe + 0.05, yy, zz), 0.012, segs=4)
+        b.cyl(TIN, (xe, CY0 + 0.09, zw2 - 0.07), (xe, CY0 + 0.09, 0.22), 0.045, segs=6, caps=(False, False))
         b.cyl(TIN, (xe, CY0 + 0.09, 0.22), (xe, CY0 + 0.32, 0.04), 0.045, segs=6, caps=(False, True))
         for zz in (1.2, 2.6):
             b.box(IRON, F, xe - 0.055, xe + 0.055, CY0, CY0 + 0.09, zz, zz + 0.025, skip='-y-z')
@@ -640,7 +669,7 @@ def interior(b, sh):
     B.counter(b, b.F, -6.55, 1.95, w=2.6, d=0.6, yaw=math.pi / 2)
     B.shelves(b, b.F, -7.4, PC + 0.075 + 0.2, w=1.8, d=0.38, h=2.2, n=4, yaw=math.pi, seed=8)
     scale(b, b.F, -5.6, 0.75, yaw=0.0)
-    for (x, y, w, d, h, yaw) in ((-8.0, 3.45, 0.7, 0.5, 0.5, 0.1), (-7.7, 2.75, 0.7, 0.45, 0.4, -0.1)):
+    for (x, y, w, d, h, yaw) in ((-8.12, 3.58, 0.6, 0.5, 0.5, 0.06), (-7.7, 2.75, 0.7, 0.45, 0.4, -0.1)):
         crate(b, b.F, x, y, w, d, h, yaw=yaw)
     suitcase(b, b.F, -7.75, 2.75, 0.6, 0.22, 0.42, yaw=-0.1, z=0.4)
     suitcase(b, b.F, -6.55, 1.4, 0.62, 0.2, 0.4, yaw=0.0, z=0.95, mat='bld_door')
@@ -682,9 +711,10 @@ def exterior(b, sh, back_ops):
     ub = lambda x: X1 - x  # noqa: E731
     ul = lambda y: Y1 - y  # noqa: E731
     ur = lambda y: y - Y0  # noqa: E731
-    # entrance steps (street door, gable door of the flat)
-    B.steps(b, Ff, uf(0.0) - 1.15, uf(0.0) + 1.15, -0.05, 2, rise=0.16, going=0.32)
-    B.steps(b, Fl, ul(GD) - 0.8, ul(GD) + 0.8, -0.05, 1, rise=0.16, going=0.35)
+    # stone threshold slabs flush with the floor (the floor is at grade) at the street door and the gable
+    # door of the flat; each block reaches 0.6 m down so it never floats on sloping ground
+    B.steps(b, Ff, uf(0.0) - 1.15, uf(0.0) + 1.15, -0.05, 1, rise=0.16, going=0.45)
+    B.steps(b, Fl, ul(GD) - 0.8, ul(GD) + 0.8, -0.05, 1, rise=0.16, going=0.4)
     # paved platform under the canopy: concrete flags, granite kerb, reaching 0.6 m into the ground
     pz = 0.0
     yk = CY1 + 0.35
@@ -728,10 +758,11 @@ def bell(b, F, u, z):
     b.cyl(IRON, F.p(u, -0.02, z - 0.06), F.p(u, -0.2, z + 0.08), 0.012, segs=4, caps=(False, False))
     c = F.p(u, -0.3, 0.0)
     b.cyl(IRON, (c.x, c.y, z + 0.08), (c.x, c.y, z + 0.02), 0.012, segs=4, caps=(False, False))
-    frustum(b, IRON, (c.x, c.y), z + 0.02, z - 0.1, 0.06, 0.1, segs=10, cap=False)
+    frustum(b, IRON, (c.x, c.y), z + 0.02, z - 0.1, 0.06, 0.1, segs=10, inside=IRON, cap=False)
     b.cyl(IRON, (c.x, c.y, z + 0.035), (c.x, c.y, z + 0.015), 0.062, segs=10, caps=(True, False))
-    frustum(b, IRON, (c.x, c.y), z - 0.1, z - 0.17, 0.1, 0.135, segs=10)
+    frustum(b, IRON, (c.x, c.y), z - 0.1, z - 0.17, 0.1, 0.135, segs=10, inside=IRON)
     b.cyl(IRON, (c.x, c.y, z - 0.17), (c.x, c.y, z - 0.185), 0.135, segs=10, caps=(False, False))
+    b.cyl(IRON, (c.x, c.y, z - 0.17), (c.x, c.y, z - 0.185), 0.135, segs=10, caps=(False, False), inside=True)
     b.cyl('bld_textile', (c.x, c.y, z - 0.12), (c.x, c.y, z - 0.75), 0.008, segs=4, caps=(False, True))
 
 
@@ -838,20 +869,175 @@ def dormer(b, R, xc=0.0, hw=1.2, yd=Y0 + 0.95, h=1.45, pitch=45.0, ov=0.2):
     b.col('brick', F, xc - hw * 0.5, xc + hw * 0.5, yd, yb, ze, zp - 0.3)
 
 
+def roof_colliders(b, R, z_wall):
+    """Roof colliders (the kit's are switched off): 0.2 m solid bands stepping up the hipped roof, each
+    inset so its top outer edge lies on the tile surface (nothing sticks out above the tiles, at most
+    0.2 m of the slope is not solid below a step), and a thin timber box under the eave overhang all
+    round (eave edge to wall face, soffit to wall top). Bands over the collapsed corner of the damaged
+    variant are cut away."""
+    tp = math.tan(math.radians(PITCH))
+    vt = RTHICK / math.cos(math.radians(PITCH))
+    ze, zr = R['z_edge'], R['z_ridge']
+    ex0, ex1, ey0, ey1 = X0 - OVERHANG, X1 + OVERHANG, Y0 - OVERHANG, Y1 + OVERHANG
+    cut = DM.collapse_rect() if (DM is not None and DM.c) else None
+
+    def put(surf, box, z0, z1):
+        for (a0, a1, c0, c1) in (B._box_minus(box, cut) if cut else [box]):
+            b.col(surf, b.F, a0, a1, c0, c1, z0, z1)
+
+    step = 0.2
+    z = z_wall
+    while z < zr - 0.03:
+        zt = min(zr, z + step)
+        i = (zt - ze) / tp
+        box = (ex0 + i, ex1 - i, ey0 + i, ey1 - i)
+        if box[1] - box[0] > 0.05 and box[3] - box[2] > 0.05:
+            put('brick', box, z, zt)
+        z = zt
+    # eave overhang (boarded and plastered soffit, rafter feet): eave edge to the wall face
+    zs = ze - vt
+    for box in ((ex0, ex1, ey0, Y0), (ex0, ex1, Y1, ey1), (ex0, X0, Y0, Y1), (X1, ex1, Y0, Y1)):
+        put('wood', box, zs, z_wall)
+
+
+def gutter_corners(b, R):
+    """The kit's hip-roof gutters stop at the corner points with open ends; close each corner with a short
+    half-round piece of every gutter to the outer edge of the other and an end cap (a mitred corner)."""
+    gr = 0.075
+    vt = RTHICK / math.cos(math.radians(PITCH))
+    zg = R['z_edge'] - vt * 0.45
+    ex0, ex1, ey0, ey1 = X0 - OVERHANG, X1 + OVERHANG, Y0 - OVERHANG, Y1 + OVERHANG
+    for (cx, sx) in ((ex0 - gr, -1), (ex1 + gr, 1)):
+        for (cy, sy) in ((ey0 - gr, -1), (ey1 + gr, 1)):
+            for (d, k) in (((sx, 0), 'x'), ((0, sy), 'y')):
+                pa = Vector((cx, cy, zg))
+                pc = Vector((cx + d[0] * gr, cy + d[1] * gr, zg))
+                for rr, ins in ((gr, False), (gr - 0.006, True)):
+                    b.cyl('bld_roof_tin', pa, pc, rr, segs=6, arc=(math.pi / 2, math.pi * 1.5), caps=(False, False), inside=ins)
+                # end cap: half disc facing outward along the gutter
+                ax = Vector((d[0], d[1], 0))
+                side = Vector((-d[1], d[0], 0))
+                pts = [pc + side * gr * math.cos(math.pi * j / 6) - Vector((0, 0, gr * math.sin(math.pi * j / 6))) for j in range(7)]
+                b.poly('bld_roof_tin', pts, normal=ax)
+                b.poly('bld_roof_tin', pts, normal=-ax)
+
+
 def pendant(b, x, y, z_ceil, drop=0.85, r=0.2):
     """Ceiling lamp: iron rod, enamel shade, bulb."""
     b.cyl(IRON, (x, y, z_ceil), (x, y, z_ceil - drop), 0.01, segs=4, caps=(False, False))
     b.cyl(IRON, (x, y, z_ceil), (x, y, z_ceil - 0.03), 0.07, segs=8, caps=(True, False))
     zs = z_ceil - drop
+    if DM is not None and DM.in_collapse(x, y, zs):
+        return
     b.cyl(IRON, (x, y, zs + 0.05), (x, y, zs - 0.01), 0.05, segs=8, caps=(True, False))
-    b.cyl('bld_plaster_white', (x, y, zs), (x, y, zs - 0.07), r, segs=12, caps=(True, False))
-    b.cyl(B.GLASS, (x, y, zs - 0.03), (x, y, zs - 0.11), 0.045, segs=8, caps=(False, True))
+    # enamel reflector shade: dark green outside, white inside (both faces, seen from above and below)
+    frustum(b, IRON, (x, y), zs, zs - 0.1, 0.06, r, segs=12, inside='bld_plaster_white', cap=False)
+    b.poly(IRON, [(x + 0.06 * math.cos(2 * math.pi * i / 12), y + 0.06 * math.sin(2 * math.pi * i / 12), zs) for i in range(12)],
+           normal=(0, 0, 1))
+    b.poly('bld_plaster_white', [(x + 0.06 * math.cos(2 * math.pi * i / 12), y + 0.06 * math.sin(2 * math.pi * i / 12), zs - 0.002)
+                                 for i in range(12)], normal=(0, 0, -1))
+    b.cyl(B.GLASS, (x, y, zs - 0.02), (x, y, zs - 0.1), 0.045, segs=8, caps=(False, True))
 
 
-def build():
-    b = B.Building(ID, seed=31)
+def gone(x, y, z, m=0.0):
+    """True if plan point (x, y) at height z (or a point within m of it) lies in the collapsed corner of
+    the damaged variant (leave furniture, fittings and lamps out there)."""
+    if DM is None or not DM.c:
+        return False
+    return any(DM.in_collapse(x + dx, y + dy, z) for (dx, dy) in ((0, 0), (m, 0), (-m, 0), (0, m), (0, -m)))
+
+
+def damage_spec():
+    """Battle damage of the _damaged variant: the station after the Luftwaffe raids of the first days of
+    September 1939 (railway stations and junctions were among the first targets) and the fighting for the
+    town. Shell and bomb-splinter holes in the brick walls, the beaver-tail roof torn open with the battens
+    and rafters showing, nearly all glass gone, soot over the broken windows, rubble along the walls, and
+    the upper front right corner (the bedroom of the flat over the traffic office) brought down by a hit.
+    The ground floor (waiting room, office, baggage room, stair hall) stays enterable through every door."""
+    D = B.Damage('heavy', seed=17, collapse='front_right', holes=0.9, roof=1.3, glass=0.92, detail=0.8)
+    # the collapse is set here (shell() keeps a preset one) so its heaps can be placed by collapse_heaps():
+    # the kit's heap would lie across the gable corner, mostly outside the station's footprint, where the
+    # colliders have to be clipped away (a 1.2 m mound one could walk through)
+    D.set_collapse(X1, Y0, GF + 0.72, GF + FF + 0.4, 3.9, floor=GF, inner=(IX0, IX1, IY0, IY1),
+                   out=(0.7071, -0.7071), wall=BRICK, heap=False)
+    return D
+
+
+def collapse_heaps(b, D):
+    """The fallen masonry of the collapsed corner: the big heap in front of the street facade under the
+    break (kept inside the footprint so all of it is solid), a low spill round the gable corner and a heap
+    on the bedroom floor in the corner. Clear of the street door (x 0) and the gable windows."""
+    rng = D.rng
+    det = D.p['detail']
+    B.heap(b, 7.35, -6.0, 1.95, 1.4, 1.15, rng, yaw=0.0, wall=BRICK, chunks=int(40 * det), timber=int(5 * det),
+           tiles=int(10 * det))
+    B.heap(b, X1 - 0.02, -2.9, 1.25, 0.5, 0.42, rng, yaw=-math.pi / 2, half=True, wall=BRICK, chunks=int(12 * det), timber=1)
+    rr = 1.1
+    B.heap(b, IX1 - rr, IY0 + rr, rr * 0.95, rr * 0.95, 0.45, rng, yaw=0.0, z0=GF + 0.005, skirt=-0.01, wall=BRICK,
+           chunks=int(14 * det), timber=int(2 * det), tiles=int(3 * det))
+
+
+
+def collider_bounds(b):
+    x0 = y0 = 1e9
+    x1 = y1 = -1e9
+    for (surf, c, h, yaw) in b.colliders:
+        ca, sa = abs(math.cos(yaw)), abs(math.sin(yaw))
+        ex, ey = ca * h.x + sa * h.y, sa * h.x + ca * h.y
+        x0, x1, y0, y1 = min(x0, c.x - ex), max(x1, c.x + ex), min(y0, c.y - ey), max(y1, c.y + ey)
+    return x0, x1, y0, y1
+
+
+def clip_colliders(b, bounds):
+    """Keeps every collider inside the plan bounds (x0, x1, y0, y1) of the intact station, so the damaged
+    variant has exactly the same footprint (the game takes it from the colliders) and can be swapped in."""
+    x0, x1, y0, y1 = bounds
+    out = []
+    for (surf, c, h, yaw) in b.colliders:
+        ca, sa = abs(math.cos(yaw)), abs(math.sin(yaw))
+        ex, ey = ca * h.x + sa * h.y, sa * h.x + ca * h.y
+        if c.x - ex >= x0 - 1e-6 and c.x + ex <= x1 + 1e-6 and c.y - ey >= y0 - 1e-6 and c.y + ey <= y1 + 1e-6:
+            out.append((surf, c, h, yaw))
+            continue
+        q = yaw / (math.pi / 2)
+        if abs(q - round(q)) < 1e-4:
+            # a box turned by a multiple of 90 degrees (heaps along the gables) is clipped as an axis-aligned one
+            yaw = 0.0
+            h = Vector((ex, ey, h.z))
+        if abs(yaw) > 1e-6:
+            if not (x0 < c.x < x1 and y0 < c.y < y1):
+                continue
+            k = min(1.0, (min(c.x - x0, x1 - c.x) / ex) if ex > 0 else 1.0, (min(c.y - y0, y1 - c.y) / ey) if ey > 0 else 1.0)
+            if k > 0.2:
+                out.append((surf, c, Vector((h.x * k, h.y * k, h.z)), yaw))
+            continue
+        a0, a1 = max(x0, c.x - h.x), min(x1, c.x + h.x)
+        b0, b1 = max(y0, c.y - h.y), min(y1, c.y + h.y)
+        if a1 - a0 > 0.05 and b1 - b0 > 0.05:
+            out.append((surf, Vector(((a0 + a1) / 2, (b0 + b1) / 2, c.z)), Vector(((a1 - a0) / 2, (b1 - b0) / 2, h.z)), yaw))
+    b.colliders[:] = out
+
+
+def build(damaged=False):
+    global DM
+    bounds = None
+    if damaged:
+        b0, _ = build(False)
+        bx0, bx1, by0, by1 = collider_bounds(b0)
+        hx, hy = max(-bx0, bx1), max(-by0, by1)      # the game's footprint is symmetric about the origin
+        bounds = (-hx, hx, -hy, hy)
+    DM = None
+    b = B.Building(ID + ('_damaged' if damaged else ''), seed=31)
     sp = spec()
+    if damaged:
+        sp['damage'] = damage_spec()
     sh = B.shell(b, sp)
+    DM = sh.get('damage')
+    if DM is not None:
+        collapse_heaps(b, DM)
+    roof_colliders(b, sh['roof'], sh['z_wall'])
+    if DM is None:
+        gutter_corners(b, sh['roof'])
     interior(b, sh)
     exterior(b, sh, sp['openings']['back'])
     arches(b, sh, sp)
@@ -862,16 +1048,20 @@ def build():
     c2 = sh['levels'][2] - SLAB
     for (x, y) in ((0.0, -1.0), (5.8, 0.5), (-6.0, 2.2)):
         pendant(b, x, y, c2, drop=0.7)
-    check_markers(b)
+    if DM is not None:
+        clip_colliders(b, bounds)
+    if DM is not None and DM.c:
+        print("COLLAPSE", {k: (round(v, 2) if isinstance(v, float) else v) for k, v in DM.c.items() if k != "ph"})
+    check_markers(b, strict=DM is None)
     return b, sh
 
 
-def check_markers(b):
-    """The game (src/world/builder.ts) takes the outward direction of a DOOR_/COVER_ point from its position
-    in the footprint (|x| / half.x against |z| / half.z, half extents from the colliders). The platform
-    canopy makes this footprint deep, so a cover point at a window near a corner of the long facades
-    would face the gable wall. Such points are dropped (a soldier there would stare at the side wall);
-    doors must all come out right."""
+def check_markers(b, strict=True):
+    """The game (src/world/builder.ts) takes the outward direction of a DOOR_ point from its position in
+    the footprint (|x| / half.x against |z| / half.z, half extents from the colliders): the platform canopy
+    makes the footprint deep, so every door is checked to come out on its own wall. A COVER_ point's firing
+    direction is found by probing the colliders (firingSide(): the nearest wall that is solid at knee
+    height and open at eye height); the same probe is run here and every cover must find its window."""
     hx = hy = 0.0
     for (surf, c, h, yaw) in b.colliders:
         ex = abs(math.cos(yaw)) * h.x + abs(math.sin(yaw)) * h.y
@@ -885,22 +1075,57 @@ def check_markers(b):
         # distance to the long walls against distance to the gables
         return 'y' if (D / 2 - abs(p.y)) < (W / 2 - abs(p.x)) else 'x'
 
+    def solid(x, y, z):
+        for (surf, c, h, yaw) in b.colliders:
+            if abs(z - c.z) > h.z:
+                continue
+            ca, sa = math.cos(yaw), math.sin(yaw)
+            px, py = x - c.x, y - c.y
+            if abs(px * ca + py * sa) <= h.x and abs(-px * sa + py * ca) <= h.y:
+                return True
+        return False
+
+    def firing(p):
+        best, bt = None, 1e9
+        for (dx, dy) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            t = 0.1
+            while t <= 2.0 + 1e-9:
+                if solid(p.x + dx * t, p.y + dy * t, p.z + 0.5):
+                    if not solid(p.x + dx * (t + 0.15), p.y + dy * (t + 0.15), p.z + 1.45) and t < bt:
+                        best, bt = (dx, dy), t
+                    break
+                t += 0.1
+        return best
+
+    def wall_out(p):
+        # outward normal of the nearest outer wall
+        d = {(-1, 0): p.x - X0, (1, 0): X1 - p.x, (0, -1): p.y - Y0, (0, 1): Y1 - p.y}
+        return min(d, key=d.get)
+
     bad_doors = [tuple(round(v, 2) for v in p) for p in b.doors if game_axis(p) != true_axis(p)]
-    keep = [p for p in b.covers if game_axis(p) == true_axis(p)]
-    dropped = len(b.covers) - len(keep)
-    b.covers[:] = keep
-    print(f'MARKERS half ({hx:.2f}, {hy:.2f}); doors {len(b.doors)} (wrong axis: {bad_doors}); cover kept {len(keep)}, dropped {dropped}')
+    bad_cover = [(tuple(round(v, 2) for v in p), firing(p)) for p in b.covers if firing(p) != wall_out(p)]
+    print(f'MARKERS half ({hx:.2f}, {hy:.2f}); doors {len(b.doors)} (wrong axis: {bad_doors}); cover {len(b.covers)} '
+          f'(no window found: {bad_cover})')
     assert not bad_doors, bad_doors
+    if strict:
+        assert not bad_cover, bad_cover
+    else:
+        # damaged variant: a shell hole or the collapse can take the wall round a window; drop such points
+        bad = set(p for (p, _) in bad_cover)
+        b.covers[:] = [p for p in b.covers if tuple(round(v, 2) for v in p) not in bad]
 
 
 if __name__ == '__main__':
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-    b, sh = build()
+    damaged = '--damaged' in argv
+    b, sh = build(damaged)
     out_path = argv[argv.index('--out') + 1] if '--out' in argv else None
     if '--no-export' in argv:
-        B.build_meshes(b)
+        objs, tris = B.build_meshes(b)
+        print(f'TRIS {sum(tris.values())}', {k: v for k, v in sorted(tris.items(), key=lambda kv: -kv[1])[:12]})
+        print(f'COLLIDERS {len(b.colliders)} DOORS {len(b.doors)} COVER {len(b.covers)}')
     else:
-        B.export(b, path=out_path, budget=25000)
+        B.export(b, path=out_path, budget=40000 if damaged else 25000)
     print('ROOF', sh['roof']['z_ridge'], 'WALL', sh['z_wall'], 'EAVE', sh['roof']['wall_top'])
     if '--preview' in argv:
         out = argv[argv.index('--preview') + 1]
@@ -945,6 +1170,10 @@ if __name__ == '__main__':
             ('int_landing', (-3.5, -3.6, z1 + 1.75), (-7.0, -1.0, z1 - 0.6), dict(lens=16)),
             ('int_kitchen', (-3.4, 3.8, z1 + 1.6), (-8.0, 0.8, z1 + 0.8), dict(lens=16)),
             ('int_bedroom', (3.4, -3.7, z1 + 1.6), (7.0, 3.0, z1 + 0.8), dict(lens=16)),
+            ('corner_34', (19.0, -15.0, 8.0), (6.5, -2.5, 5.0), dict(lens=32)),
+            ('corner_eye', (14.0, -10.0, 1.7), (7.0, -3.5, 4.0), dict(lens=28)),
+            ('roof_top', (4.0, -14.0, 18.0), (2.0, 0.0, 7.5), dict(lens=32)),
+            ('int_office', (3.6, -3.6, 1.65), (8.0, 2.5, 1.2), dict(lens=16)),
         ]
         for (name, loc, target, kw) in shots:
             if pick and name not in pick:

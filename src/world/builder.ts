@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { Rng } from '../core/math';
 import type { SurfaceMaterial } from '../sim/ballistics';
 import { mat, PALETTE } from './assets';
-import { buildingAsset } from './models';
+import { buildingAsset, kitMaterial } from './models';
 import { CollisionWorld } from './collision';
 import { InstancedBuildings, lodMaterial } from './lod';
 import type { TreeData, TreeKind } from './vegetation';
@@ -23,6 +23,30 @@ export interface CoverPoint {
 }
 
 const _m = new Matrix4();
+
+/** How a kit building is varied where it is placed: mirrored, and/or its facade plaster swapped. */
+export interface BuildingVariant {
+  mirror?: boolean;
+  /** Name of a kit plaster material (bld_plaster_ochre / cream / grey) for the facade. */
+  plaster?: string;
+}
+
+/** Reverses the triangle order of a non-indexed geometry (after a mirroring transform). */
+function flipWinding(g: BufferGeometry): void {
+  for (const name of Object.keys(g.attributes)) {
+    const at = g.getAttribute(name);
+    const n = at.itemSize, arr = at.array as Float32Array;
+    for (let t = 0; t + 2 < at.count; t += 3) {
+      for (let k = 0; k < n; k++) {
+        const i1 = (t + 1) * n + k, i2 = (t + 2) * n + k;
+        const v = arr[i1];
+        arr[i1] = arr[i2];
+        arr[i2] = v;
+      }
+    }
+    at.needsUpdate = true;
+  }
+}
 const _q = new Quaternion();
 const _s = new Vector3();
 const _p = new Vector3();
@@ -450,12 +474,15 @@ export class Builder {
    * on a slope, but at most 0.55 m above the lowest point (the kit's plinth reaches 0.6 m down).
    * Returns false if the model is not loaded (the caller can fall back to a procedural building).
    */
-  building(id: string, x: number, z: number, yaw: number, floorY?: number, instanced = false): boolean {
+  building(id: string, x: number, z: number, yaw: number, floorY?: number, instanced = false, variant: BuildingVariant = {}): boolean {
     const a = buildingAsset(id);
     if (!a) return false;
     const c = Math.cos(yaw), s = Math.sin(yaw);
-    const wx = (lx: number, lz: number): number => x + lx * c + lz * s;
-    const wz = (lx: number, lz: number): number => z - lx * s + lz * c;
+    // mirrored variant: the building's local x is flipped (a neighbour that is the same kit house reads as
+    // its mirror image, door and shop front on the other side); only for merged (not instanced) placement
+    const ms = variant.mirror && !instanced ? -1 : 1;
+    const wx = (lx: number, lz: number): number => x + ms * lx * c + lz * s;
+    const wz = (lx: number, lz: number): number => z - ms * lx * s + lz * c;
     const range = (): [number, number] => {
       let lo = Infinity, hi = -Infinity;
       for (let u = -1; u <= 1; u += 0.25) {
@@ -480,7 +507,7 @@ export class Builder {
     let g = hi + 0.03;
     if (floorY !== undefined) g = floorY;
     _q.setFromEuler(_e.set(0, yaw, 0, 'YXZ'));
-    const world = new Matrix4().compose(_p.set(x, g, z), _q, _s.set(1, 1, 1));
+    const world = new Matrix4().compose(_p.set(x, g, z), _q, _s.set(ms, 1, 1));
     if (instanced) {
       let list = this.lodNear.get(id);
       if (!list) this.lodNear.set(id, (list = []));
@@ -489,19 +516,25 @@ export class Builder {
     for (const part of instanced ? [] : a.parts) {
       const geom = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
       geom.applyMatrix4(new Matrix4().multiplyMatrices(world, part.matrix));
-      let list = this.buckets.get(part.material);
-      if (!list) this.buckets.set(part.material, (list = []));
+      if (ms < 0) flipWinding(geom);
+      // re-plastered variant: the facade plaster swapped for another kit plaster (same texture set and
+      // batch, another colour), so identical neighbours do not share one colour
+      const repl = variant.plaster && part.material.name.startsWith('bld_plaster_') && part.material.name !== 'bld_plaster_white'
+        ? kitMaterial(variant.plaster) : null;
+      const material = repl ?? part.material;
+      let list = this.buckets.get(material);
+      if (!list) this.buckets.set(material, (list = []));
       list.push(geom);
     }
     const SURF: SurfaceMaterial[] = ['earth', 'sand', 'sandbag', 'wood', 'brick', 'concrete', 'steel', 'glass'];
     for (const k of a.colliders) {
       const surf = SURF.includes(k.surface as SurfaceMaterial) ? (k.surface as SurfaceMaterial) : 'brick';
-      this.col.addBox(wx(k.c.x, k.c.z), g + k.c.y, wz(k.c.x, k.c.z), k.h.x, k.h.y, k.h.z, yaw + k.yaw, surf, true, surf !== 'glass');
+      this.col.addBox(wx(k.c.x, k.c.z), g + k.c.y, wz(k.c.x, k.c.z), k.h.x, k.h.y, k.h.z, yaw + ms * k.yaw, surf, true, surf !== 'glass');
     }
     const outward = (p: Vector3): [number, number] => {
       const ax = Math.abs(p.x) / Math.max(0.1, a.half.x) > Math.abs(p.z) / Math.max(0.1, a.half.z);
       const nlx = ax ? Math.sign(p.x) : 0, nlz = ax ? 0 : Math.sign(p.z);
-      return [nlx * c + nlz * s, -nlx * s + nlz * c];
+      return [ms * nlx * c + nlz * s, -ms * nlx * s + nlz * c];
     };
     for (const d of a.doors) {
       const [nx, nz] = outward(d);
@@ -523,7 +556,7 @@ export class Builder {
           const open = !solidAt(p.x + dx * (t + 0.15), p.y + 1.45, p.z + dz * (t + 0.15));
           if (open && t < bestT) {
             bestT = t;
-            best = [dx * c + dz * s, -dx * s + dz * c];
+            best = [ms * dx * c + dz * s, -ms * dx * s + dz * c];
           }
           break;
         }

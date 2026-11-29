@@ -6,13 +6,17 @@
 // shrine and an abandoned refugee cart, so the attacker has covered routes as well as the exposed road.
 // The defenders hold the west end from a trench, a street barricade and the houses.
 //
-// Buildings come from the Blender kit (Builder.building) where loaded, with procedural fallbacks.
+// Buildings come from the Blender kit (Builder.building) where loaded, with procedural fallbacks. The town is
+// shown as it was after the fighting of 1 September: battle-damaged kit variants where the bombs and shells fell
+// (station and goods yard, the station end of the street, the west end; a few round the square), see
+// townDamageChance. The station stands parallel to the main line (the terrain's railway) with its platform.
 // Coordinates are relative to the town centre T (COUNTRYSIDE.town); x = east, z = toward the railway.
 import { BoxGeometry, CylinderGeometry } from 'three';
-import { COUNTRYSIDE } from '../../sim/terrain';
+import { COUNTRYSIDE, countrysideTerrain } from '../../sim/terrain';
 import { mat, PALETTE } from '../assets';
-import { Builder } from '../builder';
+import { Builder, BuildingVariant } from '../builder';
 import { buildingAsset } from '../models';
+import { railway } from './common';
 
 export const TOWN = {
   /** Main street (east-west) and the cross street to the station (north-south), relative to T. */
@@ -35,15 +39,95 @@ function half(id: string, fx: number, fz: number): { x: number; z: number } {
   return a ? { x: a.half.x, z: a.half.z } : { x: fx, z: fz };
 }
 
-/** Places a kit building or, if it is not loaded, the procedural stand-in. */
-function place(b: Builder, id: string, x: number, z: number, yaw: number, fallback: Fallback): void {
-  if (!b.building(id, x, z, yaw)) fallback(b, x, z, yaw);
+/**
+ * Battle damage of 1 September 1939, as a chance (0..1) that the building at a town-relative point is a
+ * damaged one. The Luftwaffe bombed the railway junction that morning: the station, the goods yard and the
+ * houses at the station end of the street took the bombs (heavy). The fighting at the west end brought
+ * German artillery and mortar fire down on the first houses (heavy there, thinning toward the square).
+ * The square took a later dive-bomber raid (light); the east end and the German-held farmstead are
+ * untouched. Most of the town is still standing, as small towns were after the first days.
+ */
+export function townDamageChance(lx: number, lz: number): number {
+  if (lx < TOWN.westEnd - 60) return 0; // the farmstead and fields west of the town (German assembly area)
+  const dStation = Math.hypot(lx - TOWN.station.x, lz - TOWN.station.z);
+  const dYard = Math.hypot(lx - TOWN.yard.x, lz - TOWN.yard.z);
+  if (dStation < 25) return 1; // the station building itself: the bombers' aiming point
+  if (dYard < 45) return 0.7;
+  if (lz > 280) return 0.6; // the station end of the street: bombs short of the tracks
+  if (lz > 200) return 0.35;
+  if (lz > TOWN.square.z + TOWN.square.hz + 10) return 0.1; // the rest of the station street
+  if (lx < -170) return 0.6; // the west end, where the attack came in
+  if (lx < -120) return 0.35;
+  if (lx < -TOWN.square.hx - 4) return 0.15;
+  if (lx <= TOWN.square.hx + 4) return 0.22; // the market square: the dive-bomber raid
+  return 0.05; // east of the square
+}
+
+/** A stable pseudo-random number in [0, 1) for a world point (independent of the map's random sequence). */
+function hash01(x: number, z: number): number {
+  const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/** Kit buildings placed on the town map, intact and damaged (read by the map check in the browser). */
+export const townBuildingStats = { intact: 0, damaged: 0, fallback: 0 };
+
+/**
+ * Places a kit building or, if it is not loaded, the procedural stand-in. Where the town was hit
+ * (townDamageChance), the battle-damaged variant of the same kit building is used: it has the same
+ * footprint and doors, so streets, spawns and routes stay as they are.
+ */
+function place(b: Builder, id: string, x: number, z: number, yaw: number, fallback: Fallback, damage = true, variant: BuildingVariant = {}): void {
+  const T = COUNTRYSIDE.town;
+  const hit = damage && hash01(x, z) < townDamageChance(x - T.x, z - T.z);
+  const dmg = `${id}_damaged`;
+  if (hit && buildingAsset(dmg) && b.building(dmg, x, z, yaw, undefined, false, variant)) {
+    townBuildingStats.damaged++;
+    return;
+  }
+  if (b.building(id, x, z, yaw, undefined, false, variant)) townBuildingStats.intact++;
+  else {
+    townBuildingStats.fallback++;
+    fallback(b, x, z, yaw);
+  }
 }
 
 const fbTown = (h: number, color: number): Fallback => (b, x, z, yaw) => b.house(x, z, yaw, 11, 10, h, color, PALETTE.roofTile, 'brick');
 const fbCottage: Fallback = (b, x, z, yaw) => b.house(x, z, yaw, 10, 7, 3, 0xcbc2a8, PALETTE.roofThatch, 'wood');
 const fbBarn: Fallback = (b, x, z, yaw) => b.house(x, z, yaw, 14, 8, 4.5, PALETTE.wood, PALETTE.roofThatch, 'wood');
 const fbStation: Fallback = (b, x, z, yaw) => b.house(x, z, yaw, 18, 9, 7, PALETTE.brick, 0x3f3b36, 'brick');
+
+const PLASTERS = ['bld_plaster_ochre', 'bld_plaster_cream', 'bld_plaster_grey'];
+
+/**
+ * Picks the next house of a street so that no house is the copy of its neighbour: a different kit building
+ * where the street has a choice, otherwise the same one mirrored and re-plastered in another colour.
+ */
+export class StreetVariety {
+  private prev: { id: string; mirror: boolean; plaster: number } | null = null;
+  constructor(private readonly rng: () => number) {}
+
+  next(ids: string[]): { id: string; variant: BuildingVariant } {
+    let id = ids[Math.floor(this.rng() * ids.length) % ids.length];
+    const p = this.prev;
+    if (p && id === p.id) {
+      const other = ids.filter((i) => i !== p.id);
+      if (other.length) id = other[Math.floor(this.rng() * other.length) % other.length];
+    }
+    let mirror = this.rng() < 0.5, plaster = Math.floor(this.rng() * PLASTERS.length) % PLASTERS.length;
+    if (p && id === p.id) {
+      mirror = !p.mirror;
+      if (plaster === p.plaster) plaster = (plaster + 1 + Math.floor(this.rng() * (PLASTERS.length - 1))) % PLASTERS.length;
+    }
+    this.prev = { id, mirror, plaster };
+    return { id, variant: { mirror, plaster: PLASTERS[plaster] } };
+  }
+
+  /** A gap in the street (a lane or gateway): the next house is not a neighbour. */
+  gap(): void {
+    this.prev = null;
+  }
+}
 
 /**
  * A row of buildings along a street from x0 to x1 at street line z (relative), fronts facing the street.
@@ -53,17 +137,21 @@ function row(b: Builder, T: { x: number; z: number }, ids: string[], x0: number,
   setback: number, gapEvery: number, fb: Fallback, rngPick: () => number): void {
   let x = x0;
   let n = 0;
+  const street = new StreetVariety(rngPick);
   while (x < x1) {
-    const id = ids[Math.floor(rngPick() * ids.length) % ids.length];
+    const { id, variant } = street.next(ids);
     const h = half(id, 5.5, 5);
     if (x + h.x * 2 > x1) break;
     // front (+Z of the building) toward the street
     const yaw = side < 0 ? 0 : Math.PI;
     const cz = zStreet + side * (setback + h.z);
-    place(b, id, T.x + x + h.x, T.z + cz, yaw, fb);
+    place(b, id, T.x + x + h.x, T.z + cz, yaw, fb, true, variant);
     x += h.x * 2 + 0.6;
     n++;
-    if (gapEvery && n % gapEvery === 0) x += 7; // a gateway or lane between houses
+    if (gapEvery && n % gapEvery === 0) {
+      x += 7; // a gateway or lane between houses
+      street.gap();
+    }
   }
 }
 
@@ -145,25 +233,64 @@ export function cart(b: Builder, x: number, z: number, yaw: number, loaded: bool
   }
 }
 
-/** Freight wagon on the track (PKP covered goods wagon). */
+/**
+ * The main line through the town (the terrain's railway, countrysideTerrain.rails): its z and unit direction
+ * at a town-relative x, so the station, platform, siding and yard line up with the rails that are drawn.
+ */
+function mainLine(lx: number): { z: number; dx: number; dz: number } {
+  const T = COUNTRYSIDE.town, line = countrysideTerrain.rails[0], x = T.x + lx;
+  for (let i = 0; i + 1 < line.length; i++) {
+    const a = line[i], c = line[i + 1];
+    if (x < a.x || x > c.x) continue;
+    const len = Math.hypot(c.x - a.x, c.z - a.z);
+    return { z: a.z + ((c.z - a.z) * (x - a.x)) / (c.x - a.x) - T.z, dx: (c.x - a.x) / len, dz: (c.z - a.z) / len };
+  }
+  return { z: 400, dx: 1, dz: 0 };
+}
+
+/**
+ * PKP covered goods wagon (type Kdn of the 1930s) standing on the track: plank body with a curved roof
+ * line, sliding door, steel underframe, two axles with spoked wheels on the rails, buffers at both ends.
+ * yaw turns its long side along the track (as the box helpers: local z = length).
+ */
 function wagon(b: Builder, x: number, z: number, yaw: number): void {
-  const g = b.ground(x, z);
-  b.box(x, g + 0.95, z, 2.8, 2.6, 8.5, yaw, 0x5a3a2a, 'wood');
-  b.box(x, g + 3.55, z, 3.0, 0.25, 8.7, yaw, 0x3a3a38, null);
-  b.box(x, g + 0.35, z, 2.4, 0.6, 7.6, yaw, 0x2a2a28, 'steel');
+  const g = b.ground(x, z) + 0.27; // rail top (sleepers 0.14, rails 0.14 on the ballast)
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
+  const steel = 0x262624, wheel = mat(0x2a2826, { metalness: 0.6, roughness: 0.5 });
+  b.box(x, g + 1.15, z, 2.7, 2.35, 8.0, yaw, 0x5a3a2a, 'wood'); // body
+  b.box(x, g + 3.5, z, 2.9, 0.12, 8.2, yaw, 0x3a3a38, null); // roof
+  b.box(x, g + 3.62, z, 2.2, 0.1, 8.2, yaw, 0x3a3a38, null); // roof crown
+  b.box(x, g + 0.85, z, 2.5, 0.3, 8.6, yaw, steel, 'steel'); // underframe
+  for (const side of [-1, 1]) {
+    const [dx, dz] = at(side * 1.37, 0);
+    b.box(dx, g + 1.2, dz, 0.06, 2.1, 1.8, yaw, 0x4e3324, null); // sliding door
+    const [rx, rz] = at(side * 1.37, 0);
+    b.box(rx, g + 3.25, rz, 0.08, 0.06, 2.0, yaw, steel, null); // door rail
+  }
+  for (const lz of [-2.25, 2.25]) {
+    for (const side of [-0.72, 0.72]) {
+      const [wx, wz] = at(side, lz);
+      b.add(new CylinderGeometry(0.47, 0.47, 0.12, 14), wheel, wx, g + 0.47, wz, yaw, 0, Math.PI / 2);
+    }
+    const [ax, az] = at(0, lz);
+    b.box(ax, g + 0.42, az, 1.6, 0.1, 0.1, yaw, steel, null); // axle
+  }
+  for (const end of [-1, 1]) {
+    for (const side of [-0.85, 0.85]) {
+      const [bx, bz] = at(side, end * 4.45);
+      b.add(new CylinderGeometry(0.17, 0.17, 0.5, 10), mat(steel), bx, g + 1.05, bz, yaw, Math.PI / 2, 0);
+    }
+  }
 }
 
 export function buildRailwayTown(b: Builder): void {
+  townBuildingStats.intact = townBuildingStats.damaged = townBuildingStats.fallback = 0;
   const T = COUNTRYSIDE.town;
   const A = (x: number, z: number): [number, number] => [T.x + x, T.z + z];
   const west = { x: T.x - 900, z: T.z + 40 }; // where the attack comes from
   const pick = (): number => b.rng.next();
   const mz = TOWN.mainZ;
-  /** A concrete slab (platform, ramp) at a town-relative point, standing on the ground. */
-  const slab = (lx: number, lz: number, w: number, h: number, d: number, color: number): void => {
-    const [x, z] = A(lx, lz);
-    b.box(x, b.ground(x, z), z, w, h, d, 0, color, 'concrete');
-  };
 
   // ---- Market square (rynek): town houses round it fronting onto it, the parish church on its south side
   // with the tower facing the square, a well, lamps ----
@@ -172,7 +299,7 @@ export function buildRailwayTown(b: Builder): void {
   {
     // the church stands just off the square, its tower front on the square's south edge
     const [cx, cz] = A(0, sq.z - sq.hz - half('pl_church', 6, 12).z);
-    place(b, 'pl_church', cx, cz, 0, (bb, x, z) => bb.church(x, z + 10, Math.PI));
+    place(b, 'pl_church', cx, cz, 0, (bb, x, z) => bb.church(x, z + 10, Math.PI), false); // the church survived
   }
   const gap = half('pl_church', 6, 12).x + 4;
   // north side: houses north of the edge line, fronts facing south onto the square
@@ -213,22 +340,59 @@ export function buildRailwayTown(b: Builder): void {
   // ---- Street north to the station: houses, then the goods yard and the station ----
   for (const side of [-1, 1] as const) {
     let z = sq.z + sq.hz + 16;
+    const street = new StreetVariety(pick);
     while (z < 330) {
-      const id = pick() < 0.6 ? 'pl_cottage_brick' : 'pl_townhouse';
+      const { id, variant } = street.next(pick() < 0.6 ? ['pl_cottage_brick'] : ['pl_townhouse']);
       const h = half(id, 5.5, 5);
       const x = TOWN.stationX + side * (7 + h.z);
-      place(b, id, T.x + x, T.z + z + h.x, side < 0 ? Math.PI / 2 : -Math.PI / 2, fbTown(6.5, side < 0 ? ochre : cream));
-      z += h.x * 2 + 1 + (pick() < 0.3 ? 8 : 0);
+      place(b, id, T.x + x, T.z + z + h.x, side < 0 ? Math.PI / 2 : -Math.PI / 2, fbTown(6.5, side < 0 ? ochre : cream), true, variant);
+      const lane = pick() < 0.3;
+      z += h.x * 2 + 1 + (lane ? 8 : 0);
+      if (lane) street.gap();
     }
   }
-  // Station on the town side of the tracks, platform toward the rails
-  place(b, 'pl_station', ...A(TOWN.station.x, TOWN.station.z), Math.PI, fbStation);
-  slab(TOWN.station.x, TOWN.station.z + 14, 70, 0.8, 4, 0x8d8779); // platform
-  // Goods yard: warehouses, wagons on the siding, loading ramp, water tower, stacked crates
+  // Station on the town side of the tracks, parallel to them, its platform side toward the rails. A low
+  // paved platform (0.35 m, as on country stations of the 1930s) runs from the building to the track edge
+  // with a stone kerb; the station square in front of the building ends the street from the town.
+  {
+    const st = TOWN.station, ml = mainLine(st.x);
+    const nx = ml.dz, nz = -ml.dx; // unit normal from the rails toward the town
+    const yaw = Math.PI + Math.atan2(-ml.dz, ml.dx);
+    const dist = half('pl_station', 9, 4.5).z + 11.8; // building centre to the track centre
+    const sx = st.x + nx * dist, sz = ml.z + nz * dist;
+    place(b, 'pl_station', ...A(sx, sz), yaw, fbStation);
+    const pYaw = Math.atan2(-ml.dz, ml.dx);
+    const edge = 1.75, width = dist - half('pl_station', 9, 4.5).z - 0.3 - edge; // to 0.3 m off the back wall
+    const pc = edge + width / 2;
+    const [px, pz] = A(st.x + nx * pc, ml.z + nz * pc);
+    const pg = b.ground(px, pz);
+    b.box(px, pg - 0.2, pz, 76, 0.55, width, pYaw, 0x7d786e, 'concrete'); // paving (setts on sand)
+    const [kx, kz] = A(st.x + nx * (edge + 0.2), ml.z + nz * (edge + 0.2));
+    b.box(kx, pg - 0.2, kz, 76, 0.57, 0.4, pYaw, 0xa29c8e, 'concrete'); // granite kerb at the track edge
+  }
+  // Goods yard: warehouses, a siding beside the main line with goods wagons, a loading ramp along the siding,
+  // water tower, stacked crates
   place(b, 'pl_barn', ...A(TOWN.yard.x - 20, TOWN.yard.z - 22), 0, fbBarn);
   place(b, 'pl_barn', ...A(TOWN.yard.x + 16, TOWN.yard.z - 22), 0, fbBarn);
-  for (let i = 0; i < 4; i++) wagon(b, ...A(TOWN.yard.x - 40 + i * 10, TOWN.yard.z + 30), Math.PI / 2 + 0.06);
-  slab(TOWN.yard.x, TOWN.yard.z + 18, 30, 1.2, 6, 0x8d8779); // loading ramp
+  {
+    // the siding runs 4.5 m off the main line on the town side, joined to it by points at both ends
+    const off = (lx: number, d: number): { x: number; z: number } => {
+      const ml = mainLine(lx);
+      return { x: T.x + lx + ml.dz * d, z: T.z + ml.z - ml.dx * d };
+    };
+    railway(b, [off(60, 0.9), off(85, 3.6), off(100, 4.5), off(200, 4.5), off(215, 3.6), off(240, 0.9)]);
+    const ml = mainLine(TOWN.yard.x), wYaw = Math.atan2(ml.dx, ml.dz); // local z (the wagon's length) along the rails
+    for (let i = 0; i < 4; i++) {
+      const p = off(TOWN.yard.x - 22 + i * 9.2, 4.5);
+      wagon(b, p.x, p.z, wYaw);
+    }
+    // loading ramp: stone-faced, wagon-floor high, its edge 0.2 m off the wagons' sides
+    const r = off(TOWN.yard.x - 8, 4.5 + 1.35 + 0.2 + 3);
+    b.box(r.x, b.ground(r.x, r.z), r.z, 6, 1.1, 30, wYaw, 0x8d8779, 'concrete');
+    // behind the wagons (their track side, away from the town): the cover points lie 0.7 m beyond this line
+    const c0 = off(TOWN.yard.x - 25, 4.5 - 1.35 - 0.1), c1 = off(TOWN.yard.x + 9, 4.5 - 1.35 - 0.1);
+    coverLine(b, c0.x, c0.z, c1.x, c1.z, { x: T.x, z: T.z });
+  }
   {
     const [x, z] = A(TOWN.yard.x + 45, TOWN.yard.z);
     const g = b.ground(x, z);
@@ -239,8 +403,6 @@ export function buildRailwayTown(b: Builder): void {
     const [x, z] = A(TOWN.yard.x - 8 + (i % 5) * 1.3, TOWN.yard.z + 4 + Math.floor(i / 5) * 0.8);
     b.box(x, b.ground(x, z), z, 1.1, 0.8, 0.7, 0, PALETTE.wood, 'wood');
   }
-  // behind the loading ramp (its far side from the town): the cover points lie 0.7 m beyond this line
-  coverLine(b, ...A(TOWN.yard.x - 14, TOWN.yard.z + 21), ...A(TOWN.yard.x + 14, TOWN.yard.z + 21), { x: T.x, z: T.z });
 
   // ---- West end defences (Polish): trench across the fields, barricade in the street, wire ----
   const we = TOWN.westEnd;
