@@ -139,6 +139,29 @@ enterable building entered; AI watched attacking and defending each objective; o
 4. Battles 4-27 in historical order, each finished before the next starts.
 
 
+## Work log, 29-30 November 2026 (all pushed to main)
+
+- **Done and live:** bodies stay for the whole battle; picking up enemy weapons and ammunition; bullet holes in
+  buildings and objects; blood and hit effects; game opens windowed, F10 toggles fullscreen; friends' nicknames in
+  multiplayer (also in vehicles and tanks).
+- **a8909a8:** TKS ckm wz. 25 (470 rpm); anti-tank rifle eye relief; HUD label overlap avoidance; AI soldiers scavenge
+  ammunition; anti-tank grenade bundles (geballte Ladung, wiazka wz. 33: models, throw, AI use); multiplayer tank
+  control handed over the network; performance pass (draw calls -25 to -48 %, Warsaw 1625 -> 1077; triangles -10 to
+  -44 %; checkAll passes on all 5 battles).
+- **c4cda61:** Germans firing into the sky at the Bzura bridge fixed (they targeted an empty parked motorcycle; empty
+  vehicles are no longer threats, aim pitch clamped to the target, suppressive fire at body height). AI randomised per
+  battle, side, squad and soldier (src/ai/personality.ts): skill, courage, reaction, approaches (direct, flanks, wait,
+  base of fire), cover choice, timing; stalled squads assault anyway. Barrages and air raids aim at the fighting with
+  ranging rounds, elliptical scatter, bomb sticks and jittered timing (src/game/fireplan.ts).
+- **65096b2:** Westerplatte ship shelling and campaign Stuka raids also go through the random fire plan.
+- **8cf7210:** bundles shown in first person (hand items no longer off-screen for the anti-tank class); HUD names the
+  bundles; German anti-tank kit trimmed to the carry limit; a lent AI tank goes back to its AI crew when handed back.
+- **Not verified yet:** tank hand-back with two real players; F10 in the owner's Chrome; a full timed Bzura crossing
+  (slower now that the Germans fire back); AI and fire-plan checks were AI-only games.
+- **Still open from reaction physics:** heavy MGs (ckm wz. 30, wz. 08, MG 34 on Lafette), bombers attacking infantry
+  with AA guns (Bofors wz. 36, Flak 30), dynamic debris, anti-tank rifle textures, about 10 % of bullet holes hidden on
+  some walls and metal.
+
 ## Left open when the 29 Nov workflow stopped at the weekly usage cap
 
 Its final in-game check found 9 problems; a fix pass was running and may have fixed some of them, but was not
@@ -184,7 +207,7 @@ Americans against Germans on 6 June 1944, with ships. Built in parts, each pushe
 6. **Vehicles:** Sherman (incl. DD), halftrack, jeep; German side: guns in casemates, possibly a Pz IV.
 Then the friends' nicknames (small step).
 
-## Next small step (right after the current workflow and its push): friends' nicknames in multiplayer
+## Done 29 Nov: friends' nicknames in multiplayer
 
 Nickname above every teammate in an online battle, visible at any distance (scaled, with the distance; pinned to the
 screen edge pointing the way when off-screen or behind cover), friends marked by name on the tactical map (M); own side
