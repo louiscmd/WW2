@@ -42,7 +42,7 @@ import { findWheeled, spawnVehicles, WHEELED } from '../sim/vehicles';
 import { ConvoyAI } from '../ai/convoyAI';
 import { BZURA, WESTERPLATTE, Vec2 } from '../sim/terrain';
 import { ScenarioDef, SpawnDef } from './scenarios';
-import { EventDirector, eventsFor } from './events';
+import { barrage, EventDirector, eventsFor, raid } from './events';
 import { Builder } from '../world/builder';
 import { buildingAsset, buildingIds } from '../world/models';
 
@@ -1043,25 +1043,11 @@ export class Battle implements BattleContext {
    * off; the aircraft are removed once well clear of the map.
    */
   airRaid(f: Faction, id: string, count: number, target: Vector3, alt: number): void {
+    // Approach from the far side of the map as before, but the bearing, flight size, altitude, aim
+    // point (drawn from the enemy actually fighting near the target) and stick are random each time.
     const t = this.world.terrain;
-    const cz = (t.minZ + t.maxZ) / 2;
-    const fromSouth = target.z < cz + 3000;
-    const start = new Vector3(target.x + 400, alt, (fromSouth ? t.maxZ : t.minZ) + (fromSouth ? 3200 : -3200));
-    const heading = fromSouth ? 0 : 180;
-    target.y = this.world.heightAt(target.x, target.z);
-    let leader: Aircraft | null = null;
-    for (let i = 0; i < count; i++) {
-      const off = new Vector3((i % 2 ? 1 : -1) * Math.ceil(i / 2) * 45, 0, Math.ceil(i / 2) * 55);
-      const a = this.spawnAircraft(f, id, true, 'bomber', start.clone().add(off), heading, 85);
-      a.tag = 'raid';
-      const ai = this.planeAI.get(a)!;
-      ai.bombTarget = target.clone().add(new Vector3(this.rng.range(-25, 25), 0, this.rng.range(-20, 20)));
-      ai.cruiseAlt = alt;
-      if (leader) {
-        ai.leader = leader;
-        ai.formation.copy(off);
-      } else leader = a;
-    }
+    const heading = target.z < (t.minZ + t.maxZ) / 2 + 3000 ? 0 : 180;
+    raid(this, f, id, count, target, alt, heading, 70);
   }
 
   /** Radio / HUD message. */
@@ -1429,19 +1415,13 @@ export class Battle implements BattleContext {
     if (this.layout.bombardFrom && this.layout.bombardArea && !this.mission.result && !this.netClient) {
       this.bombardTimer -= dt;
       if (this.bombardTimer <= 0) {
+        // Ship's guns fire on the garrison where it is actually fighting (random each salvo, keeping
+        // clear of German troops and the player); the area only guides the choice and is the fallback.
         this.bombardTimer = 18 + this.rng.range(0, 22);
         const A = this.layout.bombardArea;
-        const pp = this.playerPosition();
-        for (let tries = 0; tries < 8; tries++) {
-          const x = this.rng.range(A.minX, A.maxX), z = this.rng.range(A.minZ, A.maxZ);
-          if (pp && Math.hypot(pp.x - x, pp.z - z) < 70) continue;
-          const from = this.layout.bombardFrom;
-          this.effects.muzzleFlash(from, new Vector3(1, 0.1, 0), 12);
-          audio.shot('tankGun', from);
-          const p = new Vector3(x, this.world.col.heightAt(x, z) + 0.5, z);
-          this.later(1.8, () => this.explode(p, 18, null));
-          break;
-        }
+        const c = { x: (A.minX + A.maxX) / 2, z: (A.minZ + A.maxZ) / 2 };
+        const r = Math.min(A.maxX - A.minX, A.maxZ - A.minZ) / 2;
+        barrage(this, c, r, 1 + Math.floor(this.rng.range(0, 3)), 18, this.layout.bombardFrom, 4 + this.rng.range(0, 6), { firing: Faction.Germany });
       }
     }
     // Remove old corpses and wrecks

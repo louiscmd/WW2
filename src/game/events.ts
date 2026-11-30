@@ -311,7 +311,7 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
       {
         id: 'bridge-barrage', at: 170, repeat: 260, jitter: 80,
         run: (bb) => {
-          bb.say('Radio', side(bb, 'German artillery ranging on the bridge!', 'Artillery fire on the bridge approaches.'));
+          bb.say('Radio', side(bb, 'German artillery is shelling our attack!', 'Our artillery is firing on the Polish attack.'));
           barrage(bb, { x: B.bridge.x, z: B.bridge.z - 60 }, 70, 6, 12, null, 22, { firing: Faction.Germany });
         },
       },

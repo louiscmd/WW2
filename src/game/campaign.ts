@@ -117,9 +117,9 @@ export const MISSIONS: CampaignMission[] = [
       extraEvents: [
         say('fd-1', 'sobczak', 'Section to the west end. Cellars and upper windows. Nobody fires until I do.', 4),
         {
-          id: 'fd-raid-1', at: 22,
+          id: 'fd-raid-1', at: 22, jitter: 15,
           run: (b) => {
-            b.say(CHARACTERS.nowicki.name, 'Aircraft from the west! Dive bombers on the station!');
+            b.say(CHARACTERS.nowicki.name, 'Aircraft! Dive bombers coming in!');
             b.airRaid(DE, 'ju87b1', 3, new Vector3(T.x + 40, 0, T.z + 420), 420);
           },
         },
@@ -131,12 +131,12 @@ export const MISSIONS: CampaignMission[] = [
           run: (b) => {
             const z = b.mission.activeCapture?.zone?.def;
             if (!z) return;
-            b.say('Radio', `German guns ranging on ${z.name}!`);
+            b.say('Radio', `German guns firing near ${z.name}!`);
             barrage(b, z, z.radius + 25, 4, 6, null, 16);
           },
         },
         {
-          id: 'fd-raid-2', at: 360,
+          id: 'fd-raid-2', at: 360, jitter: 60,
           run: (b) => {
             b.say(CHARACTERS.sobczak.name, 'Stukas again! Down!');
             b.airRaid(DE, 'ju87b1', 3, new Vector3(T.x, 0, T.z + 30), 420);
@@ -144,7 +144,7 @@ export const MISSIONS: CampaignMission[] = [
         },
         say('fd-4', 'sobczak', 'The second train is out. One more. Hold them!', 420),
         say('fd-5', 'nowicki', 'Last train is moving! A few more minutes and we can go.', 620),
-        { id: 'fd-distant', at: 10, repeat: 40, run: (b) => distantGuns(b, 250 + Math.random() * 40, 5000) },
+        { id: 'fd-distant', at: 10, repeat: 40, run: (b) => distantGuns(b, 250 + b.rng.range(0, 40), 5000) },
       ],
     }),
   },
@@ -472,7 +472,7 @@ function asBattle(missionId: string, over: Partial<ScenarioDef> & { id: string; 
 }
 
 const raid = (id: string, at: number, x: number, z: number, text: string): ScriptedEvent => ({
-  id, at, run: (b) => {
+  id, at, jitter: Math.min(60, at * 0.5), run: (b) => {
     b.say('Radio', text);
     b.airRaid(DE, 'ju87b1', 3, new Vector3(x, 0, z), 420);
   },
@@ -505,8 +505,8 @@ export function battleModeScenarios(): ScenarioDef[] {
         { faction: PL, id: 'sokol1000', x: T.x + 128, z: T.z + 346, yaw: Math.PI / 2 },
       ],
       extraEvents: [
-        raid('bt-raid-1', 25, T.x + 40, T.z + 420, 'Dive bombers over the station!'),
-        raid('bt-raid-2', 380, T.x, T.z + 30, 'Stukas over the church square!'),
+        raid('bt-raid-1', 25, T.x + 40, T.z + 420, 'Dive bombers overhead!'),
+        raid('bt-raid-2', 380, T.x, T.z + 30, 'Stukas again! Take cover!'),
         ...(findMission('first-day')!.scenario.extraEvents ?? []).filter((e) => AMBIENT.test(e.id)),
       ],
     }),
