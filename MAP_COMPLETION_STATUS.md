@@ -158,9 +158,16 @@ enterable building entered; AI watched attacking and defending each objective; o
   bundles; German anti-tank kit trimmed to the carry limit; a lent AI tank goes back to its AI crew when handed back.
 - **Not verified yet:** tank hand-back with two real players; a full timed Bzura crossing
   (slower now that the Germans fire back); AI and fire-plan checks were AI-only games.
-- **Still open from reaction physics:** heavy MGs (ckm wz. 30, wz. 08, MG 34 on Lafette), bombers attacking infantry
-  with AA guns (Bofors wz. 36, Flak 30), dynamic debris, anti-tank rifle textures, about 10 % of bullet holes hidden on
-  some walls and metal.
+- **6595493 (reaction physics, part 2):** crewed heavy MGs (ckm wz. 30, ckm wz. 08, MG 34 on Lafette 34) and AA guns
+  (Bofors wz. 36, Flak 30) with Blender models, usable by the player (F) and crewed by the AI; nests and AA sited by
+  fields of fire on all 5 maps (31 guns); Ju 87 dive bombers with siren and level bombers attack infantry at random
+  times, react to flak and can be shot down; PZL.23 Karas raids sometimes; new PBR finishes on the anti-tank rifles;
+  bullet holes 86 % -> 98.7 % visible. 191 tests; checkAll passes on all 5 battles.
+- **Open after part 2:** opposing MG 34s kill Polish gun crews within ~2 s at 170-300 m (balance/AI accuracy); metal
+  looks too pale against a low sun (new roughness values); AA crews see little in mist (by design); AA fuse not sent
+  in multiplayer (remote shells vanish instead of bursting); multiplayer gun sync and sounds not tested; old AAGun kept
+  for the air map only.
+- **Still open from reaction physics:** dynamic debris (after the 5 Dec reset).
 
 ## Left open when the 29 Nov workflow stopped at the weekly usage cap
 
