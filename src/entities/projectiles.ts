@@ -21,6 +21,8 @@ interface Projectile extends ProjectileState {
   alive: boolean;
   /** The crack has been played for the listener. */
   heard?: boolean;
+  /** Self-destruct time of an anti-aircraft shell (s after firing), 0 for none. */
+  fuse: number;
 }
 
 /** Sound of a bullet strike by surface. */
@@ -88,6 +90,7 @@ export class ProjectileSystem {
       color: shell ? TRACER_SHELL : (p.source?.faction ?? 0) === 1 ? TRACER_PL : TRACER_DE,
       ignore: new Set(p.ignore ?? (p.source ? [p.source] : [])),
       alive: true,
+      fuse: p.fuseS ?? 0,
     });
   }
 
@@ -98,7 +101,7 @@ export class ProjectileSystem {
     const combatants = [...ctx.combatants()];
     for (const p of this.list) {
       if (!p.alive) continue;
-      const maxAge = p.m.kind === 'bomb' ? 60 : 8;
+      const maxAge = p.fuse > 0 ? p.fuse + 0.1 : p.m.kind === 'bomb' ? 60 : 8;
       const speed = p.vel.length();
       const sub = Math.max(1, Math.min(8, Math.ceil((speed * dt) / 40)));
       const h = dt / sub;
@@ -111,6 +114,7 @@ export class ProjectileSystem {
         dir.multiplyScalar(1 / len);
         this.resolveSegment(p, a, dir, len, combatants, ctx);
         if (p.alive) this.nearMisses(p, a, ctx);
+        if (p.alive && p.fuse > 0 && p.time >= p.fuse) this.selfDestruct(p, ctx);
       }
       if (p.time > maxAge || p.pos.y < ctx.world.terrain.waterLevel - 50) p.alive = false;
       if (p.alive && p.tracer) {
@@ -216,6 +220,20 @@ export class ProjectileSystem {
       p.alive = false;
       if (isExplosive(p.m)) ctx.explode(stat.point.clone().addScaledVector(stat.normal, 0.3), p.m.explosiveKg, p.source);
       return;
+    }
+  }
+
+  /**
+   * The self-destroying element of an anti-aircraft shell fires: a puff of black smoke in the sky. The
+   * splinters can still damage an aircraft close by (a near burst); nothing else is near at that height.
+   */
+  private selfDestruct(p: Projectile, ctx: BattleContext): void {
+    p.alive = false;
+    ctx.effects.flakBurst(p.pos.clone());
+    audio.explosion(p.pos, p.m.explosiveKg * 0.5);
+    for (const c of ctx.combatants()) {
+      if (!c.alive || c.kind !== 'aircraft' || c.faction === p.faction) continue;
+      if (c.center.distanceTo(p.pos) < 25 && (!ctx.ownsDamage || ctx.ownsDamage(c))) c.onBlast(p.pos, p.m.explosiveKg, p.source, ctx);
     }
   }
 

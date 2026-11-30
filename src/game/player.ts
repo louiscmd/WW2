@@ -19,6 +19,7 @@ import { ViewModel } from './viewmodel';
 import type { Tank } from '../entities/tank';
 import { Faction, findMunition, zeroElevation } from '../sim/ballistics';
 import { sightFor, SightSpec, sightVerticalFov } from '../ui/gunsight';
+import type { EmplacedGun } from '../entities/emplacedGun';
 
 /** Driver's eye: side (fraction of hull width, + right), metres back from the nose, metres below the hull roof.
  *  Pz.Kpfw. I-III drove from the front left; the Vickers E and the 7TP from the front right; the TKS driver sat
@@ -129,7 +130,8 @@ export class PlayerController {
     this.camera.zoom = 1;
     if (this.hiddenTank && this.hiddenTank !== b.playerTank) this.showOwnTank();
     if (!b.playerTank) this.sighting = false;
-    if (b.playerSoldier && !b.playerSoldier.inVehicle) this.soldier(dt, b, input, b.playerSoldier);
+    if (b.playerGun && b.playerSoldier?.alive) this.emplaced(dt, b, input, b.playerGun, b.playerSoldier);
+    else if (b.playerSoldier && !b.playerSoldier.inVehicle) this.soldier(dt, b, input, b.playerSoldier);
     else if (b.playerVehicle) this.wheeled(dt, b, input);
     else if (b.playerTank) this.tank(dt, b, input);
     else if (b.playerAircraft) this.aircraft(dt, b, input);
@@ -430,11 +432,77 @@ export class PlayerController {
         });
       }
     }
+    // Heavy machine guns: walk up and man one (an AI gunner of your side makes room and feeds the belts).
+    for (const g of b.emplaced) {
+      if (Math.abs(g.pos.x - s.pos.x) > 4 || Math.abs(g.pos.z - s.pos.z) > 4) continue;
+      const other = !!g.gunner && (g.gunner.faction !== s.faction || !b.soldierAI.has(g.gunner));
+      opts.push({
+        label: `MAN ${g.spec.name.toUpperCase()}`, pos: g.pivot(), range: 2.4, priority: 1.5,
+        enabled: !g.destroyed && !g.remote && !other, reason: g.destroyed ? 'Gun destroyed' : 'Gun manned',
+        run: () => {
+          if (b.manEmplaced(g)) {
+            this.reset();
+            this.gunSight = false;
+          }
+        },
+      });
+    }
     const look = s.lookDir();
     this.interaction = pickInteraction(s.pos, look, opts);
     this.healOption = pickInteraction(s.pos, look, heal);
     if (this.interaction && this.interaction.enabled && input.wasPressed(key('interact'))) this.interaction.run();
     else if (this.healOption && this.healOption.enabled && input.wasPressed(key('heal'))) this.healOption.run();
+  }
+
+  /** Looking through the sight of the emplaced gun the player serves (right mouse). */
+  gunSight = false;
+
+  /**
+   * Serving an emplaced machine gun: the mouse lays it within its arc (the mount follows at its own rate),
+   * left mouse fires, right mouse looks through the sight, the wheel sets the sight's range, R changes the
+   * belt, the camera key changes the barrel (MG 34) or refills the water jacket, F gets up and leaves.
+   */
+  private emplaced(dt: number, b: Battle, input: Input, g: EmplacedGun, s: Soldier): void {
+    const spec = g.spec;
+    this.gunSight = input.isDown('Mouse2');
+    const sens = settings.sensitivity * 0.01 * (this.gunSight ? spec.sightFov / settings.fov : 1);
+    g.setAim(g.wantYaw - input.mouseDX * sens, g.wantPitch - input.mouseDY * sens * (settings.invertY ? -1 : 1));
+    const m = g.mech;
+    g.trigger = input.isDown('Mouse0') && !m.working;
+    if (input.wasPressed('Mouse0') && m.ammo === 0 && !m.working) {
+      safeSound(() => audio.click());
+      if (!g.reload()) this.note(b, 'No belts left');
+    }
+    if (input.wasPressed(key('reload')) && !g.reload()) this.note(b, m.working ? 'Busy' : m.belts <= 0 ? 'No belts left' : 'Belt full');
+    if (input.wasPressed(key('camera')) && !g.service()) {
+      this.note(b, m.working ? 'Busy' : spec.cooling === 'air' ? 'No spare barrel' : m.waterCans <= 0 ? 'No water left' : 'Jacket full');
+    }
+    if (input.wheel !== 0) g.sightRange = clamp(Math.round(g.sightRange / 100) * 100 - Math.sign(input.wheel) * 100, 100, spec.sightMaxRange);
+    if (input.wasPressed(key('bandage')) && !s.startBandage()) this.note(b, s.bandages === 0 ? 'No bandages left' : 'Not bleeding');
+    if (input.wasPressed(key('thirdPerson'))) this.thirdPerson = !this.thirdPerson;
+    if (input.wasPressed(key('map'))) this.request = { kind: 'map' };
+    if (input.wasPressed(key('interact'))) {
+      b.leaveEmplaced();
+      this.gunSight = false;
+      return;
+    }
+    // Camera: at the sight, or just behind and above it; the gun's vibration shakes it while firing.
+    const yaw = g.worldYaw, pitch = g.aimPitch;
+    const shake = m.sinceShot < 0.08 ? (this.gunSight ? 0.0012 : 0.003) : 0;
+    const eye = g.sightEye();
+    const back = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    if (this.thirdPerson) {
+      this.camera.position.copy(eye).addScaledVector(back, 3.2).add(new Vector3(Math.cos(yaw) * 0.7, 1.1, -Math.sin(yaw) * 0.7));
+      s.model.root.visible = true;
+    } else {
+      if (!this.gunSight) eye.addScaledVector(back, 0.32).setY(eye.y + 0.14);
+      this.camera.position.copy(eye);
+      s.model.root.visible = false;
+    }
+    this.camera.quaternion.setFromEuler(new Euler(pitch + (Math.random() - 0.5) * shake, yaw + (Math.random() - 0.5) * shake, 0, 'YXZ'));
+    const targetFov = this.gunSight && !this.thirdPerson ? spec.sightFov : settings.fov;
+    this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 12));
+    this.camera.updateProjectionMatrix();
   }
 
   /** Takes the pending UI request (crate screen, map). */

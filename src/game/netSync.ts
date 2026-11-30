@@ -33,6 +33,7 @@ import { Tank } from '../entities/tank';
 import { WheeledVehicle } from '../entities/vehicle';
 import { WeaponState } from '../entities/weapon';
 import { TankAI } from '../ai/vehicleAI';
+import { EmplacedGun, gunOf } from '../entities/emplacedGun';
 import type { Combatant, ProjectileSpawn } from '../entities/types';
 import type { GrenadeSpec } from '../sim/infantry';
 import type { Room, RoomMessage } from '../online/room';
@@ -56,9 +57,16 @@ interface Events { shots: Shot[]; nades: Nade[]; booms?: Boom[]; say?: [string, 
  *  network id of the vehicle or tank he sits in ('' on foot): every machine pins the name to its own copy of that
  *  vehicle, so it sits on the vehicle you see instead of trailing behind it at the beacon rate. */
 type Beacon = [string, number, number, number, number, number, FriendKind, string?];
+/**
+ * An emplaced gun served by this machine's soldier (its player or its AI): [index in battle.emplaced, gunner's
+ * network id, assistant's network id ('' none), traverse, elevation, rounds in the belt]. The machine whose
+ * soldier serves a gun simulates it (its shots travel as ordinary shots); the others show its crew (puppets)
+ * at the gun and its lay, and keep their own men and player off it.
+ */
+type EmState = [number, string, string, number, number, number];
 /** `ln`: this machine's tanks lent to other players, [tank network id, borrower's room id]. */
-interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null; ln?: [string, string][] }
-interface Me { pl: PlayerState | null; veh: VehState[]; tk?: TankState[]; ev: Events; fb?: Beacon | null; ln?: [string, string][] }
+interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[] }
+interface Me { pl: PlayerState | null; veh: VehState[]; tk?: TankState[]; ev: Events; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[] }
 
 export type FriendKind = 'foot' | 'car' | 'tank' | 'air';
 /** A real player elsewhere in the room, as the HUD and the tactical map show him. */
@@ -180,7 +188,7 @@ export class NetSync {
     const src = p.source;
     if (src && !this.owns(src)) return;
     let kind = '';
-    if (src?.kind === 'soldier') kind = KIND[(src as Soldier).weapon.spec.category] ?? 'rifle';
+    if (src?.kind === 'soldier') kind = gunOf(src as Soldier)?.spec.shot ?? KIND[(src as Soldier).weapon.spec.category] ?? 'rifle';
     else if (src?.kind === 'tank') kind = p.munition.diameterMm >= 20 ? 'tankGun' : 'mg';
     else if (p.munition.kind !== 'bomb') kind = p.munition.diameterMm >= 20 ? 'cannon' : 'aircraftGun';
     const o = p.origin, v = p.velocity;
@@ -231,6 +239,8 @@ export class NetSync {
   update(dt: number): void {
     this.now += dt;
     this.borrowing();
+    // guns served from a machine that went quiet are free again
+    for (const g of this.b.emplaced) if (g.remote && this.now - g.remoteSeen > 1.5) this.freeGun(g);
     this.interpolate(dt);
     this.acc += dt;
     if (this.acc < TICK) return;
@@ -241,8 +251,9 @@ export class NetSync {
       if (!p || this.now - p.seen > LEND_TIMEOUT) this.reclaim(nid);
     }
     const ln = [...this.lent];
-    if (this.host) this.room.send('snap', { ...this.snapshot(), ln });
-    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), tk: this.ownTanks(), ev: this.ev, fb: this.beacon(), ln } satisfies Me);
+    const em = this.ownEmplaced();
+    if (this.host) this.room.send('snap', { ...this.snapshot(), ln, em });
+    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), tk: this.ownTanks(), ev: this.ev, fb: this.beacon(), ln, em } satisfies Me);
     this.ev = { shots: [], nades: [], booms: [], say: [], kf: [], rel: [] };
     // forget players who left
     const t = performance.now();
@@ -508,6 +519,58 @@ export class NetSync {
     this.giveBack(nid, p);
   }
 
+  // ------------------------------------------------------------------------------------------
+  // Emplaced guns
+  // ------------------------------------------------------------------------------------------
+  private ownEmplaced(): EmState[] {
+    const out: EmState[] = [];
+    for (const g of this.b.emplaced) {
+      if (g.remote || !g.gunner || !this.owns(g.gunner)) continue;
+      out.push([g.netIndex, this.nidOf(g.gunner), g.loader ? this.nidOf(g.loader) : '', round(g.wantYaw, 1000), round(g.wantPitch, 1000), g.mech.ammo]);
+    }
+    return out;
+  }
+
+  private applyEmplaced(from: string, list: EmState[] | undefined): void {
+    const b = this.b;
+    const seen = new Set<number>();
+    for (const [i, gn, ln, yaw, pitch, ammo] of list ?? []) {
+      const g = b.emplaced[i];
+      if (!g) continue;
+      if (g.remote && g.remoteFrom !== from && this.now - g.remoteSeen < 1.5) continue; // another machine has it
+      if (!g.remote && g.gunner && this.owns(g.gunner)) {
+        // both took it at once: the lower room id keeps it; our AI crew always makes way for a player
+        if (g.gunner === b.playerSoldier) {
+          if (from > this.room.me) continue;
+          b.leaveEmplaced();
+        }
+        g.unmanAll(b);
+      }
+      seen.add(i);
+      g.remote = true;
+      g.remoteFrom = from;
+      g.remoteSeen = this.now;
+      const gs = this.entity(gn), ls = this.entity(ln);
+      const gunner = gs?.kind === 'soldier' ? (gs as Soldier) : null;
+      const loader = ls?.kind === 'soldier' ? (ls as Soldier) : null;
+      if (g.gunner !== gunner || g.loader !== loader) {
+        g.unmanAll();
+        if (gunner) g.man(gunner, 'gunner');
+        if (loader) g.man(loader, 'loader');
+      }
+      g.wantYaw = yaw;
+      g.wantPitch = pitch;
+      g.mech.ammo = ammo;
+    }
+    for (const g of b.emplaced) if (g.remote && g.remoteFrom === from && !seen.has(g.netIndex)) this.freeGun(g);
+  }
+
+  private freeGun(g: EmplacedGun): void {
+    g.remote = false;
+    g.remoteFrom = '';
+    g.unmanAll();
+  }
+
   private ownVehicles(): VehState[] {
     return this.b.vehicles.filter((v) => this.owns(v)).map((v) => this.vehState(v));
   }
@@ -549,6 +612,7 @@ export class NetSync {
       if (s.pl) this.applyPlayer(s.pl);
       this.applyVehicles(m.from, s.veh);
       this.applyTanks(m.from, s.tk);
+      this.applyEmplaced(m.from, s.em);
       this.applyEvents(s.ev, m.from);
       this.scores = s.sc ?? {};
       this.applyBeacon(m.from, s.fb);
@@ -560,6 +624,7 @@ export class NetSync {
       this.applyBeacon(m.from, d.fb);
       this.applyVehicles(m.from, d.veh);
       if (d.tk) this.applyTanks(m.from, d.tk);
+      this.applyEmplaced(m.from, d.em);
       this.applyEvents(d.ev, m.from);
       if (this.host && d.ev.died && d.pl) {
         const victim = this.soldiers.get(`p:${d.pl.id}`)?.e;
@@ -876,6 +941,7 @@ export class NetSync {
     this.heard.delete(id);
     this.friendTracks.delete(id);
     const nid = `p:${id}`;
+    for (const g of this.b.emplaced) if (g.remote && g.remoteFrom === id) this.freeGun(g);
     for (const [v, seats] of this.riders) {
       const seat = seats.get(nid);
       if (seat === undefined) continue;

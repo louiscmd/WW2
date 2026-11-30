@@ -20,7 +20,7 @@ import { mat, PALETTE } from '../assets';
 import { Builder } from '../builder';
 import { buildingAsset } from '../models';
 import { World } from '../world';
-import { MapLayout, crates } from './common';
+import { MapLayout, crates, EmplacementDef, gunNest } from './common';
 import { cart, coverLine, hedge, poles, shrine } from './railwayTown';
 
 type Fallback = (b: Builder, x: number, z: number, yaw: number) => void;
@@ -463,9 +463,10 @@ export function buildKock(w: World): MapLayout {
   b.fence(F.x - 46, F.z - 18, F.x - 6, F.z - 18);
   b.fence(F.x + 6, F.z - 22, F.x + 46, F.z - 22);
   for (const [hx, hz] of [[F.x - 50, F.z + 30], [F.x + 55, F.z - 30], [F.x - 70, F.z - 10]]) haystack(b, hx, hz);
-  // the Polish outpost: an MG nest covering the mouth of the gully, foxholes in an arc
-  b.sandbags(F.x - 26, F.z - 42, F.x - 12, F.z - 46, NORTH);
-  b.sandbags(F.x - 26, F.z - 42, F.x - 29, F.z - 34, NORTH);
+  // the Polish outpost: an MG nest covering the mouth of the gully (a Maxim laid straight up the sunken lane:
+  // whoever comes down it comes into its fire), foxholes in an arc
+  const guns: EmplacementDef[] = [];
+  guns.push(gunNest(b, 'ckm_wz08', F.x - 30, F.z - 62, { x: -20, z: -300 }, 'North farms: straight up the sunken lane'));
   for (const [fx, fz] of [[F.x - 60, F.z - 30], [F.x - 44, F.z - 38], [F.x + 4, F.z - 44], [F.x + 26, F.z - 40], [F.x + 48, F.z - 34], [F.x + 66, F.z - 26]]) {
     foxhole(b, fx, fz, NORTH);
   }
@@ -502,7 +503,8 @@ export function buildKock(w: World): MapLayout {
     { x: kockRoadX(lineZ) + 84, z: lineZ - 6 },
   ], NORTH);
   cartBarricade(b, kockRoadX(lineZ), lineZ + 1, NORTH);
-  b.sandbags(kockRoadX(lineZ) + 84, lineZ - 9, kockRoadX(lineZ) + 96, lineZ - 12, NORTH); // MG on the flank toward the church
+  // MG on the flank toward the church: oblique fire across the whole front of the trench and the open slope
+  guns.push(gunNest(b, 'ckm_wz30', kockRoadX(lineZ) + 105, lineZ - 23, { x: kockRoadX(-120) - 40, z: -125 }, 'Main line, east flank: across the front of the trench'));
   b.barbedWire(kockRoadX(lineZ) - 70, lineZ - 22, kockRoadX(lineZ) - 20, lineZ - 24);
   b.barbedWire(kockRoadX(lineZ) + 20, lineZ - 24, kockRoadX(lineZ) + 60, lineZ - 26);
   // the open slope north of the line: craters from the German guns, a dead horse's cart, a lost field gun limber
@@ -526,6 +528,13 @@ export function buildKock(w: World): MapLayout {
   fieldKitchen(b, N.x - 30, N.z + 8, 0.3, 0x4c5246);
   for (let i = 0; i < 6; i++) b.cylinder(N.x + 40 + (i % 3) * 0.7, b.ground(N.x + 40, N.z - 6), N.z - 6 + Math.floor(i / 3) * 0.7, 0.3, 0.3, 0.88, 0x3d4436, 'steel', 10); // fuel drums
   b.sandbags(N.x - 20, N.z + 34, N.x + 20, N.z + 36, SOUTH, 1.0);
+  // German machine guns: one forward of the forest edge west of the lane firing over the farms, one on the rim of the
+  // western lane enfilading the Polish trench from its open west end
+  guns.push(gunNest(b, 'mg34_lafette', N.x - 20, N.z + 90, K.northFarms, 'Forward of the forest edge, west of the lane: over the north farms'));
+  guns.push(gunNest(b, 'mg34_lafette', -161, -99, { x: kockRoadX(-62) - 100, z: -58 }, 'West lane rim: along the Polish trench from its west end'));
+  // a 2 cm Flak 30 of the motorised division at the forest edge: no Polish aircraft were left in October,
+  // and the flak was turned on the ground as so often (Flak 30 crews fired on men and carts in the open)
+  guns.push(gunNest(b, 'flak30', N.x - 46, N.z + 40, 170, 'Forest edge: light flak in the ground role'));
   for (const [mx, mz] of [[N.x + 50, N.z + 20], [N.x + 62, N.z + 18]]) {
     // mortar pits: a ring of sandbags
     for (let k = 0; k < 6; k++) {
@@ -563,6 +572,7 @@ export function buildKock(w: World): MapLayout {
   w.buildNav(2, 0.45);
   w.buildVehicleNav(4, 2.2);
   return {
+    emplacements: guns,
     spawns: {
       [Faction.Poland]: [S, { x: S.x + 20, z: S.z + 12 }, { x: S.x - 20, z: S.z + 12 }],
       [Faction.Germany]: [N, { x: N.x + 30, z: N.z - 10 }, { x: N.x - 30, z: N.z - 10 }],

@@ -6,7 +6,7 @@ import { WARSAW } from '../../sim/terrain';
 import { mat, PALETTE } from '../assets';
 import { Builder } from '../builder';
 import { World } from '../world';
-import { MapLayout, railway, flagPole, crates } from './common';
+import { MapLayout, railway, flagPole, crates, EmplacementDef, gunNest } from './common';
 import { cart } from './railwayTown';
 
 
@@ -222,6 +222,18 @@ function barricade(b: Builder, x: number, z: number, yaw: number, width: number,
   for (let i = 0; i < nh; i++) hedgehog(b, ...at(L(1.2 + (i * (closed - 2.4)) / Math.max(1, nh - 1)), 9 + (i % 2) * 1.5), yaw + i * 0.5);
 }
 
+
+/**
+ * Where a heavy machine gun stands at a barricade: just behind it, in the gap at its closed side (the gun
+ * fires through the gap, along the street, the barricade either side of it is the crew's cover), and the
+ * bearing of the street outward. Same frame as barricade().
+ */
+function barricadeGun(x: number, z: number, yaw: number, width: number, tram: boolean, gapAt: number): { x: number; z: number; bearing: number } {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const gap = tram ? 4.8 : 3.4;
+  const l = gapAt * (width / 2 - gap + 1.1), f = -2.2;
+  return { x: x + l * c + f * s, z: z - l * s + f * c, bearing: ((Math.atan2(s, -c) * 180) / Math.PI + 360) % 360 };
+}
 
 /** Avenue barricades: centre x, z, width (wall to wall over the pavements), the end with the gap. */
 const BARRICADES: [number, number, number, number][] = [
@@ -509,6 +521,28 @@ export function buildWarsaw(w: World): MapLayout {
   for (const [bx, bz, width, gapAt] of BARRICADES) barricade(b, bx, bz, avenueFacing(bx), width, west, true, gapAt);
   for (const z of A.streetsZ) barricade(b, A.streetsX[1] + 2, z, facing(-1, 0), 15, west, false, z < 0 ? 1 : -1);
   for (const z of [-60, 0, 60, 160]) hedgehog(b, A.edgeX + 10, z, z * 0.05);
+  // Heavy machine guns: the Polish ckm at the gaps of the avenue barricade and of the side-street barricade
+  // (the streets are the fields of fire in a city; the tanks and the infantry behind them must come along
+  // them), a German MG 34 at the city edge laid along the avenue and one down the side street to the north
+  const guns: EmplacementDef[] = [];
+  {
+    // the Browning beside the north end of the avenue barricade, at the corner of the block: it fires past the
+    // barricade's end along the avenue and the pavement the attackers creep up under the house fronts
+    const [bx, bz, width, gapAt] = BARRICADES[0];
+    const p = barricadeGun(bx, bz, avenueFacing(bx), width, true, gapAt);
+    guns.push(gunNest(b, 'ckm_wz30', bx + 15, bz + 30, p.bearing - 6, 'Corner by the avenue barricade: past its end, down the avenue'));
+    // the Maxim at the corner behind the barricade across the side street (the attack's way round the avenue
+    // barricade), facing the German MG 34 at the city edge down the same street
+    const sz = A.streetsZ[2];
+    guns.push(gunNest(b, 'ckm_wz08', A.streetsX[1] + 14, sz - 15, 280, 'Corner behind the side-street barricade: down the street to the city edge'));
+  }
+  guns.push(gunNest(b, 'mg34_lafette', -612, 116, 88, 'German MG 34 at the city edge: along the avenue onto the barricade'));
+  guns.push(gunNest(b, 'mg34_lafette', -592, A.streetsZ[2] + 2, 90, 'German MG 34: down the side street onto its barricade'));
+  // 40 mm Bofors of the city's air defence: one in the square, one on the garrison's parade ground
+  guns.push(gunNest(b, 'bofors_wz36', A.square.x + 6, A.square.z - 4, 270, 'The square: air defence of the district'));
+  guns.push(gunNest(b, 'bofors_wz36', A.polishBase.x + 30, A.polishBase.z - 30, 270, 'Garrison parade ground: air defence'));
+  // 2 cm Flak 30 with the German assembly area in the allotments
+  guns.push(gunNest(b, 'flak30', A.germanBase.x - 10, A.germanBase.z - 90, 90, 'Allotments: air defence of the assembly area'));
   // Defensive sandbag nests in the first block
   sandbagWall(b, A.streetsX[1] - 6, 40, A.streetsX[1] - 6, 70, west, 1.05);
   sandbagWall(b, A.streetsX[1] - 6, 130, A.streetsX[1] - 6, 160, west, 1.05);
@@ -541,6 +575,7 @@ export function buildWarsaw(w: World): MapLayout {
   w.buildNav(2, 0.45);
   w.buildVehicleNav(4, 2.2);
   return {
+    emplacements: guns,
     spawns: {
       [Faction.Poland]: [A.polishBase, { x: A.polishBase.x - 20, z: A.polishBase.z + 30 }],
       [Faction.Germany]: [A.germanBase, { x: A.germanBase.x + 20, z: A.germanBase.z - 40 }],

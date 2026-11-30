@@ -168,3 +168,48 @@ export function bombStick(rng: RandomSource, target: XZ, headingDeg: number, cou
 export function jitterStart(rng: RandomSource, at: number, window: number): number {
   return Math.max(1, at + (rng.next() * 2 - 1) * window);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Air support: when the raids come
+// ---------------------------------------------------------------------------------------------
+/** One side's air support over a battle. */
+export interface SortiePlan {
+  side: number;
+  /** Chance that the side gets any air support in this game at all. */
+  chance: number;
+  /** Raids in the game, inclusive range (scripted raids of the side count toward it). */
+  min: number;
+  max: number;
+  /** No raid before this many seconds (the warning and the approach come on top). */
+  firstAfter: number;
+}
+
+export interface Sortie {
+  side: number;
+  at: number;
+}
+
+/**
+ * Random raid times for a game: each side with air support gets its raids at random times, never two
+ * raids (of either side, scripted ones included) within `minGap` seconds of each other, none in the last
+ * eighth of the time limit. Scripted raids of a side take places from its count. Deterministic for a seed.
+ */
+export function scheduleSorties(rng: RandomSource, plans: readonly SortiePlan[], timeLimitS: number, scripted: readonly Sortie[] = [], minGap = 150): Sortie[] {
+  const taken: number[] = scripted.map((s) => s.at);
+  const out: Sortie[] = [];
+  const end = timeLimitS * 0.875;
+  for (const p of plans) {
+    if (rng.next() >= p.chance) continue;
+    const n = p.min + Math.floor(rng.next() * (p.max - p.min + 1)) - scripted.filter((s) => s.side === p.side).length;
+    for (let i = 0; i < n; i++) {
+      for (let tries = 0; tries < 40; tries++) {
+        const at = p.firstAfter + rng.next() * Math.max(0, end - p.firstAfter);
+        if (taken.some((t) => Math.abs(t - at) < minGap)) continue;
+        taken.push(at);
+        out.push({ side: p.side, at });
+        break;
+      }
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}

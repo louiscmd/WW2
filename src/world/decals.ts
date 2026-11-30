@@ -4,14 +4,15 @@
 // atlas: one draw call however long the battle runs. They live in a ring buffer with a fixed cap; once it
 // is full the oldest marks fade out over the next few dozen hits instead of vanishing, so long battles stay
 // fast. Each mark is a small quad lying on the hit surface, lifted a few millimetres along the normal and
-// drawn with a polygon offset (no z-fighting), shrunk to fit the face of the box it sits on.
+// drawn with a polygon offset (no z-fighting), moved onto the drawn surface along the bullet's line and
+// shrunk until that surface carries on all round it (never dropped: every hit on a drawn face leaves a mark).
 //
 // Marks on moving things (soldiers, their ragdolls, tanks, vehicles) are small meshes parented to the bone
 // or part that was hit, so a stain stays on the uniform when the body falls and a dent stays on a turret
 // as it turns. They come from a small pool with a cap per object and an overall cap; marks whose object
 // has left the scene are returned to the pool.
 import {
-  BufferAttribute, CanvasTexture, Color, DataTexture, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh,
+  BufferAttribute, CanvasTexture, Color, DataTexture, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, LOD, Matrix4, Mesh,
   MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Raycaster, RGBAFormat, Scene, SkinnedMesh, SRGBColorSpace, Texture,
   Vector3,
 } from 'three';
@@ -54,12 +55,26 @@ const SURFACE_BIAS = 0.08;
  * it (a box standing proud of the drawn wall).
  */
 const SNAP_BIAS = 0.015;
-const SNAP_BACK = 0.55;
-const SNAP_AHEAD = 0.45;
+const SNAP_BACK = 0.8;
+/** (Kit roof slabs and plank boxes stand up to ~0.7 m proud of the drawn eave or wall.) */
+const SNAP_AHEAD = 0.8;
 /** The fallback cast that accepts faces turned either way stops this far past the box hit (not the wall's back). */
 const SNAP_AHEAD_ANY = 0.12;
 /** Depth bias of marks on soldiers and vehicles (see the attached material). */
 const ATTACH_BIAS = 0.035;
+/**
+ * A mark on a drawn surface is shrunk (by this factor a step, up to FIT_STEPS times) until the surface
+ * carries on all round it, then made at no less than MIN_MARK of its size: a bullet that met a drawn face
+ * always leaves a mark there, if only a small one at a board's edge.
+ */
+const FIT_SHRINK = 0.7;
+const FIT_STEPS = 3;
+const MIN_MARK = 0.3;
+/**
+ * Hit boxes of tanks and vehicles are simpler than the drawn hull: a mudguard, a bonnet or a sloped plate
+ * can stand this far in front of the box the bullet met (m), so the cast for the drawn surface starts there.
+ */
+const ATTACH_BACK = 1.2;
 
 // ---------------------------------------------------------------------------------------------
 // Atlas
@@ -412,8 +427,23 @@ const _n = new Vector3();
 const _a = new Vector3();
 const _from = new Vector3();
 const _back = new Vector3();
-interface Snapped { point: Vector3; normal: Vector3; mat: ImpactMaterial; bias: number }
-const _sn: Snapped = { point: new Vector3(), normal: new Vector3(), mat: 'brick', bias: 0 };
+
+/**
+ * What a mark on a vehicle's or soldier's mesh hangs on. A merged stand-in (a vehicle's parts in one mesh
+ * per material) names the object its marks belong to, so they stay when the separate parts are shown
+ * instead. A part behind a LOD switch (a tank's hull or turret, detailed and plain versions) gives the
+ * switch's parent, so the mark stays when the other level is shown: the levels share one frame.
+ */
+export function markParent(obj: Object3D): Object3D {
+  const named = obj.parent?.userData.markRoot as Object3D | undefined;
+  if (named) return named;
+  for (let p: Object3D | null = obj; p && p.parent; p = p.parent) {
+    if ((p.parent as LOD).isLOD) return p.parent.parent ?? p.parent;
+  }
+  return obj.parent ?? obj;
+}
+interface Snapped { point: Vector3; normal: Vector3; mat: ImpactMaterial; bias: number; drawn: boolean }
+const _sn: Snapped = { point: new Vector3(), normal: new Vector3(), mat: 'brick', bias: 0, drawn: false };
 const Z = new Vector3(0, 0, 1);
 const DOWN = new Vector3(0, -1, 0);
 
@@ -534,14 +564,16 @@ export class Decals {
   // World marks
 
   /**
-   * Puts a mark on a static surface. normal must be unit length. `collider` (the box hit) lets the mark
-   * be shrunk to fit its face so it never hangs off an edge.
+   * Puts a mark on a static surface. normal must be unit length. `drawn`: the point is on a drawn face
+   * (see snap), and the mark is shrunk to fit it; otherwise `collider` (the box hit) lets the mark be shrunk
+   * to fit its face so it never hangs off an edge.
    */
   stamp(point: Vector3, normal: Vector3, cell: number, size: number, opts: { collider?: Collider | null; alpha?: number;
-    tint?: Color; lift?: number; grow?: number; spin?: number; bias?: number } = {}): void {
+    tint?: Color; lift?: number; grow?: number; spin?: number; bias?: number; drawn?: boolean } = {}): void {
     if (tooFar(point, WORLD_RANGE)) return;
     let s = size;
-    if (opts.collider) {
+    if (opts.drawn) s = this.fitDrawn(point, normal, size);
+    else if (opts.collider) {
       const fit = faceRoom(opts.collider, point, normal);
       if (fit < size * 0.6) {
         if (fit < size * 0.3 || fit < 0.025) return;
@@ -571,6 +603,24 @@ export class Decals {
   }
 
   /**
+   * Largest mark (edge, up to size) that the drawn surface through point carries all round (see
+   * SurfaceIndex.covers), never below MIN_MARK of size: the mark sits on a drawn face, so it is made.
+   * The collision box is not used here: it is a coarse copy of the drawn wall (a sloped roof as a flat slab,
+   * a log wall as a few planks), and its faces would drop marks that sit well inside the drawn face.
+   */
+  private fitDrawn(point: Vector3, normal: Vector3, size: number): number {
+    const idx = SurfaceIndex.find(this.scene);
+    if (!idx) return size;
+    let s = size;
+    for (let i = 0; i <= FIT_STEPS; i++) {
+      // the atlas marks fill about 0.4 of their quad's edge round the centre
+      if (idx.covers(point, normal, s * 0.4)) return s;
+      s *= FIT_SHRINK;
+    }
+    return size * MIN_MARK;
+  }
+
+  /**
    * Where the line of a shot that hit collider box c at `point` (unit direction dir) meets the drawn
    * surface: the first face turned towards the shot from SNAP_BACK before the box hit to SNAP_AHEAD past
    * it (a box corner standing proud of a round tank), or failing that any face up to SNAP_AHEAD_ANY past it. Null when nothing is drawn there or the map has no index.
@@ -593,6 +643,7 @@ export class Decals {
     out.normal.copy(normal);
     out.mat = mat;
     out.bias = SURFACE_BIAS;
+    out.drawn = false;
     if (!dir) return true;
     const h = this.drawnSurface(point, dir);
     if (!h) {
@@ -604,6 +655,7 @@ export class Decals {
     out.point.copy(h.point);
     out.normal.copy(h.normal);
     out.bias = SNAP_BIAS;
+    out.drawn = true;
     if (h.surface) out.mat = h.surface;
     else if (mat === 'glass') out.mat = 'wood'; // unnamed material on a window box: the frame
     return true;
@@ -614,23 +666,24 @@ export class Decals {
    * dir (the bullet's direction) lets a mark on a collider box be moved onto the drawn surface.
    */
   bulletHole(point: Vector3, normal: Vector3, mat: ImpactMaterial, big: boolean, collider: Collider | null, terrain = false, dir?: Vector3): void {
-    let bias = 0;
+    let bias = 0, drawn = false;
     if (collider) {
       if (!this.snap(point, normal, mat, dir, _sn)) return;
       point = _sn.point;
       normal = _sn.normal;
       mat = _sn.mat;
       bias = _sn.bias;
+      drawn = _sn.drawn;
     }
     const r = Math.random();
     const mk = markFor(mat, r);
     if (!mk) return;
     const scale = big ? 2.6 : 1;
     this.stamp(point, normal, mk.cell, mk.size * scale, {
-      collider, tint: mat === 'sand' ? TINT_SAND : undefined, lift: terrain ? 0.03 : 0.004, bias,
+      collider, tint: mat === 'sand' ? TINT_SAND : undefined, lift: terrain ? 0.03 : 0.004, bias, drawn,
       alpha: terrain ? 0.85 : 1, spin: grainSpin(mat),
     });
-    if (big && mat !== 'glass') this.stamp(point, normal, DecalCell.scorch, mk.size * scale * 2.2, { collider, alpha: 0.5, lift: terrain ? 0.032 : 0.005, bias });
+    if (big && mat !== 'glass') this.stamp(point, normal, DecalCell.scorch, mk.size * scale * 2.2, { collider, alpha: 0.5, lift: terrain ? 0.032 : 0.005, bias, drawn });
   }
 
   /** Exit point of a penetrating bullet through box c: the mark on the far face (dir: the bullet's direction). */
@@ -644,19 +697,20 @@ export class Decals {
     if (!mk) return;
     // the exit side spalls wider than the entry
     const grow = mat === 'brick' || mat === 'concrete' || mat === 'wood' ? 1.35 : 1;
-    this.stamp(_sn.point, _sn.normal, mk.cell, mk.size * grow * (big ? 2.6 : 1), { collider: c, bias: _sn.bias, spin: grainSpin(mat) });
+    this.stamp(_sn.point, _sn.normal, mk.cell, mk.size * grow * (big ? 2.6 : 1), { collider: c, bias: _sn.bias, drawn: _sn.drawn, spin: grainSpin(mat) });
   }
 
   /** Scorch where a shell or bomb burst against a surface (dir: the shell's direction). */
   scorch(point: Vector3, normal: Vector3, radius: number, collider: Collider | null, terrain: boolean, dir?: Vector3): void {
-    let bias = 0;
+    let bias = 0, drawn = false;
     if (collider) {
       this.snap(point, normal, 'brick', dir, _sn);
       point = _sn.point;
       normal = _sn.normal;
       bias = _sn.bias;
+      drawn = _sn.drawn;
     }
-    this.stamp(point, normal, DecalCell.scorch, radius * 2, { collider, alpha: 0.75, lift: terrain ? 0.04 : 0.006, bias });
+    this.stamp(point, normal, DecalCell.scorch, radius * 2, { collider, alpha: 0.75, lift: terrain ? 0.04 : 0.006, bias, drawn });
   }
 
   private markDirty(slot: number): void {
@@ -705,29 +759,41 @@ export class Decals {
    * real surface, parented to the bone or part hit. Returns the mark, or null when the line misses the meshes.
    * `skip`: a sub-tree not to mark (the soldier's rifle). `byPart` (vehicles): the mark follows the part's
    * material: splintered wood on a wooden bed, a crack in a windscreen, a tear in a canvas tilt, a dent
-   * in painted or bare metal, nothing on tyres or on the crew figures (their wounds are drawn as blood).
+   * in painted or bare metal, a puncture in a tyre, nothing on the crew figures (their wounds are drawn as blood).
    */
   attachMark(root: Object3D, origin: Vector3, dir: Vector3, maxDist: number, cell: number, size: number,
     opts: { skip?: Object3D | null; soldier?: boolean; byPart?: boolean } = {}): Mesh | null {
     if (tooFar(origin, ATTACH_RANGE)) return null;
     root.updateMatrixWorld(true);
-    // only the meshes actually drawn (kits carry hidden variants and LOD levels); skinned bounds move
-    // with the bones (ragdoll), so they are recomputed before the cast
+    // only the meshes actually drawn (kits carry hidden variants); skinned bounds move with the bones
+    // (ragdoll), so they are recomputed before the cast. Behind a LOD switch the mark goes on the detailed
+    // level whichever is shown: that is the one seen close up (a mark on the plain hull would sink under the
+    // detailed one when the tank comes near), and from as far as the plain one shows a mark is under a pixel.
     const meshes = this.castList;
     meshes.length = 0;
-    const collect = (o: Object3D): void => {
-      if (!o.visible || o === opts.skip) return;
+    const collect = (o: Object3D, shown = false): void => {
+      if ((!o.visible && !shown) || o === opts.skip) return;
       const mesh = o as Mesh;
       if (mesh.isMesh && mesh.material !== this.attachMat) {
         if ((o as SkinnedMesh).isSkinnedMesh) (o as SkinnedMesh).computeBoundingSphere();
         meshes.push(mesh);
       }
-      for (const c of o.children) collect(c);
+      const lod = o as LOD;
+      for (const c of o.children) {
+        if (lod.isLOD && lod.levels.length > 1) {
+          const level = lod.levels.findIndex((l) => l.object === c);
+          if (level > 0) continue;
+          collect(c, level === 0);
+        } else collect(c);
+      }
     };
     collect(root);
-    this.ray.set(origin, dir);
+    // vehicles (not soldiers: their hit shapes follow the body) are searched from further back along the
+    // line: the drawn hull can stand in front of the box that was hit
+    const back = opts.soldier ? 0 : ATTACH_BACK;
+    this.ray.set(_from.copy(origin).addScaledVector(dir, -back), dir);
     this.ray.near = 0;
-    this.ray.far = maxDist;
+    this.ray.far = maxDist + back;
     const hit = this.ray.intersectObjects(meshes, false).find((h) => !!h.face);
     meshes.length = 0;
     if (!hit) return null;
@@ -738,12 +804,16 @@ export class Decals {
       cell = part.cell;
       size = part.size;
     }
-    // world normal of the (skinned) face
-    _n.copy(hit.face!.normal).transformDirection(obj.matrixWorld);
+    // world normal of the (skinned) face; an instanced part (road wheels, track links) through its instance
+    _n.copy(hit.face!.normal);
+    const inst = obj as InstancedMesh;
+    if (inst.isInstancedMesh && hit.instanceId !== undefined) {
+      inst.getMatrixAt(hit.instanceId, _m);
+      _n.transformDirection(_m);
+    }
+    _n.transformDirection(obj.matrixWorld);
     if (_n.dot(dir) > 0) _n.negate();
-    // a merged stand-in (a vehicle's parts in one mesh per material) names the object its marks belong to,
-    // so they stay in place when the separate parts are shown instead
-    let parent: Object3D = (obj.parent?.userData.markRoot as Object3D | undefined) ?? obj.parent ?? obj;
+    let parent = markParent(obj);
     const sm = obj as SkinnedMesh;
     if (sm.isSkinnedMesh && sm.skeleton) {
       const si = sm.geometry.getAttribute('skinIndex'), sw = sm.geometry.getAttribute('skinWeight');
@@ -993,7 +1063,8 @@ function partCell(obj: Mesh, metalCell: number, size: number): { cell: number; s
   const name = (mat?.name ?? '').toLowerCase();
   // unnamed and untextured: crew figures and small props (an unnamed textured material is camouflage paint)
   if (!name) return (mat as MeshStandardMaterial | undefined)?.map ? { cell: metalCell, size } : null;
-  if (name.includes('rubber') || name.includes('tyre') || name.includes('tire')) return null;
+  // a bullet through a tyre: a grey scuff with a dark puncture
+  if (name.includes('rubber') || name.includes('tyre') || name.includes('tire')) return { cell: DecalCell.concreteA, size: size * 0.6 };
   if (name.includes('glass')) return { cell: Math.random() < 0.5 ? DecalCell.glassA : DecalCell.glassB, size: size * 1.9 };
   if (name.includes('wood')) return { cell: Math.random() < 0.5 ? DecalCell.woodA : DecalCell.woodB, size: size };
   if (name.includes('canvas') || name.includes('leather')) return { cell: DecalCell.sandbag, size: size * 0.75 };

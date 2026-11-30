@@ -63,6 +63,9 @@ export const MUNITIONS: readonly Munition[] = [
   M('37_kwk36_he', '37 mm Sprgr. (KwK 36)', 'shellHE', 0.615, 37, 1.3, 745, 6, 200, 0.025, 72, 0),
   M('47_vickers_ap', '47 mm Vickers 3-pdr AP', 'shellAP', 1.5, 47, 1.5, 450, 32, 300, 0, 66, 5),
   M('47_vickers_he', '47 mm Vickers 3-pdr HE', 'shellHE', 1.4, 47, 1.5, 450, 8, 260, 0.06, 72, 0),
+  // Anti-aircraft guns: high-explosive tracer shells with a nose percussion fuze and a self-destroying element
+  M('40_bofors_he', '40 mm Bofors wz. 36 HE-T', 'shellHE', 0.9, 40, 1.15, 850, 8, 260, 0.06, 72, 0),
+  M('20_flak_he', '2 cm Sprgr. L/Spur (Flak 30)', 'shellHE', 0.115, 20, 1.4, 900, 4, 120, 0.006, 70, 0),
   // Bombs (muzzle velocity = nominal release speed)
   M('bomb_sc50', 'SC 50 (50 kg)', 'bomb', 50, 200, 2.5, 100, 30, 400, 25, 85, 0),
   M('bomb_sc250', 'SC 250 (250 kg)', 'bomb', 250, 368, 2.5, 100, 60, 600, 130, 85, 0),

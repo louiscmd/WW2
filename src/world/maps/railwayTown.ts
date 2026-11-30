@@ -17,7 +17,7 @@ import { COUNTRYSIDE, countrysideTerrain } from '../../sim/terrain';
 import { mat, PALETTE } from '../assets';
 import { Builder, BuildingVariant } from '../builder';
 import { buildingAsset } from '../models';
-import { railway } from './common';
+import { EmplacementDef, gunNest, railway } from './common';
 
 export const TOWN = {
   /** Main street (east-west) and the cross street to the station (north-south), relative to T. */
@@ -284,7 +284,7 @@ function wagon(b: Builder, x: number, z: number, yaw: number): void {
   }
 }
 
-export function buildRailwayTown(b: Builder): void {
+export function buildRailwayTown(b: Builder): EmplacementDef[] {
   townBuildingStats.intact = townBuildingStats.damaged = townBuildingStats.fallback = 0;
   const T = COUNTRYSIDE.town;
   const A = (x: number, z: number): [number, number] => [T.x + x, T.z + z];
@@ -317,9 +317,10 @@ export function buildRailwayTown(b: Builder): void {
     b.cylinder(x, b.ground(x, z), z, 1.1, 1.2, 0.9, 0x8a8478, 'brick', 12); // well
     b.box(x, b.ground(x, z) + 0.9, z, 0.12, 1.4, 0.12, 0, 0x4a3b2a, null);
   }
-  // Polish MG nest at the west side of the square, facing down the main street
-  b.sandbags(...A(-50, mz - 6), ...A(-50, mz + 8), { x: west.x, z: west.z }, 1.1);
-  b.sandbags(...A(-50, mz + 8), ...A(-44, mz + 12), { x: west.x, z: west.z }, 1.1);
+  // Polish MG nest at the west side of the square, laid down the main street (the street is the one approach
+  // the attackers cannot leave once they are in the town: the gun fires straight along it)
+  const guns: EmplacementDef[] = [];
+  guns.push(gunNest(b, 'ckm_wz30', ...A(-26, mz + 5), { x: T.x - 232, z: T.z + mz }, 'Market square: straight down the main street'));
 
   // ---- Main street west to the edge of town: houses both sides, lanes and gateways between ----
   row(b, T, ['pl_townhouse', 'pl_cottage_brick', 'pl_townhouse'], -232, -sq.hx - 4, mz - 7, -1 as const, 0.8, 2, fbTown(7, grey), pick);
@@ -413,6 +414,9 @@ export function buildRailwayTown(b: Builder): void {
   cart(b, ...A(we - 22, mz + 5), 0.2, false, true);
   b.barbedWire(...A(we - 70, mz - 110), ...A(we - 75, mz - 15));
   b.barbedWire(...A(we - 75, mz + 15), ...A(we - 70, mz + 110));
+  // the Maxim on the right flank, beyond the end of the trench: oblique fire across the whole front of the
+  // west end, the fields, the sunken lane and the road (a machine gun's best fire is across the front, not at it)
+  guns.push(gunNest(b, 'ckm_wz08', ...A(we - 54, mz + 134), { x: T.x - 330, z: T.z + mz - 20 }, 'West end, right flank: across the front of the trench'));
   // foxholes for riflemen in the gardens
   for (const lz of [-60, -35, 40, 70]) b.sandbags(...A(we - 10, mz + lz - 2), ...A(we - 10, mz + lz + 2), west, 0.8);
 
@@ -456,9 +460,18 @@ export function buildRailwayTown(b: Builder): void {
     b.cylinder(x, b.ground(x, z) + 0.6, z, 0.6, 0.6, 1.1, 0x40463a, 'steel', 12);
     b.box(x, b.ground(x, z), z, 1.6, 0.6, 1.0, 0, 0x40463a, 'steel');
   }
-  b.sandbags(...A(F.x + 42, F.z - 10), ...A(F.x + 42, F.z + 6), { x: T.x, z: T.z }, 1.0);
+  guns.push(gunNest(b, 'mg34_lafette', ...A(F.x + 14, F.z - 14), { x: T.x - 232, z: T.z + mz }, 'German assembly area: the road into the west end'));
+  // a second MG 34 at the head of the sunken lane, firing along it onto the trench (the lane is the attack's
+  // covered route; the gun keeps the defenders' heads down while the sections come up it)
+  guns.push(gunNest(b, 'mg34_lafette', ...A(-424, mz + 68), { x: T.x + we - 32, z: T.z + mz + 30 }, 'Head of the sunken lane: onto the west-end trench'));
+  // 2 cm Flak 30 covering the assembly area against Polish aircraft (army flak went forward with the divisions)
+  guns.push(gunNest(b, 'flak30', ...A(F.x - 22, F.z - 24), 90, 'German assembly area: air defence (and the road at need)'));
   coverLine(b, ...A(F.x + 30, F.z - 40), ...A(F.x + 30, F.z + 45), { x: T.x, z: T.z });
 
   // ---- The Polish side's approach from the goods yard: the station street is lined with houses ----
   poles(b, ...A(TOWN.stationX + 4, sq.z + sq.hz + 10), ...A(TOWN.stationX + 4, 350));
+  // 40 mm Bofors defending the junction: a half-battery of them stood by the important stations from the
+  // first morning; this one in the field between the station street and the goods yard
+  guns.push(gunNest(b, 'bofors_wz36', ...A(92, 300), 270, 'Railway junction: air defence of the station and the goods yard'));
+  return guns;
 }

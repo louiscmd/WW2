@@ -540,6 +540,63 @@ export class AudioSystem {
     };
   }
 
+  /**
+   * The Ju 87's dive siren (a small wind-driven propeller siren on each undercarriage leg): a rising howl.
+   * set(pos, speed 0..1, gain 0..1): the pitch climbs with the airspeed.
+   */
+  siren(): EngineHandle | null {
+    if (!this.ctx) return null;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.value = 0;
+    const p = this.panner(new Vector3(), 60);
+    out.connect(p).connect(this.sfx);
+    const o1 = ctx.createOscillator();
+    o1.type = 'sawtooth';
+    const o2 = ctx.createOscillator();
+    o2.type = 'square';
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 2.5;
+    const wob = ctx.createOscillator();
+    wob.frequency.value = 7;
+    const wobGain = ctx.createGain();
+    wobGain.gain.value = 9;
+    wob.connect(wobGain);
+    wobGain.connect(o1.frequency);
+    wobGain.connect(o2.frequency);
+    const g2 = ctx.createGain();
+    g2.gain.value = 0.45;
+    o1.connect(bp);
+    o2.connect(g2).connect(bp);
+    bp.connect(out);
+    o1.start();
+    o2.start();
+    wob.start();
+    let stopped = false;
+    return {
+      set: (pos: Vector3, speed: number, gain: number) => safeSound(() => {
+        if (stopped || !Number.isFinite(pos.x + pos.y + pos.z + speed + gain)) return;
+        const now = ctx.currentTime;
+        p.positionX.setTargetAtTime(pos.x, now, 0.03);
+        p.positionY.setTargetAtTime(pos.y, now, 0.03);
+        p.positionZ.setTargetAtTime(pos.z, now, 0.03);
+        const f = 380 + 720 * Math.max(0, Math.min(1, speed));
+        o1.frequency.setTargetAtTime(f, now, 0.4);
+        o2.frequency.setTargetAtTime(f * 1.5, now, 0.4);
+        bp.frequency.setTargetAtTime(f * 1.2, now, 0.4);
+        out.gain.setTargetAtTime(0.25 * gain * (0.3 + 0.7 * speed), now, 0.5);
+      }),
+      stop: () => safeSound(() => {
+        if (stopped) return;
+        stopped = true;
+        const now = ctx.currentTime;
+        out.gain.setTargetAtTime(0, now, 0.6);
+        for (const s of [o1, o2, wob]) s.stop(now + 3);
+      }),
+    };
+  }
+
   private rainGain: GainNode | null = null;
 
   /** Steady rain (0 = none, 1 = heavy): filtered noise, louder in the open than under a roof. */

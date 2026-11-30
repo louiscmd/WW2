@@ -5,7 +5,7 @@ import { Vec2, WESTERPLATTE } from '../../sim/terrain';
 import { mat, PALETTE } from '../assets';
 import { Builder } from '../builder';
 import { World } from '../world';
-import { MapLayout, railway, flagPole, crates } from './common';
+import { MapLayout, railway, flagPole, crates, EmplacementDef, gunNest } from './common';
 
 
 /**
@@ -141,6 +141,12 @@ export function buildWesterplatte(w: World): MapLayout {
   const G1 = W.guardhouse1;
   b.berm(G1.x - 40, G1.z + 22, G1.x - 8, G1.z + 26, south);
   b.berm(G1.x + 10, G1.z + 26, G1.x + 45, G1.z + 20, south);
+  // Heavy machine guns of the garrison (the depot had some eighteen ckm, Browning wz. 30 and Maxim wz. 08, in
+  // the guardhouses and the outposts). Each is sited the way the garrison sited them: to fire along the wall
+  // and across the ground between the wall and the guardhouses, the gate road in every arc.
+  const guns: EmplacementDef[] = [];
+  // Guardhouse No. 1: in the gap between the two ramparts in front of it, covering the road from the gate
+  guns.push(gunNest(b, 'ckm_wz30', G1.x + 1, G1.z + 26.5, 150, 'Guardhouse No. 1: the gate road and the ground south of it', 'none'));
   b.sandbags(G1.x - 6, G1.z + 14, G1.x + 6, G1.z + 14, south);
   b.berm(B.x - 50, B.z + 60, B.x - 10, B.z + 66, south);
   b.berm(B.x + 10, B.z + 66, B.x + 60, B.z + 58, south);
@@ -174,6 +180,8 @@ export function buildWesterplatte(w: World): MapLayout {
 
   // More guardhouses and the outposts (layout inspired by the depot's guardhouses and outposts).
   const G3 = W.guardhouse3, G4 = W.guardhouse4;
+  // Guardhouse No. 4: forward of it to the east, laid south on the wall and the gate
+  guns.push(gunNest(b, 'ckm_wz08', G4.x + 36, G4.z + 24, W.gate, 'Guardhouse No. 4: the inside of the wall and the gate'));
   wartownia(G3.x, G3.z, 0.05, 8, 7, 'e');
   wartownia(G4.x, G4.z, -0.15, 8, 7, 'n');
   b.sandbags(G3.x - 9, G3.z + 11, G3.x + 9, G3.z + 11, south);
@@ -183,13 +191,16 @@ export function buildWesterplatte(w: World): MapLayout {
   // "Wał": a sandbagged MG nest behind an earth rampart close to the wall.
   const OW = W.outpostWall;
   b.berm(OW.x - 14, OW.z + 8, OW.x + 14, OW.z + 8, south);
+  // the outpost's gun in a nest before the rampart, laid along the inside of the wall toward the gate: flanking
+  // fire down the whole stretch of wall the assault must come over or through (the breach and the gate)
+  guns.push(gunNest(b, 'ckm_wz30', OW.x, OW.z + 17, 95, '"Wal" outpost: along the inside of the wall to the gate'));
   b.sandbags(OW.x - 14, OW.z + 6, OW.x - 14, OW.z - 6, { x: OW.x - 60, z: OW.z });
   b.sandbags(OW.x + 14, OW.z + 6, OW.x + 14, OW.z - 6, { x: OW.x + 60, z: OW.z });
   crates(b, OW.x, OW.z - 6, 3);
   // "Kolejowa": by the railway embankment, facing the gate.
   const OR = W.outpostRail;
-  b.sandbags(OR.x - 8, OR.z + 6, OR.x + 6, OR.z + 10, { x: W.gate.x, z: W.gate.z + 40 });
-  b.sandbags(OR.x + 6, OR.z + 10, OR.x + 10, OR.z, { x: W.gate.x + 60, z: W.gate.z });
+  b.sandbags(OR.x - 8, OR.z + 6, OR.x - 3, OR.z + 8, { x: W.gate.x, z: W.gate.z + 40 });
+  guns.push(gunNest(b, 'ckm_wz08', OR.x + 3, OR.z + 6, W.gate, '"Kolejowa" outpost: the railway gate, from the side'));
   // "Łazienki": beach outpost on the north-east shore.
   const OB = W.outpostBeach;
   kit('pl_cottage_wood', OB.x - 11, OB.z - 7, 0.2, false,
@@ -211,10 +222,15 @@ export function buildWesterplatte(w: World): MapLayout {
   b.barbedWire(W.guardhouse5.x - 20, W.guardhouse5.z + 35, W.guardhouse5.x + 40, W.guardhouse5.z + 38);
   b.barbedWire(G4.x - 40, G4.z + 40, G4.x + 30, G4.z + 34);
 
+  // German machine guns supporting the assault: outside the wall, laid through the gate and the breach
+  guns.push(gunNest(b, 'mg34_lafette', W.gate.x + 2, W.wallZ + 8, 335, 'German MG 34: through the railway gate'));
+  guns.push(gunNest(b, 'mg34_lafette', 145, W.wallZ + 12, 355, 'German MG 34: through the breach in the wall at the "Wal" outpost'));
+
   // Forest and scattered trees.
   b.forest(9, -540, 520, -320, W.wallZ - 20, 0.55);
   for (let i = 0; i < 60; i++) {
     const x = b.rng.range(-500, 480), z = b.rng.range(W.wallZ + 20, 780);
+    if (guns.some((g) => Math.hypot(x - g.x, z - g.z) < 12)) continue; // the machine guns' fields of fire
     if (Math.hypot(x - GB.x, z - GB.z) > 60 && w.col.heightAt(x, z) > 1.5) b.tree(x, z, b.rng.range(9, 18), 'leaf');
   }
 
@@ -231,6 +247,7 @@ export function buildWesterplatte(w: World): MapLayout {
       [Faction.Poland]: [PB, { x: PB.x + 20, z: PB.z + 6 }, { x: PB.x - 18, z: PB.z + 4 }],
       [Faction.Germany]: [GB, { x: GB.x - 25, z: GB.z - 10 }, { x: GB.x + 25, z: GB.z - 12 }],
     },
+    emplacements: guns,
     bombardFrom: new Vector3(s.x, 14, s.z - 40),
     bombardArea: { minX: -350, maxX: 120, minZ: -150, maxZ: 300 },
   };

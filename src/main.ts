@@ -401,7 +401,7 @@ class Game {
     this.renderer.autoClear = true;
     this.renderer.render(b.world.scene, this.camera);
     const s = b.playerSoldier;
-    if ((this.state === 'playing' || this.state === 'crate' || this.state === 'map') && s && s.alive && !s.inVehicle && !this.player.thirdPerson) {
+    if ((this.state === 'playing' || this.state === 'crate' || this.state === 'map') && s && s.alive && !s.inVehicle && !this.player.thirdPerson && !b.playerGun) {
       // The weapon and arms are lit by the world's own sun, sky and environment; the sun is dimmed when
       // a wall or roof stands between the player's eye and the sun.
       this.vmShadeT -= dt;

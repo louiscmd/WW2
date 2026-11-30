@@ -77,3 +77,48 @@ model is not loaded; maps keep a procedural fallback.
 
 Dev check in the game: `http://localhost:5173/?kit=1` places every building in the index in a row next to the
 first spawn of whichever battle you start (see `src/game/battle.ts`).
+
+## Emplaced weapons: `public/models/emplaced/<id>.glb`, script `tools/blender/emplaced.py`
+
+Ids (list in `public/models/emplaced/index.json`): `ckm_wz30` (Polish Browning wz. 30 on the tripod wz. 30),
+`ckm_wz08` (Maxim wz. 08 on the sledge mount), `mg34_lafette` (MG 34 on the Lafette 34), `bofors_wz36` (40 mm
+Bofors wz. 36, deployed carriage), `flak30` (2 cm Flak 30 on its triangular ground mount). Build:
+`blender -b --factory-startup --python tools/blender/emplaced.py -- [ids...]`; preview renders:
+`tools/blender/preview_emplaced.py -- in.glb out_prefix [q34 left right front back top close eye]`.
+
+Frame (glTF, as loaded by three.js): the weapon faces **-Z** (game forward), +Y up, +X right, ground at y = 0,
+origin on the traverse axis on the ground. Metres, real dimensions.
+
+Hierarchy and node names (rotate only the two pivots; their rest rotation is identity):
+- `base_<material>` (+ `base_<material>_lod1`): fixed parts (tripod, sledge, carriage, ground mount), at the root.
+- `MOUNT_PIVOT` (empty, root): the traverse axis. Yaw = `rotation.y` (positive turns the muzzle to the left).
+  Children: `traverse_<material>` meshes (pintle/yoke, upper carriage, seats, handwheels, ammunition box and belt
+  of the machine guns) and `ELEV_PIVOT`. glTF extras on MOUNT_PIVOT (`userData` in three.js): `traverseMin`,
+  `traverseMax`, `elevMin`, `elevMax` (degrees) and `name`.
+- `ELEV_PIVOT` (empty, child of MOUNT_PIVOT): the elevation (trunnion) axis. Pitch = `rotation.x`, **positive
+  raises the muzzle**. Children: `elevate_<material>` meshes (the gun and its cradle) and the empties below.
+- Empties (position only):
+  - `MUZZLE` (under ELEV_PIVOT): muzzle on the bore axis; the bore points along the pivot's local -Z.
+  - `SIGHT_EYE` (under ELEV_PIVOT): where the aiming eye goes; `SIGHT_FRONT`: the front sight/foresight ring
+    centre (SIGHT_EYE -> SIGHT_FRONT is the line of sight, parallel to the bore). Bofors: `TRAINER_EYE` too.
+  - `FEED` (under ELEV_PIVOT): where ammunition goes in (belt feedway, clip guides, magazine).
+  - `GRIP_L`, `GRIP_R`: hand targets (spade grips / tripod trigger grip under ELEV_PIVOT; handwheel or crank
+    handles under MOUNT_PIVOT on the AA guns).
+  - `GUNNER`: the gunner's pelvis position facing forward, extras `pose` (`sit` on the ground, `seat` on a gun
+    seat, `prone`, `kneel`, `stand`) and `role`; `CREW_<n>`: other crew (loader, trainer, ammunition number).
+    Under MOUNT_PIVOT when they turn with the gun, at the root when they stay put.
+- Material groups per model (one baked texture set per material, shared by all three parts): `steel`,
+  `paint`, `wood`, `bakelite`, `belt`, `brass`, `links`, `pad`, `rubber`, `seat`, `shell`, `glass`.
+  Textures come from `tools/blender/pbr.py`: base colour, roughness (G) + metallic (B) in one image, normal.
+
+The machine guns' ammunition box and belt traverse with the gun (the loader drags the box), so the belt stays on
+the feedway; it does not follow elevation (small gap at the elevation limits). Limits used: ckm wz. 30 +-35 /
+-12..+15, ckm wz. 08 +-30 / -15..+15, MG 34 Lafette +-30 / -15..+18, Bofors 360 / -5..+90, Flak 30 360 / -12..+90.
+
+## Hand weapons: PBR finishes
+
+`tools/blender/weapons.py` bakes with `wlib.bake_material` (diffuse colour pass) except the anti-tank rifles
+(`kb_ppanc_wz35`, `pzb38`), which use the `pbr.py` finishes (`finish(..., baker=P.bake)`): blued steel with edges
+worn bright and oil in the crevices, the Ur's bolt in the white, oiled stock wood with growth rings, pores and
+handled edges, Bakelite and rubber. The diffuse pass scales the colour of metallic materials by (1 - metallic),
+which made the older blued steel bake almost black; move other weapons to `pbr.py` when they are next rebuilt.

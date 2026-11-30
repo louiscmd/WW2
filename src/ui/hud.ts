@@ -14,6 +14,7 @@ import { factionName } from '../sim/ballistics';
 import { findGrenade, rankName } from '../sim/infantry';
 
 import { drawGunsight } from './gunsight';
+import { drawEmplacedHud } from './emplacedHud';
 
 /** Short HUD names of the grenades. */
 const GRENADE_LABEL: Record<string, string> = {
@@ -177,7 +178,7 @@ export class Hud {
       this.text(`ONLINE  ${r.code}  ·  ${r.players.size} player${r.players.size === 1 ? '' : 's'}${r.isHost ? '  ·  HOST' : ''}`, 20, 22, 11, '#cfe3b0', 'left', true);
     }
     // Looking through the tank's telescope: no compass, objective strip or world markers over the optic.
-    const sight = pc.sighting && !!b.playerTank && !(b.playerSoldier && !b.playerSoldier.inVehicle);
+    const sight = (pc.sighting && !!b.playerTank && !(b.playerSoldier && !b.playerSoldier.inVehicle)) || (pc.gunSight && !!b.playerGun);
     // Compass
     const fwd = cam.getWorldDirection(new Vector3());
     const heading = compassHeadingDeg(fwd.clone().setY(0).normalize());
@@ -298,6 +299,7 @@ export class Hud {
     }
     const s = b.playerSoldier;
     if (s && killer === s) {
+      if (b.playerGun && how !== 'explosion') return b.playerGun.spec.name;
       if (how === 'explosion') return findGrenade(s.grenadeId).name;
       return s.weapon.spec.name;
     }
@@ -990,6 +992,12 @@ export class Hud {
     const g = this.g;
     const W = this.w, H = this.h;
     if (!s.alive) {
+      this.healthBlock(b, s);
+      return;
+    }
+    // Serving a heavy machine gun: its own panel and sight picture
+    if (b.playerGun) {
+      drawEmplacedHud(g, b.playerGun, W, H, pc.gunSight, b.time);
       this.healthBlock(b, s);
       return;
     }

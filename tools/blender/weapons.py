@@ -15,12 +15,15 @@ sys.path.append(os.path.dirname(__file__))
 import bpy  # noqa: E402
 from mathutils import Vector  # noqa: E402
 import wlib as W  # noqa: E402
+import pbr as P  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'models', 'weapons')
 
 
-def finish(name, wood_parts, metal_parts, moving, points, wood_mat, metal_mat, size=1024, extra=None):
-    """Join, unwrap, bake and export one weapon."""
+def finish(name, wood_parts, metal_parts, moving, points, wood_mat, metal_mat, size=1024, extra=None, baker=None, moving_mat=None):
+    """Join, unwrap, bake and export one weapon. `baker` replaces W.bake_material (pbr.bake for the PBR
+    finishes); `moving_mat` gives the moving part its own baked material instead of the body's steel."""
+    baker = baker or W.bake_material
     objs = []
     lods = []
     for label, parts, mat in (('wood', wood_parts, wood_mat), ('metal', metal_parts, metal_mat), *(extra or [])):
@@ -51,7 +54,7 @@ def finish(name, wood_parts, metal_parts, moving, points, wood_mat, metal_mat, s
             W.shade_smooth(ob, 40)
         W.assign(ob, mat)
         W.unwrap(ob)
-        W.bake_material(ob, size=size, name=f'{name}_{label}')
+        baker(ob, size=size, name=f'{name}_{label}')
         objs.append(ob)
         lod = ob.copy()
         lod.data = ob.data.copy()
@@ -64,9 +67,13 @@ def finish(name, wood_parts, metal_parts, moving, points, wood_mat, metal_mat, s
         mv = W.join(mob, mparts)
         W.shade_smooth(mv, 40)
         W.unwrap(mv)
-        # Moving parts reuse the baked steel textures of the body.
-        metal_obj = next(o for o in objs if o.name == 'metal')
-        W.assign(mv, metal_obj.active_material)
+        if moving_mat is not None:
+            W.assign(mv, moving_mat)
+            baker(mv, size=512, name=f'{name}_{mob}')
+        else:
+            # Moving parts reuse the baked steel textures of the body.
+            metal_obj = next(o for o in objs if o.name == 'metal')
+            W.assign(mv, metal_obj.active_material)
         objs.append(mv)
     empties = [W.empty(k, v) for k, v in points.items()]
     os.makedirs(OUT, exist_ok=True)
@@ -810,8 +817,11 @@ def ur():
         W.rod('bolt_stem', (0.432, -0.032, 0.004), (0.430, -0.066, 0.000), 0.0048),
         W.sphere('bolt_knob', 0.0125, (0.430, -0.075, -0.001), segs=18),
     ]
-    wood_mat = W.wood_material('wood', base=(0.150, 0.065, 0.024), dark=(0.055, 0.022, 0.008))
-    steel = W.steel_material('steel')
+    # Finishes (PBR, pbr.py): the stock is oiled walnut-toned beech (Polish arsenal stocks were beech or walnut,
+    # oiled), the metal rust-blued, the bolt left bright as on all Polish Mausers.
+    wood_mat = P.gun_wood('wood', light=(0.30, 0.140, 0.055), dark=(0.085, 0.036, 0.013), finish=0.42)
+    steel = P.blued_steel('steel', blue=(0.046, 0.050, 0.062), wear=1.0)
+    bolt_steel = P.bright_steel('bolt_steel')
     # Sights, line 25 mm above the bore. Rear: fixed (300 m) V notch blade on a block clamped on the barrel just
     # ahead of the receiver ring. Front: barleycorn on a dovetailed saddle between two ears, behind the brake.
     ZS = 0.0250
@@ -825,7 +835,8 @@ def ur():
         'grip': (0.392, 0, -0.052), 'support': (0.800, 0, -0.022), 'muzzle': (1.760, 0, 0),
         'sight_rear': (xr + 0.0015, 0, ZS), 'sight_front': (xfs, 0, ZS), 'ejection': (0.540, -0.018, 0.014),
     }
-    finish('kb_ppanc_wz35', wood, metal, ('bolt', bolt, steel), points, wood_mat, steel, extra=[('sights', sights, sight_steel())])
+    finish('kb_ppanc_wz35', wood, metal, ('bolt', bolt, steel), points, wood_mat, steel, baker=P.bake, moving_mat=bolt_steel,
+           extra=[('sights', sights, P.blued_steel('sight_steel', blue=(0.060, 0.063, 0.072), wear=1.4, rough=0.3))])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -888,9 +899,11 @@ def pzb38():
     # Sling swivels
     metal.append(W.torus_arc('swivel_front', 0.0110, 0.0020, math.radians(180), math.radians(360), (0.860, 0, -0.030), segs=14, tube=6))
     metal.append(W.torus_arc('swivel_rear', 0.0110, 0.0020, math.radians(180), math.radians(360), (0.200, 0, -0.064), segs=14, tube=6))
-    steel = W.steel_material('steel', color=(0.034, 0.036, 0.040), rough=0.42, wear=0.38)
-    bake = W.plain_material('bakelite', (0.020, 0.010, 0.006), rough=0.38)
-    rub = W.plain_material('rubber', (0.016, 0.015, 0.014), rough=0.85)
+    # Finishes (PBR, pbr.py): blued steel with a matter, sand-blasted look on the pressed receiver and sleeve,
+    # a brown phenolic (Bakelite) pistol grip, the black rubber butt pad.
+    steel = P.blued_steel('steel', blue=(0.048, 0.050, 0.056), wear=0.8, rough=0.40, matte=True)
+    bake = P.bakelite('bakelite', (0.032, 0.015, 0.008))
+    rub = P.rubber('rubber')
     # Sights, line 45 mm above the bore. Rear: fixed V-notch blade on a block on the front of the sleeve. Front: a
     # blade on a tall tower clamped on the barrel behind the brake, under a sheet-steel hood.
     ZS = 0.0450
@@ -906,7 +919,8 @@ def pzb38():
         'grip': (0.402, 0, -0.112), 'support': (0.760, 0, -0.034), 'muzzle': (1.615, 0, 0),
         'sight_rear': (xr + 0.0016, 0, ZS), 'sight_front': (xfs, 0, ZS), 'ejection': (0.500, -0.028, -0.080),
     }
-    finish('pzb38', grip, metal, None, points, bake, steel, size=1024, extra=[('sights', sights, sight_steel()), ('rubber', rubber, rub)])
+    finish('pzb38', grip, metal, None, points, bake, steel, size=1024, baker=P.bake,
+           extra=[('sights', sights, P.blued_steel('sight_steel', blue=(0.060, 0.063, 0.072), wear=1.4, rough=0.3)), ('rubber', rubber, rub)])
 
 
 # ------------------------------------------------------------------------------------------------

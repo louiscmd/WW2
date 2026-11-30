@@ -8,7 +8,9 @@ import { isThreat } from '../ai/soldierAI';
 import { Faction, opponent } from '../sim/ballistics';
 import { BZURA, WESTERPLATTE } from '../sim/terrain';
 import type { Battle } from './battle';
-import { bombStick, Contact, headingDir, jitterStart, pickTarget, planBarrage, rand, RandomSource, XZ } from './fireplan';
+import { bombStick, Contact, headingDir, jitterStart, pickTarget, planBarrage, rand, RandomSource, scheduleSorties, Sortie, SortiePlan, XZ } from './fireplan';
+import { DIVE, LEVEL_LOW, LEVEL_MEDIUM, RaidPilotAI, RaidPlan } from '../ai/raidPilot';
+import { findAircraft } from '../sim/flight';
 
 export interface ScriptedEvent {
   id: string;
@@ -85,6 +87,8 @@ function contactsOf(b: Battle, f: Faction): Contact[] {
   // Parked, empty lorries and bicycles are not the fighting (shells and bombs went to the motor pool).
   for (const v of b.vehicles) if (v.alive && v.faction === f && isThreat(v)) push(v.center.x, v.center.z, 2);
   for (const g of b.aaGuns) if (g.alive && g.faction === f) push(g.center.x, g.center.z, 2);
+  // machine-gun nests and flak guns that are manned (what the infantry called the dive bombers down on)
+  for (const g of b.emplaced) if (!g.destroyed && g.gunner && g.faction === f) push(g.pos.x, g.pos.z, g.mech.sinceShot < 10 ? 4 : 2);
   return out;
 }
 
@@ -95,6 +99,7 @@ function positionsOf(b: Battle, f: Faction): XZ[] {
   for (const t of b.tanks) if (t.alive && t.faction === f) out.push({ x: t.center.x, z: t.center.z });
   for (const v of b.vehicles) if (v.alive && v.faction === f && isThreat(v)) out.push({ x: v.center.x, z: v.center.z });
   for (const g of b.aaGuns) if (g.alive && g.faction === f) out.push({ x: g.center.x, z: g.center.z });
+  for (const g of b.emplaced) if (!g.destroyed && g.gunner && g.faction === f) out.push({ x: g.pos.x, z: g.pos.z });
   return out;
 }
 
@@ -185,42 +190,170 @@ export function barrage(b: Battle, center: { x: number; z: number }, radius: num
   }
 }
 
+/** Compass word for a bearing (degrees). */
+function compassWord(deg: number): string {
+  const names = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
+  return names[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+}
+
+/** How an aircraft type attacks: the Ju 87 dives, the others bomb from a level run. */
+export function raidPlanFor(id: string, alt?: number): RaidPlan {
+  const a = findAircraft(id);
+  if (a.role === 'diveBomber') return DIVE;
+  const base = a.role === 'lightBomber' ? LEVEL_LOW : LEVEL_MEDIUM;
+  return alt && alt > 300 ? { ...base, cruiseAgl: alt } : base;
+}
+
 /**
- * A scripted air raid on the fighting near an authored point: the flight size, altitude and
- * approach bearing vary each time, the target is drawn from the enemy actually there, and the
- * aircraft lay their sticks along the run.
+ * An air raid on the fighting near an authored point. The flight comes in from 4-5 km out (about a minute's
+ * warning) on a bearing that varies each time, each aircraft with its own aiming point drawn from the enemy
+ * actually there (clusters, vehicles, manned guns; never on its own side's men); the Ju 87s peel off one
+ * after another into their dives, the light bombers make a level run. Their pilots react to the flak
+ * (src/ai/raidPilot.ts). `alt` is the run height of level bombers (dive bombers approach at their own).
  */
-export function raid(b: Battle, f: Faction, id: string, count: number, near: Vector3, alt: number, approachDeg = 0, spreadDeg = 60): void {
+export function raid(b: Battle, f: Faction, id: string, count: number, near: Vector3, alt: number, approachDeg = 0, spreadDeg = 60, opts: { warn?: boolean } = {}): void {
   const rng = rngOf(b);
+  const pp = b.playerPosition();
   const target = pickTarget(rng, contactsOf(b, opponent(f)), positionsOf(b, f), {
     safeRadius: 90, clusterRadius: 50,
     prefer: { x: near.x, z: near.z, r: 220, bonus: 6 },
+    // fair to the player: the bombs are not aimed at him in person (they may still fall near)
+    avoid: pp && b.playerFaction !== f ? [{ x: pp.x, z: pp.z, r: 30 }] : [],
   }) ?? { x: near.x + rand(rng, -40, 40), z: near.z + rand(rng, -40, 40) };
+  const plan = raidPlanFor(id, alt);
   const n = Math.max(1, count + Math.round(rand(rng, -1.4, 1.4)));
-  const height = alt * rand(rng, 0.85, 1.2);
   const heading = (approachDeg + rand(rng, -spreadDeg, spreadDeg) + 360) % 360;
   const d = headingDir(heading);
   const right = { x: -d.z, z: d.x };
-  const t = b.world.terrain;
-  const far = Math.hypot(t.maxX - t.minX, t.maxZ - t.minZ) / 2 + rand(rng, 2400, 3200);
-  const start = new Vector3(target.x - d.x * far, height, target.z - d.z * far);
-  const aims = bombStick(rng, target, heading, n, rand(rng, 25, 45));
-  let leader: ReturnType<Battle['spawnAircraft']> | null = null;
+  const gy = b.world.heightAt(target.x, target.z);
+  const dive = plan.mode === 'dive';
+  // dive bombers each pick a point of the enemy position; level bombers lay their bombs along the run
+  const aims = bombStick(rng, target, heading, n, dive ? rand(rng, 30, 60) : rand(rng, 25, 45));
+  const far = rand(rng, 4000, 5000);
+  const breakSide = rng.next() < 0.5 ? -1 : 1;
   for (let i = 0; i < n; i++) {
-    const side = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 45, back = Math.ceil(i / 2) * 55;
-    const pos = start.clone().add(new Vector3(right.x * side - d.x * back, 0, right.z * side - d.z * back));
+    // in line astern for the dive (each 15-20 s behind the one before), abreast for a level run
+    const back = dive ? i * rand(rng, 450, 650) : Math.ceil(i / 2) * 60;
+    const side = dive ? rand(rng, -40, 40) : (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 50;
+    const pos = new Vector3(target.x - d.x * (far + back) + right.x * side, gy + plan.cruiseAgl * rand(rng, 0.92, 1.1), target.z - d.z * (far + back) + right.z * side);
     const a = b.spawnAircraft(f, id, true, 'bomber', pos, heading, 85);
     a.tag = 'raid';
-    const ai = b.planeAI.get(a);
-    if (!ai) continue;
     const aim = aims[i];
-    ai.bombTarget = new Vector3(aim.x, b.world.heightAt(aim.x, aim.z), aim.z);
-    ai.cruiseAlt = height;
-    if (leader) {
-      ai.leader = leader;
-      ai.formation.set(side, 0, back); // leader-local frame: +X right, +Z behind
-    } else leader = a;
+    const egress = heading + breakSide * rand(rng, 60, 110);
+    // pilot error: a dive bomber's bombs fell within some 30 m of the aiming point, a level run's further
+    const pilot = new RaidPilotAI(a, plan, new Vector3(aim.x, b.world.heightAt(aim.x, aim.z), aim.z), egress, dive ? 14 : 30, () => rng.next());
+    if (i === 0) {
+      pilot.onRelease = (_a, pressure) => {
+        if (pressure > 0.8 && b.playerFaction === opponent(f)) b.say('Radio', 'The flak is putting them off. Bombs falling wide!');
+      };
+    }
+    b.planeAI.set(a, pilot);
   }
+  if (opts.warn !== false) {
+    const from = compassWord(heading + 180);
+    const what = dive ? 'dive bombers' : 'bombers';
+    const own = b.playerFaction === f;
+    const hasAA = b.emplaced.some((g) => g.spec.antiAircraft && g.faction === b.playerFaction && !g.destroyed);
+    b.say('Radio', own
+      ? `Our ${what} are coming in from the ${from}. Keep clear of the enemy positions.`
+      : `Aircraft from the ${from}! ${n} ${what}!${hasAA ? ' Flak, stand to!' : ' Take cover!'}`);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Air support over the infantry battles: random raids each game
+// ---------------------------------------------------------------------------------------------
+interface AirSupport extends SortiePlan {
+  /** Aircraft types with their weights. */
+  types: [string, number][];
+  count: [number, number];
+}
+
+const DE = Faction.Germany, PL = Faction.Poland;
+
+/**
+ * Who had aircraft over which battle (September-October 1939). The Luftwaffe flew close support over
+ * almost every battle of the campaign: Ju 87 dive bombers above all, Do 17 Z on the troops and roads.
+ * The Polish Bomber Brigade's PZL.23 Karaś attacked German columns in the first days and over the Bzura
+ * (9-12 September), at heavy cost. By late September there was no Polish aviation left over Warsaw, and none
+ * at all at Kock in October, where the Luftwaffe too appeared only now and then.
+ */
+export function airSupportFor(map: string): AirSupport[] {
+  switch (map) {
+    case 'westerplatte':
+      // the dive-bomber raid of 2 September (the scripted 'stuka-raid' in the base events counts toward it)
+      return [{ side: DE, chance: 1, min: 1, max: 2, firstAfter: 180, types: [['ju87b1', 1]], count: [3, 3] }];
+    case 'countryside':
+      // the railway town on 1 September: the Luftwaffe over the junction from dawn; a Karaś flight now and then
+      return [
+        { side: DE, chance: 1, min: 2, max: 3, firstAfter: 120, types: [['ju87b1', 3], ['do17z', 1]], count: [3, 3] },
+        { side: PL, chance: 0.25, min: 1, max: 1, firstAfter: 240, types: [['pzl_23b', 1]], count: [2, 3] },
+      ];
+    case 'bzura':
+      return [
+        { side: DE, chance: 1, min: 2, max: 3, firstAfter: 150, types: [['ju87b1', 3], ['do17z', 1]], count: [3, 3] },
+        { side: PL, chance: 0.7, min: 1, max: 1, firstAfter: 120, types: [['pzl_23b', 1]], count: [2, 3] },
+      ];
+    case 'warsaw':
+      return [{ side: DE, chance: 1, min: 2, max: 3, firstAfter: 120, types: [['ju87b1', 3], ['do17z', 1]], count: [3, 3] }];
+    case 'kock':
+      return [{ side: DE, chance: 0.5, min: 1, max: 1, firstAfter: 240, types: [['ju87b1', 1]], count: [2, 3] }];
+    default:
+      return [];
+  }
+}
+
+/** Scripted raids already in a battle's events (story beats): they count toward their side's raids. */
+const isScriptedRaid = (e: ScriptedEvent): boolean => /raid/.test(e.id);
+
+/**
+ * The battle's events with the random air raids of this game added (infantry battles only). Each raid gives
+ * its radio warning when the aircraft appear, about a minute before the bombs.
+ */
+export function withAirSupport(b: Battle, events: ScriptedEvent[]): ScriptedEvent[] {
+  if (b.scenario.mode !== 'infantry') return events;
+  const plans = airSupportFor(b.scenario.map);
+  if (!plans.length) return events;
+  const rng = rngOf(b);
+  const scripted: Sortie[] = events.filter(isScriptedRaid).map((e) => ({ side: DE, at: e.at ?? 0 }));
+  const sorties = scheduleSorties(rng, plans, b.scenario.timeLimitS, scripted);
+  const extra: ScriptedEvent[] = sorties.map((so, i) => {
+    const plan = plans.find((p) => p.side === so.side)!;
+    return {
+      id: `air-${so.side === DE ? 'de' : 'pl'}-${i}`, at: so.at, jitter: 0,
+      run: (bb) => airAttack(bb, plan),
+    };
+  });
+  return [...events, ...extra];
+}
+
+/** One raid of a side's air support on the fighting now going on (the contested objective first). */
+function airAttack(b: Battle, plan: AirSupport): void {
+  const rng = rngOf(b);
+  let w = rng.next() * plan.types.reduce((s, t) => s + t[1], 0);
+  let id = plan.types[0][0];
+  for (const [t, k] of plan.types) {
+    w -= k;
+    if (w <= 0) {
+      id = t;
+      break;
+    }
+  }
+  const zone = b.mission.activeCapture?.zone?.def;
+  // the attacker's aircraft hit the defence of the objective; the defender's the attackers forming up for it
+  const enemy = opponent(plan.side);
+  const baseOf = (f: Faction): XZ | undefined =>
+    b.scenario.spawns.find((sp) => sp.faction === f && (sp.kind === 'base' || sp.kind === 'staging')) ?? b.scenario.spawns.find((sp) => sp.faction === f);
+  let near: XZ | null = zone ? { x: zone.x, z: zone.z } : null;
+  if (!near || b.scenario.attacker !== plan.side) {
+    const own = baseOf(enemy);
+    near = zone && own ? { x: (zone.x + own.x) / 2, z: (zone.z + own.z) / 2 } : own ?? near ?? { x: 0, z: 0 };
+  }
+  // they come from their own side of the battlefield
+  const home = baseOf(plan.side);
+  const approach = home ? (Math.atan2(near.x - home.x, -(near.z - home.z)) * 180) / Math.PI : rand(rng, 0, 360);
+  const count = plan.count[0] + Math.floor(rng.next() * (plan.count[1] - plan.count[0] + 1));
+  raid(b, plan.side, id, count, new Vector3(near.x, 0, near.z), raidPlanFor(id).cruiseAgl, approach, 50);
 }
 
 /** Distant gunfire: a rumble and a flash beyond the battlefield. */
@@ -282,7 +415,7 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
         id: 'stuka-raid', at: 260, jitter: 70,
         run: (bb) => {
           bb.say('Radio', side(bb, 'Aircraft overhead! Dive bombers! Take cover!', 'Stukas inbound on the barracks. Keep your heads down.'));
-          raid(bb, Faction.Germany, 'ju87b1', 3, new Vector3(W.barracks.x, 0, W.barracks.z), 380, 0, 75);
+          raid(bb, Faction.Germany, 'ju87b1', 3, new Vector3(W.barracks.x, 0, W.barracks.z), 380, 0, 75, { warn: false });
           // Something catches fire once the bombs are down.
           bb.later(rand(bb.rng, 30, 70), () => smoke(bb, W.barracks.x - 8, W.barracks.z, 2.2));
         },

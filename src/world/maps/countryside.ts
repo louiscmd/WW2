@@ -41,7 +41,7 @@ export function buildCountryside(w: World): MapLayout {
   airfield(C.germanAirfield.x, C.germanAirfield.z, 1500, false, true);
 
   // ---- The railway town (Invasion of Poland battle): see railwayTown.ts ----
-  buildRailwayTown(b);
+  const townGuns = buildRailwayTown(b);
   // Road bridge over the river and a rail bridge
   const bridge = (x: number, rz: number, width: number): void => {
     const y = w.terrain.waterLevel + 7;
@@ -106,6 +106,7 @@ export function buildCountryside(w: World): MapLayout {
   w.footprints.push(...b.footprints);
   w.finalize(null, new Vector3(C.airfield.x, 300, C.airfield.z), 34000, b.trees);
   return {
+    emplacements: townGuns,
     spawns: {
       [Faction.Poland]: [{ x: C.airfield.x, z: C.airfield.z }, { x: C.airbase.x, z: C.airbase.z }],
       [Faction.Germany]: [{ x: C.germanAirfield.x, z: C.germanAirfield.z }],

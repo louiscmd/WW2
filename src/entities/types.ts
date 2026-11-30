@@ -48,6 +48,11 @@ export interface ProjectileSpawn {
   munition: Munition;
   source: Combatant | null;
   tracer?: boolean;
+  /**
+   * Self-destroying element (anti-aircraft shells): seconds after firing at which a shell that has hit
+   * nothing bursts in the air. Omitted: none.
+   */
+  fuseS?: number;
   /** Entities the projectile must not hit (the shooter, its vehicle). */
   ignore?: Combatant[];
 }

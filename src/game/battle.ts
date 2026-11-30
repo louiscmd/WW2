@@ -20,6 +20,9 @@ import { DebrisSystem } from '../entities/debris';
 import { GrenadeSystem } from '../entities/grenade';
 import type { GrenadeSpec } from '../sim/infantry';
 import { AAGun } from '../entities/aaGun';
+import { EmplacedGun, gunOf, loadEmplacedModels } from '../entities/emplacedGun';
+import { EMPLACED, findEmplaced } from '../sim/emplaced';
+import { CrewDirector } from '../ai/gunnerAI';
 import type { Runway } from '../sim/autopilot';
 import { compassHeadingDeg } from '../core/math';
 import { ProjectileSystem } from '../entities/projectiles';
@@ -42,11 +45,20 @@ import { findWheeled, spawnVehicles, WHEELED } from '../sim/vehicles';
 import { ConvoyAI } from '../ai/convoyAI';
 import { BZURA, WESTERPLATTE, Vec2 } from '../sim/terrain';
 import { ScenarioDef, SpawnDef } from './scenarios';
-import { barrage, EventDirector, eventsFor, raid } from './events';
+import { barrage, EventDirector, eventsFor, raid, withAirSupport } from './events';
 import { Builder } from '../world/builder';
 import { buildingAsset, buildingIds } from '../world/models';
 
 /** Dev check of the authored building kit: `?kit=1` in the page URL (docs/ASSET_PIPELINE.md). */
+/** Dev check of the emplaced machine guns: `?hmg=1` places one of each near the first spawn. */
+function hmgRequested(): boolean {
+  try {
+    return typeof location !== 'undefined' && new URLSearchParams(location.search).get('hmg') === '1';
+  } catch {
+    return false;
+  }
+}
+
 function kitRequested(): boolean {
   try {
     return typeof location !== 'undefined' && new URLSearchParams(location.search).get('kit') === '1';
@@ -131,6 +143,12 @@ export class Battle implements BattleContext {
   readonly debris: DebrisSystem;
   readonly grenades: GrenadeSystem;
   readonly aaGuns: AAGun[] = [];
+  /** Crewed mounted weapons (heavy machine guns; see placeEmplaced). The index is the network id. */
+  readonly emplaced: EmplacedGun[] = [];
+  /** AI crews of the emplaced weapons. */
+  readonly crews = new CrewDirector();
+  /** The emplaced weapon the player serves as gunner (his soldier stays playerSoldier, exposed behind it). */
+  playerGun: EmplacedGun | null = null;
   readonly runways: { id: string; faction: Faction; name: string; rw: Runway }[] = [];
   readonly spawns: SpawnState[] = [];
   readonly crates: SupplyCrate[] = [];
@@ -209,6 +227,10 @@ export class Battle implements BattleContext {
       : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
     if (kitRequested()) this.placeKitRow();
+    void loadEmplacedModels(EMPLACED.map((e) => e.model));
+    // the map's machine-gun nests and anti-aircraft guns (infantry battles; the same order on every machine)
+    if (scenario.mode === 'infantry') for (const e of this.layout.emplacements ?? []) this.placeEmplaced(e.spec, e.x, e.z, e.bearing);
+    if (hmgRequested()) this.placeHmgRow();
     this.mission = new Mission({ attacker: scenario.attacker, timeLimitS: scenario.timeLimitS, tickets: { ...scenario.tickets }, sequential: true });
     for (const z of scenario.zones) this.mission.addCapture(z, opponent(scenario.attacker));
     if (scenario.mode === 'aircraft') {
@@ -225,7 +247,7 @@ export class Battle implements BattleContext {
       this.populateVehicles();
       this.stockBikes();
     }
-    this.events = new EventDirector(this.netClient ? [] : [...(scenario.baseEvents === false ? [] : eventsFor(this)), ...(scenario.extraEvents ?? [])]);
+    this.events = new EventDirector(this.netClient ? [] : withAirSupport(this, [...(scenario.baseEvents === false ? [] : eventsFor(this)), ...(scenario.extraEvents ?? [])]));
     const up = new Vector3(0, 0.4, 0);
     audio.setOccluder((l, src) => !this.world.col.lineOfSight(l, src.clone().add(up)));
   }
@@ -264,6 +286,7 @@ export class Battle implements BattleContext {
     audio.explosion(point, explosiveKg);
     // roof tiles, bricks and plaster knocked off nearby houses
     knockBuildingDebris(this.world, this.debris.rubble, this.effects, point, explosiveKg);
+    for (const g of this.emplaced) if (!g.remote) g.onBlast(point, explosiveKg, this);
     for (const c of [...this.combatants()]) {
       if (!c.alive && c.kind !== 'tank') continue;
       if (c.center.distanceTo(point) < 60 && this.ownsDamage(c)) c.onBlast(point, explosiveKg, source, this);
@@ -569,7 +592,7 @@ export class Battle implements BattleContext {
     return s;
   }
 
-  private spawnAISoldier(f: Faction, near?: Vector3): void {
+  private spawnAISoldier(f: Faction, near?: Vector3): Soldier {
     const count = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length;
     const cls = SQUAD_CLASSES[count % SQUAD_CLASSES.length];
     const s = this.spawnSoldier(f, cls, near);
@@ -579,6 +602,7 @@ export class Battle implements BattleContext {
     sq.add(ai);
     s.squad = sq.id;
     this.assignOrder(ai);
+    return s;
   }
 
   /** Joins the forming squad nearby, or starts a new one (at most 6 men). */
@@ -750,14 +774,26 @@ export class Battle implements BattleContext {
   private populate(): void {
     const sc = this.scenario;
     if (sc.mode === 'infantry') {
+      // Gun crews are posted at their guns from the start (gunner and assistant), out of their side's numbers:
+      // a gun far from the spawns (an AA gun at the junction) would otherwise stand idle for minutes.
+      const posted = { [Faction.Poland]: 0, [Faction.Germany]: 0 } as Record<Faction, number>;
+      for (const g of this.emplaced) {
+        const f = g.spec.side;
+        for (const role of ['gunner', 'loader'] as const) {
+          if (posted[f] >= this.forceSize(f) - 4) break;
+          const s = this.spawnAISoldier(f, role === 'gunner' ? g.seatWorld() : g.loaderWorld());
+          posted[f]++;
+          if (g.man(s, role) && role === 'gunner') this.crews.adopt(g);
+        }
+      }
       // Defenders start in their positions, attackers at the assembly area.
       const def = opponent(sc.attacker);
-      for (let i = 0; i < this.forceSize(def); i++) {
+      for (let i = posted[def]; i < this.forceSize(def); i++) {
         const z = sc.zones[i % sc.zones.length];
         const p = this.world.nav?.nearestFree(z.x + this.rng.range(-12, 12), z.z + this.rng.range(-12, 12), 12);
         this.spawnAISoldier(def, p ? new Vector3(p.x, this.world.col.heightAt(p.x, p.z), p.z) : undefined);
       }
-      for (let i = 0; i < this.forceSize(sc.attacker); i++) this.spawnAISoldier(sc.attacker);
+      for (let i = posted[sc.attacker]; i < this.forceSize(sc.attacker); i++) this.spawnAISoldier(sc.attacker);
       // Armour supporting an infantry mission
       for (const [f, ids] of Object.entries(sc.extraTanks ?? {})) {
         const fac = Number(f) as Faction;
@@ -852,6 +888,80 @@ export class Battle implements BattleContext {
       this.aaGuns.push(g);
       this.world.scene.add(g.model);
     }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Emplaced weapons (heavy machine guns; anti-aircraft guns can use the same system)
+  // ------------------------------------------------------------------------------------------
+  /**
+   * Places a crewed weapon: spec id (src/sim/emplaced.ts: 'ckm_wz30', 'ckm_wz08', 'mg34_lafette'), ground
+   * position, and the facing as a compass bearing of the line of fire in degrees (0 = north = -Z, 90 = east
+   * = +X). Idle guns are manned by friendly AI nearby; the player can man any gun. Place guns while the
+   * map is built (same order on every machine: the index is the network id).
+   */
+  placeEmplaced(specId: string, x: number, z: number, yawDeg: number): EmplacedGun {
+    const spec = findEmplaced(specId);
+    const y = this.world.col.groundAt(x, z, this.world.col.heightAt(x, z) + 1.5);
+    const g = new EmplacedGun(spec, new Vector3(x, y, z), -yawDeg * Math.PI / 180);
+    g.netIndex = this.emplaced.length;
+    this.emplaced.push(g);
+    this.world.scene.add(g.root);
+    // the receiver and jacket stop bullets (metal), but do not block sight
+    const fw = g.boreDir();
+    const c = g.pivot().addScaledVector(fw, spec.muzzleForward * 0.3);
+    g.collider = this.world.col.addBox(c.x, c.y, c.z, 0.08, 0.09, spec.muzzleForward * 0.42, g.facing, 'steel', false, false);
+    return g;
+  }
+
+  /** The player takes the gun (as gunner). */
+  manEmplaced(g: EmplacedGun): boolean {
+    const s = this.playerSoldier;
+    if (!s || !s.alive || s.inVehicle || g.remote || g.destroyed) return false;
+    // an AI gunner makes room for the player and becomes his assistant if there is none
+    const ai = g.gunner;
+    if (ai && ai !== s) {
+      if (ai.faction !== s.faction || !this.soldierAI.has(ai)) return false;
+      // (an assistant already there stays the assistant: he must not move up to the gun meanwhile)
+      const ld = g.loader;
+      g.loader = null;
+      g.unman(ai, this);
+      if (ld && ld.alive) g.loader = ld;
+      else g.man(ai, 'loader');
+    }
+    if (!g.man(s, 'gunner')) return false;
+    this.playerGun = g;
+    return true;
+  }
+
+  /** The player leaves the gun he serves. */
+  leaveEmplaced(): void {
+    const g = this.playerGun;
+    const s = this.playerSoldier;
+    this.playerGun = null;
+    if (g && s && g.gunner === s) {
+      g.unman(s, this);
+      // his assistant (AI) takes the gun again
+      const l = g.gunner;
+      if (l && l !== s && this.soldierAI.has(l) && !this.crews.ai.has(g)) this.crews.adopt(g);
+    }
+  }
+
+  /** ?hmg=1: one of each heavy machine gun 12-20 m in front of the first spawn, facing the objective. */
+  private placeHmgRow(): void {
+    const sp = this.scenario.spawns[0];
+    if (!sp) return;
+    const tgt = this.scenario.zones[0] ?? { x: 0, z: 0 };
+    const dx = tgt.x - sp.x, dz = tgt.z - sp.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const fx = dx / d, fz = dz / d;
+    const bearing = (Math.atan2(fx, -fz) * 180) / Math.PI;
+    EMPLACED.forEach((e, i) => {
+      const off = (i - (EMPLACED.length - 1) / 2) * 6;
+      const x = sp.x + fx * 14 - fz * off, z = sp.z + fz * 14 + fx * off;
+      const free = this.world.nav?.nearestFree(x, z, 4) ?? { x, z };
+      this.placeEmplaced(e.id, free.x, free.z, bearing);
+    });
+    console.info('[hmg]', this.emplaced.map((g) => `${g.spec.id} @ ${g.pos.x.toFixed(1)}, ${g.pos.z.toFixed(1)}`).join('; '));
   }
 
   // ------------------------------------------------------------------------------------------
@@ -1047,7 +1157,7 @@ export class Battle implements BattleContext {
     // point (drawn from the enemy actually fighting near the target) and stick are random each time.
     const t = this.world.terrain;
     const heading = target.z < (t.minZ + t.maxZ) / 2 + 3000 ? 0 : 180;
-    raid(this, f, id, count, target, alt, heading, 70);
+    raid(this, f, id, count, target, alt, heading, 70, { warn: false });
   }
 
   /** Radio / HUD message. */
@@ -1327,7 +1437,12 @@ export class Battle implements BattleContext {
 
     // AI
     this.updateSquads(dt);
-    for (const [s, ai] of this.soldierAI) if (s.alive) ai.update(dt, this);
+    for (const [s, ai] of this.soldierAI) if (s.alive && !this.crews.busy(s)) ai.update(dt, this);
+    // crews of the emplaced weapons (their men are left alone by the infantry AI meanwhile)
+    if (this.playerGun && (this.playerGun.gunner !== this.playerSoldier || !this.playerSoldier?.alive)) this.playerGun = null;
+    this.crews.update(dt, this, (s) => this.soldierAI.has(s));
+    for (const g of this.emplaced) g.update(dt, this);
+    this.crews.afterGuns();
     for (const [t, ai] of this.tankAI) if (t.alive) ai.update(dt, this);
     for (const ai of this.planeAI.values()) ai.update(dt, this);
 
@@ -1703,6 +1818,8 @@ export class Battle implements BattleContext {
   removeSoldier(s: Soldier): void {
     const i = this.soldiers.indexOf(s);
     if (i < 0) return;
+    gunOf(s)?.unman(s);
+    this.crews.forget(s);
     this.world.scene.remove(s.model.root);
     this.soldiers.splice(i, 1);
     this.bodies.remove(s);

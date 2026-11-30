@@ -95,10 +95,67 @@ export function checkBattle(b: Battle): CheckResult {
   if (w.cover.length && badCover / w.cover.length > 0.03) issues.push(`${badCover} of ${w.cover.length} cover points are inside solid objects`);
   if (sc.mode === 'infantry' && w.cover.length < 50) issues.push(`only ${w.cover.length} cover points`);
 
+  // Machine-gun nests and anti-aircraft guns: on dry ground, not inside a building, the crew's place reachable,
+  // and a field of fire (machine guns: most of the arc clear to 150 m at the height of a man; anti-aircraft
+  // guns: the sky clear above 25 degrees all round)
+  let fieldSum = 0;
+  for (const g of b.emplaced) {
+    const name = `${g.spec.id} at ${g.pos.x.toFixed(0)}, ${g.pos.z.toFixed(0)}`;
+    if (wet(g.pos.x, g.pos.z)) issues.push(`gun ${name} is in the water`);
+    if (w.insideBuilding(g.pos.x, g.pos.z, 0.3)) issues.push(`gun ${name} is inside a building`);
+    const seat = g.approachPoint();
+    if (w.nav && !w.nav.isFree(seat.x, seat.z) && !w.nav.nearestFree(seat.x, seat.z, 1.5)) issues.push(`gun ${name}: its crew cannot get to it`);
+    const field = emplacedFieldOfFire(b, g);
+    fieldSum += field;
+    out.stats[`field ${g.spec.id} ${g.pos.x.toFixed(0)},${g.pos.z.toFixed(0)}`] = Math.round(field * 100) / 100;
+    if (field < (g.spec.antiAircraft ? 0.75 : 0.45)) issues.push(`gun ${name}: field of fire only ${Math.round(field * 100)} % clear`);
+  }
+  if (b.emplaced.length) out.stats.guns = b.emplaced.length;
+
   Object.assign(out.stats, {
     spawns: b.spawns.length, objectives: sc.zones.length, routes, cover: w.cover.length, coverInside: badCover,
     vehicles: b.vehicles.length, buildings: w.footprints.length, doorways: w.doorways.length,
   });
   out.ok = issues.length === 0;
   return out;
+}
+
+/**
+ * Share of an emplaced gun's field of fire that is clear: a fan of rays across its arc from the muzzle to
+ * a man's chest height 150 m out (machine guns: the share of that distance clear, averaged), or rays at 25 degrees of elevation all round to 300 m
+ * (anti-aircraft guns). The gun's own nest does not count.
+ */
+export function emplacedFieldOfFire(b: Battle, g: Battle['emplaced'][number]): number {
+  const col = b.world.col;
+  const from = g.muzzle();
+  let clear = 0, n = 0;
+  const dir = from.clone();
+  if (g.spec.antiAircraft) {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, e = 25 * Math.PI / 180;
+      dir.set(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
+      const hit = col.raycast(from.clone().addScaledVector(dir, 4), dir, 300);
+      n++;
+      if (!hit) clear++;
+    }
+    return clear / n;
+  }
+  const half = g.spec.traverseDeg * Math.PI / 180;
+  for (let i = 0; i <= 10; i++) {
+    const yaw = g.facing - half + (2 * half * i) / 10;
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const tx = from.x + fx * 150, tz = from.z + fz * 150;
+    const to = { x: tx, y: col.heightAt(tx, tz) + 1.0, z: tz };
+    dir.set(to.x - from.x, to.y - from.y, to.z - from.z);
+    const len = dir.length();
+    dir.normalize();
+    const start = from.clone().addScaledVector(dir, 2.6); // past the nest's breastwork
+    const hit = col.raycast(start, dir, len - 2.6);
+    n++;
+    // clear to 150 m counts in full, a ray stopped short in proportion; ground rising beyond 80 m is the
+    // dead ground any position has, not a fault of the siting
+    const d = hit ? hit.distance + 2.6 : 150;
+    clear += hit && hit.terrain && d > 80 ? 1 : Math.min(d, 150) / 150;
+  }
+  return clear / n;
 }

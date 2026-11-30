@@ -23,7 +23,7 @@ import { mat, PALETTE } from '../assets';
 import { Builder } from '../builder';
 import { buildingAsset } from '../models';
 import { World } from '../world';
-import { MapLayout, crates } from './common';
+import { MapLayout, crates, EmplacementDef, gunNest } from './common';
 
 type Fallback = (b: Builder, x: number, z: number, yaw: number) => void;
 interface Rect { x: number; z: number; hx: number; hz: number; yaw: number }
@@ -411,8 +411,14 @@ export function buildBzura(w: World): MapLayout {
   b.berm(V.x - 60, V.z - 120, V.x - 32, V.z - 119, north);
   b.berm(V.x + 25, V.z - 118, V.x + 80, V.z - 122, north);
   b.sandbags(V.x - 8, V.z - 95, V.x + 8, V.z - 95, north);
-  b.sandbags(br.x - 14, br.z + 45, br.x - 4, br.z + 42, north);
   b.sandbags(br.x + 4, br.z + 42, br.x + 14, br.z + 45, north);
+  // German machine guns of the bridge and village defence: one at the bridgehead laid across the river on the
+  // meadow (the approach the Polish attack must cross), one in the gap between the ramparts before the village,
+  // one at the manor firing obliquely across the whole meadow from the flank.
+  const guns: EmplacementDef[] = [];
+  guns.push(gunNest(b, 'mg34_lafette', br.x - 9, br.z + 44, { x: -30, z: -150 }, 'Bridgehead: across the river onto the north meadow'));
+  guns.push(gunNest(b, 'mg34_lafette', V.x - 16, V.z - 146, { x: 0, z: -100 }, 'Forward of the village rampart: the bridge exit and the road'));
+  guns.push(gunNest(b, 'mg34_lafette', Z.manor.x + 28, Z.manor.z - 38, { x: -150, z: -20 }, 'Manor: flanking fire across the meadow and the river'));
 
   // ---- Polish staging area: fences, orchard, stores and the field kitchen ----
   b.fence(S.x - 60, S.z - 70, S.x + 70, S.z - 70);
@@ -425,6 +431,12 @@ export function buildBzura(w: World): MapLayout {
     b.box(S.x + 12, g, S.z + 14, 1.6, 0.6, 1.0, 0, 0x4a4c36, 'steel');
   }
   b.sandbags(S.x - 20, S.z + 30, S.x + 20, S.z + 32, { x: 0, z: 400 }, 1.0);
+  // Polish heavy machine guns supporting the crossing: Nowicki's ckm on the north bank by the bridge, laid on
+  // the bridgehead and the far bank, and a Maxim on the willow-lined ditch firing on the village rampart
+  guns.push(gunNest(b, 'ckm_wz30', br.x - 34, br.z - 48, { x: 0, z: 140 }, 'North bank by the bridge: the far bank and the bridgehead'));
+  guns.push(gunNest(b, 'ckm_wz08', 88, -110, { x: 60, z: 140 }, 'Willow ditch east of the road: the village rampart'));
+  // a 40 mm Bofors with the staging area: the armies on the Bzura had their anti-aircraft batteries with them
+  guns.push(gunNest(b, 'bofors_wz36', S.x - 34, S.z - 30, 180, 'Staging farm: air defence of the assembly area'));
 
   // ---- The meadow between the farm and the river: willow lines on the drainage ditches ----
   // (covered routes; the road itself is exposed)
@@ -474,6 +486,8 @@ export function buildBzura(w: World): MapLayout {
   b.fence(H.x - 60, H.z + 60, H.x + 70, H.z + 60); // German HQ farmyard
   crates(b, H.x + 10, H.z + 30, 6);
   b.sandbags(H.x - 15, H.z - 26, H.x + 15, H.z - 26, { x: 0, z: -400 }, 1.0);
+  // 2 cm Flak 30 at the headquarters farm (the Bzura was where the Polish bombers came over)
+  guns.push(gunNest(b, 'flak30', H.x + 46, H.z + 36, 0, 'German headquarters farm: air defence'));
   // woods (Builder.forest's density rule, but no tree inside or against a building)
   for (let z = -1180; z < 1180; z += 12) {
     for (let x = -1180; x < 1180; x += 12) {
@@ -499,6 +513,7 @@ export function buildBzura(w: World): MapLayout {
   w.buildNav(2, 0.45); // infantry
   w.buildVehicleNav(4, 2.2); // tanks and lorries
   return {
+    emplacements: guns,
     spawns: {
       [Faction.Poland]: [Z.polishBase, { x: Z.polishBase.x + 30, z: Z.polishBase.z + 10 }, { x: Z.polishBase.x - 30, z: Z.polishBase.z + 10 }],
       [Faction.Germany]: [Z.germanBase, { x: Z.germanBase.x + 30, z: Z.germanBase.z - 10 }, { x: Z.germanBase.x - 30, z: Z.germanBase.z - 10 }],

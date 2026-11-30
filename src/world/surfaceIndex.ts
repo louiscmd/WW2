@@ -202,4 +202,32 @@ export class SurfaceIndex {
     out.surface = SURF_CODES[surf];
     return out;
   }
+
+  /**
+   * Whether the drawn surface through p (unit normal n, facing the viewer) carries on for radius r all
+   * round: four probes at r along the face, each looking for a drawn face within `tol`
+   * of the plane. A mark that passes does not hang over a window reveal, a board's edge or a roof's eave.
+   */
+  covers(p: Vector3, n: Vector3, r: number, tol = 0.04): boolean {
+    tangents(n, _t1, _t2);
+    for (let k = 0; k < 4; k++) {
+      // right, up, left, down along the face
+      const u = k === 0 ? r : k === 2 ? -r : 0, v = k === 1 ? r : k === 3 ? -r : 0;
+      _probe.copy(p).addScaledVector(_t1, u).addScaledVector(_t2, v).addScaledVector(n, tol);
+      _back.copy(n).negate();
+      if (!this.cast(_probe, _back, tol * 2, _probeHit, false)) return false;
+    }
+    return true;
+  }
+}
+
+const _t1 = new Vector3(), _t2 = new Vector3(), _probe = new Vector3(), _back = new Vector3();
+const _probeHit: SurfaceHit = { t: 0, point: new Vector3(), normal: new Vector3(), surface: null };
+
+/** Two unit vectors spanning the plane with normal n (t1 horizontal on walls). */
+export function tangents(n: Vector3, t1: Vector3, t2: Vector3): void {
+  if (Math.abs(n.y) > 0.9) t1.set(1, 0, 0);
+  else t1.set(0, 1, 0);
+  t1.cross(n).normalize();
+  t2.crossVectors(n, t1);
 }
