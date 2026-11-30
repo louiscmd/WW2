@@ -44,6 +44,7 @@ import { GroundItem } from '../entities/groundItem';
 import { takeOne, type Stack } from '../sim/items';
 import { WheeledVehicle } from '../entities/vehicle';
 import { findWheeled, spawnVehicles, WHEELED } from '../sim/vehicles';
+import { isDeployTank, tankCooldownLeft, tanksToClear } from './tankDeploy';
 import { ConvoyAI } from '../ai/convoyAI';
 import { BZURA, WESTERPLATTE, Vec2 } from '../sim/terrain';
 import { ScenarioDef, SpawnDef } from './scenarios';
@@ -1221,6 +1222,7 @@ export class Battle implements BattleContext {
     this.playerFaction = choice.faction;
     this.playerDeadAt = -1;
     this.playerSoldier = null;
+    this.releasePlayerTank();
     this.playerTank = null;
     this.playerAircraft = null;
     this.playerVehicle = null;
@@ -1299,6 +1301,87 @@ export class Battle implements BattleContext {
         this.boardVehicle(v, v.driverSeat);
       }
     }
+    // A tank on call at the chosen spawn point: the player's soldier is its crew (out of it he is his class again).
+    if (sc.mode === 'infantry' && isDeployTank(choice.faction, choice.vehicle)) {
+      if (this.tankCooldown() > 0) {
+        this.say('Motor pool', 'No tank ready yet. Deploying on foot.');
+        return;
+      }
+      this.lastTankDeploy = this.time;
+      this.clearRequestedTanks();
+      const id = choice.vehicle;
+      const spec = findTank(id);
+      const at = this.spawns.find((x) => x.def.id === choice.spawnId)?.pos ?? s.pos;
+      const target = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
+      const yaw = this.faceToward(at, target);
+      const spot = this.tankSpot(at.x, at.z, spec.width, spec.length, yaw);
+      const t = this.spawnTank(choice.faction, id, new Vector3(spot.x, 0, spot.z), yaw, false, customization.tankCamo[id] ?? 0);
+      t.applyAmmoMix(customization.tankAmmo?.[id] ?? 0);
+      t.name = `${profile.callsign} (${t.spec.name})`;
+      t.playerControlled = true;
+      t.occupant = s;
+      t.autoRange = settings.realismOptions.autoRange;
+      s.pos.set(t.pos.x, t.pos.y, t.pos.z);
+      s.inVehicle = true;
+      s.model.root.visible = false;
+      this.requestedTanks.push(t);
+      this.playerTank = t;
+      this.startEngine('tank');
+    }
+  }
+
+  /**
+   * Leaves the player's tank without getting out (redeploy while it was still rolling): it stops and stands empty,
+   * so it neither drives off on the last throttle nor counts as manned for the requested-tank cap.
+   */
+  releasePlayerTank(): void {
+    const t = this.playerTank;
+    if (!t || !t.playerControlled) return;
+    t.playerControlled = false;
+    t.occupant = null;
+    t.throttle = 0;
+    t.steer = 0;
+    t.mgTrigger = false;
+  }
+
+  /** Tanks the player called up on the deploy screen (infantry battles), oldest first. */
+  private requestedTanks: Tank[] = [];
+  private lastTankDeploy = -1;
+
+  /** Seconds before the player may deploy in a tank again. */
+  tankCooldown(): number {
+    return tankCooldownLeft(this.lastTankDeploy, this.time);
+  }
+
+  /** Takes the player's oldest unmanned requested tanks (empty or wrecked) off the map, keeping a couple. */
+  private clearRequestedTanks(): void {
+    this.requestedTanks = this.requestedTanks.filter((t) => this.tanks.includes(t));
+    const list = this.requestedTanks.map((t) => ({ t, manned: t.alive && (t.remote || t.playerControlled || !!t.occupant) }));
+    for (const { t } of tanksToClear(list)) {
+      this.tankAI.delete(t);
+      this.removeTank(t);
+      this.requestedTanks.splice(this.requestedTanks.indexOf(t), 1);
+    }
+  }
+
+  /** Open ground near (x, z) for a tank: not in a building or water, clear of walls, vehicles and other tanks. */
+  private tankSpot(x: number, z: number, w: number, l: number, yaw: number): { x: number; z: number } {
+    const world = this.world, col = world.col;
+    for (let r = 6; r <= 40; r += 3) {
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2 + r * 0.3;
+        const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+        if (world.nav && !world.nav.isFree(px, pz)) continue;
+        if (world.insideBuilding(px, pz, Math.max(w, l) / 2 + 1) || world.heightAt(px, pz) < world.terrain.waterLevel + 0.3) continue;
+        const g = col.heightAt(px, pz);
+        if (col.overlapsFootprint(px, pz, w / 2 + 0.5, l / 2 + 0.5, yaw, g + 0.3, g + 2.5, true)) continue;
+        const room = l / 2 + 1.5;
+        if (this.vehicles.some((v) => Math.hypot(v.pos.x - px, v.pos.z - pz) < room + v.spec.length / 2)) continue;
+        if (this.tanks.some((t) => Math.hypot(t.pos.x - px, t.pos.z - pz) < room + t.spec.length / 2)) continue;
+        return { x: px, z: pz };
+      }
+    }
+    return this.vehicleSpot(x, z, w, l, yaw);
   }
 
   /** Keeps at most a few requested vehicles standing empty on the map (the oldest go first). */

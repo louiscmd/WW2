@@ -294,6 +294,7 @@ class Game {
     if (!b) return;
     if (b.playerSoldier?.alive) b.playerSoldier.die(null, 'redeployed', b);
     if (b.playerTank?.alive) b.tryExitVehicle();
+    b.releasePlayerTank();
     if (b.playerAircraft) b.playerAircraft.playerSeat = -1;
     b.stopEngine();
     this.respawnAt = b.time + 3;

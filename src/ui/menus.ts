@@ -9,7 +9,8 @@ import { acceptFriend, account, addFriend, configured, listFriends, login, logou
 import { FACES, HEADGEAR, UNIFORMS } from '../sim/uniforms';
 import { AIRCRAFT_SCHEMES, TANK_SCHEMES } from '../world/liveries';
 import { Faction, factionName, findMunition, opponent } from '../sim/ballistics';
-import { TANKS } from '../sim/armor';
+import { findTank, TANKS } from '../sim/armor';
+import { deployTanks, isDeployTank } from '../game/tankDeploy';
 import { AIRCRAFT, aeroFor, findAircraft, isBomber } from '../sim/flight';
 import { CLASS_NAMES, crateOptions, findGrenade, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, WEAPONS } from '../sim/infantry';
 import type { Soldier } from '../entities/soldier';
@@ -999,18 +1000,28 @@ export class Ui {
         const w = findWeapon(l.primary);
         const sp = b.spawnsFor(faction).find((x) => x.def.id === spawnId);
         const pool = spawnVehicles(faction, !sp || sp.def.kind === 'base' || sp.def.kind === 'staging' || sp.def.kind === 'airfield' ? 'base' : 'forward');
-        if (vehicle && !pool.includes(vehicle)) vehicle = undefined;
+        if (vehicle && !pool.includes(vehicle) && !isDeployTank(faction, vehicle)) vehicle = undefined;
+        const tankWait = b.tankCooldown();
+        const tankNote = (() => {
+          if (!isDeployTank(faction, vehicle)) return '';
+          const t = findTank(vehicle);
+          return `<p class="muted small"><b>${esc(t.name)}</b>: ${esc(t.note)} Crew ${t.crew.length}, ${t.armor.hullFront}/${t.armor.hullSide}/${t.armor.hullRear} mm armour, ${t.maxRoadKmh} km/h. You start in it at the spawn point; get out and you are a ${esc(CLASS_NAMES[cls].toLowerCase())} again.${tankWait > 0 ? ` <span class="warn">Next tank ready in ${Math.ceil(tankWait)} s (you deploy on foot before that).</span>` : ''}</p>`;
+        })();
+        const tanks = `<h3 style="margin-top:14px">Spawn in a tank</h3><div class="cards transport">${deployTanks(faction).map((id) => {
+          const t = findTank(id);
+          return `<button class="card ${vehicle === id ? 'selected' : ''}" data-tv="${id}"><div class="k">${esc(t.name)}</div><div class="s">${t.massT} t · ${t.armor.hullFront} mm front · ${esc(t.gunName ?? 'MG only')}</div></button>`;
+        }).join('')}</div>${tankNote}`;
         const kindName: Record<string, string> = { bicycle: 'Bicycle', motorcycle: 'Motorcycle', car: 'Car', truck: 'Lorry' };
         const transport = `<h3 style="margin-top:14px">Transport</h3><div class="cards transport"><button class="card ${!vehicle ? 'selected' : ''}" data-tv=""><div class="k">On foot</div><div class="s">Walk from the spawn point</div></button>${pool.map((id) => {
           const w = findWheeled(id);
           return `<button class="card ${vehicle === id ? 'selected' : ''}" data-tv="${id}"><div class="k">${esc(w.name)}</div><div class="s">${kindName[w.kind]} · ${w.seats.length} seat${w.seats.length > 1 ? 's' : ''} · ${w.maxRoadKmh} km/h</div></button>`;
-        }).join('')}</div>${vehicle ? `<p class="muted small">${esc(findWheeled(vehicle).note)}</p>` : `<p class="muted small">${sp && pool.length < 4 ? 'Forward positions have bicycles and motorcycles; cars and lorries wait at the main base.' : ''}</p>`}`;
+        }).join('')}</div>${vehicle && pool.includes(vehicle) ? `<p class="muted small">${esc(findWheeled(vehicle).note)}</p>` : `<p class="muted small">${sp && pool.length < 4 ? 'Forward positions have bicycles and motorcycles; cars and lorries wait at the main base.' : ''}</p>`}`;
         detail = `<div class="k" style="font-family:var(--stencil);font-size:20px;letter-spacing:.08em">${CLASS_NAMES[cls]}</div>
           <p>${esc(l.notes)}</p>
           <p><b>${esc(w.name)}</b><br>${w.mode === 'bolt' ? 'Bolt action' : w.mode === 'auto' ? 'Automatic' : w.mode === 'semi' ? 'Semi-automatic' : 'Single shot'} · ${w.magazine} rounds · ${w.muzzleVelocity} m/s<br>
           ${esc(findMunition(w.munition).name)}</p>
           ${l.secondary ? `<p><b>${esc(findWeapon(l.secondary).name)}</b></p>` : ''}
-          <p class="muted">Bandages ${l.bandages}${l.medKits ? ` · Medical kits ${l.medKits}` : ''}${l.repairKits ? ` · Repair kits ${l.repairKits}` : ''}</p>${transport}`;
+          <p class="muted">Bandages ${l.bandages}${l.medKits ? ` · Medical kits ${l.medKits}` : ''}${l.repairKits ? ` · Repair kits ${l.repairKits}` : ''}</p>${transport}${tanks}`;
       } else if (sc.mode === 'tank') {
         cards = TANKS.filter((t) => t.side === faction).map((t) => `<button class="card ${t.id === vehicle ? 'selected' : ''}" data-v="${t.id}"><div class="k">${esc(t.name)}</div><div class="s">${t.massT} t · ${t.armor.hullFront} mm front · ${esc(t.gunName ?? 'MG only')}</div></button>`).join('');
         const t = TANKS.find((x) => x.id === vehicle)!;

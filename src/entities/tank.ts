@@ -1063,7 +1063,8 @@ export class Tank implements Combatant {
       this.turret.rotation.z = 0.5;
       this.turret.rotation.x = 0.3;
     }
-    ctx.effects.burn(() => this.center, 150, 'fire');
+    // The fire goes out with the wreck when it is taken off the map (a tank may be placed on that spot next).
+    ctx.effects.burn(() => (this.model.parent ? this.center : null), 150, 'fire');
     // Darken the wreck.
     this.model.traverse((o) => {
       if (o instanceof Mesh && !Array.isArray(o.material)) {

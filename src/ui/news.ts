@@ -19,6 +19,21 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-11-30-tank-spawn', date: '2026-11-30', title: 'Deploy in a tank',
+    text: 'In infantry battles you can now pick a tank of your side on the deploy screen, as often as you like: 7TP, Vickers E or TKS for Poland, Panzer I to IV for Germany.',
+    art: { word: 'TANK', tone: 'olive' }, action: { open: 'infantry' },
+  },
+  {
+    id: '2026-11-30-panzer-iv', date: '2026-11-30', title: 'Panzer IV joins the fight',
+    text: 'The Panzer IV Ausf. C and its short 7.5 cm gun: one HE shell blows a hole of about 2.6 m in a brick wall. Artillery and bombs now break buildings too.',
+    art: { word: 'PZ IV', tone: 'steel' }, action: { play: 'battle-warsaw' },
+  },
+  {
+    id: '2026-11-30-crews-metal', date: '2026-11-30', title: 'Fairer gun duels',
+    text: 'Machine gunners now walk their bursts onto the target instead of hitting at once, and a fallen gunner is replaced by his assistant. Gun metal no longer shines pale in the low sun.',
+    art: { word: 'CKM', tone: 'paper' }, action: { play: 'battle-last-resistance' },
+  },
+  {
     id: '2026-11-30-bzura-bridge', date: '2026-11-30', title: 'Cross the Bzura',
     text: 'The Bzura bridge can now be crossed on foot, by truck and by tank, with earth ramps at both ends. Take the village on the far bank.',
     art: { word: 'BZURA', tone: 'olive' }, action: { play: 'battle-bzura-crossing' },
