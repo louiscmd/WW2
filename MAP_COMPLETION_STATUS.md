@@ -147,7 +147,7 @@ enterable building entered; AI watched attacking and defending each objective; o
 - **a8909a8:** TKS ckm wz. 25 (470 rpm); anti-tank rifle eye relief; HUD label overlap avoidance; AI soldiers scavenge
   ammunition; anti-tank grenade bundles (geballte Ladung, wiazka wz. 33: models, throw, AI use); multiplayer tank
   control handed over the network; performance pass (draw calls -25 to -48 %, Warsaw 1625 -> 1077; triangles -10 to
-  -44 %; checkAll passes on all 5 battles).
+  -44 %; checkAll passes on all 5 battles). F10 fullscreen confirmed working by the owner in Chrome (30 Nov).
 - **c4cda61:** Germans firing into the sky at the Bzura bridge fixed (they targeted an empty parked motorcycle; empty
   vehicles are no longer threats, aim pitch clamped to the target, suppressive fire at body height). AI randomised per
   battle, side, squad and soldier (src/ai/personality.ts): skill, courage, reaction, approaches (direct, flanks, wait,
@@ -156,7 +156,7 @@ enterable building entered; AI watched attacking and defending each objective; o
 - **65096b2:** Westerplatte ship shelling and campaign Stuka raids also go through the random fire plan.
 - **8cf7210:** bundles shown in first person (hand items no longer off-screen for the anti-tank class); HUD names the
   bundles; German anti-tank kit trimmed to the carry limit; a lent AI tank goes back to its AI crew when handed back.
-- **Not verified yet:** tank hand-back with two real players; F10 in the owner's Chrome; a full timed Bzura crossing
+- **Not verified yet:** tank hand-back with two real players; a full timed Bzura crossing
   (slower now that the Germans fire back); AI and fire-plan checks were AI-only games.
 - **Still open from reaction physics:** heavy MGs (ckm wz. 30, wz. 08, MG 34 on Lafette), bombers attacking infantry
   with AA guns (Bofors wz. 36, Flak 30), dynamic debris, anti-tank rifle textures, about 10 % of bullet holes hidden on
