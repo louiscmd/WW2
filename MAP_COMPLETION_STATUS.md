@@ -265,6 +265,12 @@ Includes the battle debris step below, plus:
 - **Plaster chips (lowest priority, only with spare budget):** shots knock plaster off walls to show brick, not just
   holes.
 
+## Later step: Maus and tank spawns in infantry mode (owner, 30 Nov)
+- **Panzer VIII Maus** in grey paint, added on purpose although not historical for 1939 (a 1944 prototype that never
+  fought): ~188 t, 12.8 cm KwK 44 L/55 with a coaxial 7.5 cm KwK 44 L/36.5, up to 200-240 mm armour, ~20 km/h. Owner's
+  references: a brick model and the Kubinka museum vehicle. Its HE should blow very large holes in buildings.
+- **Spawn in a tank in infantry mode:** a deploy option to start in a tank, like the motorcycle and car spawns.
+
 ## Later step: realistic motorcycle riding (owner, 30 Nov)
 - When the player gets on a motorcycle, both the rider and the bike switch to different (simpler) graphics. Keep the
   same detailed bike and soldier models while riding; seat the rider properly (hands on the bars, feet on the pegs,
