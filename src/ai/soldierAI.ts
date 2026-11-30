@@ -11,6 +11,7 @@ import type { BattleContext, Combatant } from '../entities/types';
 import type { GroundItem } from '../entities/groundItem';
 import type { WeaponState } from '../entities/weapon';
 import type { Squad } from './squad';
+import { aiRand, aiRange, Personality, rollPersonality, sideTemper } from './personality';
 
 export interface AIOrder {
   /** Where to go (objective or rally point). */
@@ -52,6 +53,33 @@ interface ResupplyTrip {
 /** How far a soldier will go for ammunition (metres). */
 const RESUPPLY_RANGE = 40;
 
+/**
+ * Worth shooting at: anything but a wheeled vehicle nobody sits in. An empty lorry, motorcycle or bicycle
+ * parked at a spawn is no threat; shooting at one wastes the squad's fire (and, parked up a bank, sends
+ * whole belts high over the heads of the men who are the real enemy).
+ */
+export function isThreat(c: Combatant): boolean {
+  if (c.kind !== 'vehicle') return true;
+  const seats = (c as { seats?: readonly unknown[] }).seats;
+  return !seats || seats.some((o) => o !== null && o !== false);
+}
+
+/**
+ * Yaw and pitch to fire from `eye` at `aimPoint`, a point on (or near) a body centred at `body` that
+ * reaches `half` metres above and below its centre. The pitch is clamped so the line of sight never
+ * passes further above or below the body than the body itself plus `slack` radians: whatever offset
+ * the aim point carries, the shot goes at the target, never over it into the sky or into the ground.
+ */
+export function aimAngles(eye: Vector3, aimPoint: Vector3, body: Vector3, half: number, slack = 0.4 * DEG): { yaw: number; pitch: number } {
+  const dx = aimPoint.x - eye.x, dz = aimPoint.z - eye.z;
+  const yaw = Math.atan2(-dx, -dz);
+  const pitch = Math.atan2(aimPoint.y - eye.y, Math.max(0.3, Math.hypot(dx, dz)));
+  const bh = Math.max(0.3, Math.hypot(body.x - eye.x, body.z - eye.z));
+  const lo = Math.atan2(body.y - half - eye.y, bh) - slack;
+  const hi = Math.atan2(body.y + half - eye.y, bh) + slack;
+  return { yaw, pitch: clamp(pitch, lo, hi) };
+}
+
 export class SoldierAI {
   readonly s: Soldier;
   order: AIOrder | null = null;
@@ -60,7 +88,7 @@ export class SoldierAI {
   private path: NavPoint[] = [];
   private pathGoal: NavPoint | null = null;
   private repath = 0;
-  private think = Math.random() * 0.3;
+  private think = aiRand() * 0.3;
   target: Combatant | null = null;
   /** The target is in sight right now (shared with the side's tactical picture). */
   targetVisible = false;
@@ -78,7 +106,7 @@ export class SoldierAI {
   private aimOffset = new Vector3();
   private healTarget: Soldier | null = null;
   private coverTime = 0;
-  private grenadeTimer = 8 + Math.random() * 10;
+  private grenadeTimer = 8 + aiRand() * 10;
   private lastSeenTime = -99;
   /** Running from a grenade: where to and until when. */
   private scatter: { x: number; z: number; until: number } | null = null;
@@ -118,7 +146,7 @@ export class SoldierAI {
   // ---- ammunition from the fallen ----
   /** Going to a body or a dropped item for ammunition; cleared once taken (or given up). */
   resupply: ResupplyTrip | null = null;
-  private nextResupplyCheck = 1 + Math.random() * 2;
+  private nextResupplyCheck = 1 + aiRand() * 2;
   /** Bodies and items that could not be reached or held nothing after all: skipped for a while. */
   private readonly resupplySkip = new Map<object, number>();
   /** Number of times he has taken ammunition or a weapon on his own (for tests and the debug overlay). */
@@ -126,9 +154,17 @@ export class SoldierAI {
   /** Why the last trip ended without ammunition ('gone', 'late', 'blocked', 'under fire', 'refused'; for tests). */
   resupplyEnd = '';
 
+  /** His own make-up: aim, reactions, nerve, dash (drawn per soldier, so every battle differs). */
+  readonly personality: Personality;
+  /** The side's temperament for this battle has been applied (on the first update). */
+  private tempered = false;
+  /** His own turn round the objective for his fallback spot (random, not his id). */
+  private readonly spotPhase = aiRange(0, Math.PI * 2);
+
   constructor(s: Soldier, skill = 0.5) {
     this.s = s;
     this.skill = skill;
+    this.personality = rollPersonality(skill);
   }
 
   /** A squad mate reports an enemy: look and be ready there even without seeing him yet. */
@@ -159,16 +195,16 @@ export class SoldierAI {
     switch (this.stuckLevel) {
       case 1:
         this.sidestep = 0.7;
-        this.sidestepDir = Math.random() < 0.5 ? -1 : 1;
+        this.sidestepDir = aiRand() < 0.5 ? -1 : 1;
         break;
       case 2: {
         // step around: 5-8 m off to one side of the blocked direction, whichever side is open
         const wp = goal;
         const a = Math.atan2(wp.x - s.pos.x, wp.z - s.pos.z);
-        const first = Math.random() < 0.5 ? 1 : -1;
+        const first = aiRand() < 0.5 ? 1 : -1;
         for (const side of [first, -first]) {
           for (const ang of [70, 110, 45]) {
-            const r = 5 + Math.random() * 3;
+            const r = 5 + aiRand() * 3;
             const b = a + side * ang * DEG;
             const p = { x: s.pos.x + Math.sin(b) * r, z: s.pos.z + Math.cos(b) * r };
             if (!nav || nav.isFree(p.x, p.z) && nav.walkable({ x: s.pos.x, z: s.pos.z }, p)) {
@@ -194,7 +230,7 @@ export class SoldierAI {
         this.spotShift++;
         break;
       default:
-        this.holdUntil = ctx.time + 15 + Math.random() * 10;
+        this.holdUntil = ctx.time + 15 + aiRand() * 10;
         this.state.label = 'hold (blocked)';
     }
   }
@@ -212,7 +248,7 @@ export class SoldierAI {
     let bestScore = Infinity;
     const recentlyHit = ctx.time - s.lastHitTime < 3;
     for (const c of ctx.combatants()) {
-      if (!c.alive || c.faction === s.faction) continue;
+      if (!c.alive || c.faction === s.faction || !isThreat(c)) continue;
       const d = c.center.distanceTo(eye);
       const range = Math.min(c.kind === 'aircraft' ? 500 : c.kind === 'tank' ? 450 : 260, ctx.world.visibility() * (c.kind === 'soldier' ? 1 : 1.3));
       if (d > range) continue;
@@ -231,8 +267,8 @@ export class SoldierAI {
       }
     }
     if (best && best !== this.target) {
-      this.reaction = 0.35 + (1 - this.skill) * 0.6 + Math.random() * 0.3;
-      this.aimOffset.set((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.6);
+      this.reaction = (0.35 + (1 - this.skill) * 0.6 + aiRand() * 0.3) * this.personality.reaction;
+      this.aimOffset.set((aiRand() - 0.5) * 0.6, (aiRand() - 0.5) * 0.5, (aiRand() - 0.5) * 0.6);
     }
     if (best) {
       this.target = best;
@@ -240,12 +276,16 @@ export class SoldierAI {
       this.lastSeen.copy(best.center);
     } else {
       this.targetVisible = false;
-      if (this.target && (!this.target.alive || this.lastSeen.distanceTo(s.pos) > 300)) this.target = null;
+      if (this.target && (!this.target.alive || !isThreat(this.target) || this.lastSeen.distanceTo(s.pos) > 300)) this.target = null;
     }
   }
 
-  private findCover(ctx: BattleContext, threat: Vector3 | null, near: Vector3, maxDist: number): CoverPoint | null {
-    let best: CoverPoint | null = null;
+  /**
+   * A cover point near `near` that faces the threat. Not always the single best one: any of the good
+   * ones (within a few points of the best) may be chosen, so men do not take the same spots every game.
+   */
+  private findCover(ctx: BattleContext, threat: Vector3 | null, near: Vector3, maxDist: number, margin = 6): CoverPoint | null {
+    const good: { c: CoverPoint; score: number }[] = [];
     let bestScore = Infinity;
     for (const c of ctx.world.cover) {
       if (c.claimedBy !== -1 && c.claimedBy !== this.s.id) continue;
@@ -261,19 +301,26 @@ export class SoldierAI {
         if (facing < 0.3) continue;
         score -= facing * 10;
       }
-      if (score < bestScore) {
-        bestScore = score;
-        best = c;
-      }
+      bestScore = Math.min(bestScore, score);
+      good.push({ c, score });
     }
-    return best;
+    // any of the good ones, the better ones a little more often
+    let total = 0;
+    for (const g of good) if (g.score <= bestScore + margin) total += 1 / (1 + g.score - bestScore);
+    let r = aiRand() * total;
+    for (const g of good) {
+      if (g.score > bestScore + margin) continue;
+      r -= 1 / (1 + g.score - bestScore);
+      if (r <= 0) return g.c;
+    }
+    return good.find((g) => g.score === bestScore)?.c ?? null;
   }
 
   private goTo(ctx: BattleContext, x: number, z: number): void {
     const nav = ctx.world.nav;
     if (this.pathGoal && Math.hypot(this.pathGoal.x - x, this.pathGoal.z - z) < 3 && this.repath > 0 && this.path.length) return;
     this.pathGoal = { x, z };
-    this.repath = 6 + Math.random() * 3;
+    this.repath = 6 + aiRand() * 3;
     if (!nav) {
       this.path = [{ x, z }];
       return;
@@ -304,9 +351,13 @@ export class SoldierAI {
     const dist = p.distanceTo(eye);
     if (moving || dist > 420 || dist < 15 || s.busy > 0 || w.ammo <= 0 && w.reserve <= 0) return false;
     const aim = p.clone().add(new Vector3(Math.sin(ctx.time * 1.7 + s.id) * 2.5, 0.4, Math.cos(ctx.time * 1.3 + s.id) * 2.5));
+    // Suppressive fire goes at the ground where the enemy is, at body height: a stale point taken off a
+    // vehicle roof or a man on a bridge deck never lifts the burst into the sky.
+    const gy = ctx.world.col.heightAt(aim.x, aim.z);
+    const ground = new Vector3(aim.x, Math.max(gy, Math.min(p.y, gy + 6)) + 0.6, aim.z);
+    aim.y = clamp(aim.y, ground.y - 0.6, ground.y + 0.8);
     const to = aim.clone().sub(eye);
-    const wantYaw = Math.atan2(-to.x, -to.z);
-    const wantPitch = Math.atan2(to.y, Math.hypot(to.x, to.z));
+    const { yaw: wantYaw, pitch: wantPitch } = aimAngles(eye, aim, ground, 1.0);
     const turn = 3 * dt;
     s.yaw += clamp(wrapRad(wantYaw - s.yaw), -turn, turn);
     s.pitch += clamp(wantPitch - s.pitch, -turn, turn);
@@ -315,16 +366,16 @@ export class SoldierAI {
     let fire = false;
     if (aligned && !blocked && this.suppressWait <= 0 && this.lineOfFireClear(ctx, eye, aim, dist)) {
       if (w.spec.mode === 'auto') {
-        if (this.burst <= 0) this.burst = 5 + Math.floor(Math.random() * 6);
+        if (this.burst <= 0) this.burst = 5 + Math.floor(aiRand() * 6);
         fire = true;
-      } else fire = Math.random() < 0.5;
+      } else fire = aiRand() < 0.5;
     }
     s.aiming = !moving && dist > 40;
     if (s.trigger(fire, ctx, 1.2)) {
       if (w.spec.mode === 'auto') {
         this.burst--;
-        if (this.burst <= 0) this.suppressWait = 1.2 + Math.random() * 1.5;
-      } else this.suppressWait = 2.5 + Math.random() * 3;
+        if (this.burst <= 0) this.suppressWait = 1.2 + aiRand() * 1.5;
+      } else this.suppressWait = 2.5 + aiRand() * 3;
     }
     if (w.ammo === 0 && !w.reloading) s.reload();
     return true;
@@ -338,14 +389,20 @@ export class SoldierAI {
       return;
     }
     this.now = ctx.time;
+    if (!this.tempered) {
+      this.tempered = true;
+      const t = sideTemper(ctx, s.faction);
+      this.skill = clamp(this.skill + t.skillBias, 0.2, 0.92);
+      this.personality.aggression *= t.aggression;
+    }
     this.think -= dt;
     this.repath -= dt;
     this.reaction -= dt;
     this.shotWait -= dt;
-    this.grenadeTimer -= dt * (this.grenadeEager ? 2 : 1);
+    this.grenadeTimer -= dt * (this.grenadeEager ? 2 : 1) * this.personality.aggression;
     this.suppressWait -= dt;
     if (this.think <= 0) {
-      this.think = [0.3, 0.6, 1.2][this.lod] + Math.random() * 0.15;
+      this.think = [0.3, 0.6, 1.2][this.lod] + aiRand() * 0.15;
       this.perceive(ctx);
       this.decide(ctx);
     }
@@ -367,13 +424,13 @@ export class SoldierAI {
     if (this.target && this.target.kind === 'soldier' && this.target.alive && s.grenades > 0 && this.grenadeTimer <= 0 && s.busy <= 0 && ctx.time - this.lastSeenTime < 8) {
       const aim = this.targetVisible ? this.target.center : this.lastSeen;
       const d = Math.hypot(aim.x - s.pos.x, aim.z - s.pos.z);
-      if (d > 10 && d < 32 && (!this.targetVisible || Math.random() < 0.35)) {
+      if (d > 10 && d < 32 && (!this.targetVisible || aiRand() < 0.35)) {
         let friendly = false;
         for (const c of ctx.combatants()) if (c.alive && c.faction === s.faction && c !== s && c.center.distanceTo(aim) < 9) friendly = true;
         if (!friendly) {
           const spot = aim.clone();
           spot.y = ctx.world.col.heightAt(spot.x, spot.z);
-          if (s.throwGrenadeAt(ctx, spot)) this.grenadeTimer = 14 + Math.random() * 16;
+          if (s.throwGrenadeAt(ctx, spot)) this.grenadeTimer = 14 + aiRand() * 16;
         } else this.grenadeTimer = 3;
       }
     }
@@ -400,15 +457,16 @@ export class SoldierAI {
     if (this.target && this.targetVisible) {
       const threat = this.target.center;
       const dist = threat.distanceTo(s.pos);
-      const wantCover = supp > 0.45 || s.injury.health < 45 || s.weapon.reloading;
+      const wantCover = supp > this.personality.courage || s.injury.health < 45 || s.weapon.reloading;
       if (attacker && this.order && !this.holdPosition) {
         // Leap-frog: from cover to the next cover that is closer to the objective.
         const o = this.order;
         const myD = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
-        if (!this.cover || (this.coverTime > 6 + Math.random() * 4 && supp < 0.35)) {
+        if (!this.cover || (this.coverTime > (6 + aiRand() * 4) / this.personality.aggression && supp < this.personality.courage - 0.1)) {
           const dx = (o.x - s.pos.x) / (myD || 1), dz = (o.z - s.pos.z) / (myD || 1);
-          const ahead = new Vector3(s.pos.x + dx * 22, 0, s.pos.z + dz * 22);
-          let c = this.findCover(ctx, threat, ahead, 20);
+          const reach = 18 + aiRand() * 8;
+          const ahead = new Vector3(s.pos.x + dx * reach, 0, s.pos.z + dz * reach);
+          let c = this.findCover(ctx, threat, ahead, 20, 0);
           if (c && Math.hypot(o.x - c.x, o.z - c.z) > myD - 5) c = null;
           if (c) {
             this.releaseCover();
@@ -496,7 +554,7 @@ export class SoldierAI {
       if (i >= 0) s.switchWeapon(i);
     }
     if (ctx.time < this.nextResupplyCheck) return;
-    this.nextResupplyCheck = ctx.time + 2 + Math.random() * 1.5;
+    this.nextResupplyCheck = ctx.time + 2 + aiRand() * 1.5;
     if (s.inVehicle || s.remote || s.busy > 0 || this.healTarget || (this.scatter && ctx.time < this.scatter.until)) return;
     const host = resupplyHost(ctx);
     const main = this.mainWeapon();
@@ -576,7 +634,7 @@ export class SoldierAI {
     this.resupply = null;
     this.path = [];
     this.repath = 0;
-    this.nextResupplyCheck = ctx.time + 1.5 + Math.random();
+    this.nextResupplyCheck = ctx.time + 1.5 + aiRand();
   }
 
   /** At the body or item: takes the ammunition (or the weapon) with the same functions the player uses. */
@@ -645,7 +703,8 @@ export class SoldierAI {
       this.moveTimer -= dt;
       if (this.moveTimer <= 0) {
         // holding -> move for 4-6 s; moving -> hold and fire for 2.5-4 s
-        this.moveTimer = this.holdTimer > 0 ? 4 + Math.random() * 2 : 2.5 + Math.random() * 1.5;
+        const dash = this.personality.aggression;
+        this.moveTimer = this.holdTimer > 0 ? (3 + aiRand() * 3.5) * dash : (2 + aiRand() * 3) / dash;
         this.holdTimer = this.holdTimer > 0 ? 0 : 1;
       }
       const far = this.target ? this.target.center.distanceTo(s.pos) > 130 : true;
@@ -674,7 +733,7 @@ export class SoldierAI {
       }
       if (this.cover) moveTo = { x: this.cover.x, z: this.cover.z };
       else {
-        const k = s.id * 2.399 + this.spotShift * 1.7;
+        const k = this.spotPhase + this.spotShift * 1.7;
         moveTo = { x: order.x + Math.cos(k) * order.radius * 0.5, z: order.z + Math.sin(k) * order.radius * 0.5 };
         // a spot inside a house or a wall is moved to the nearest place a man can stand
         moveTo = ctx.world.nav?.nearestFree(moveTo.x, moveTo.z, 4) ?? moveTo;
@@ -728,7 +787,7 @@ export class SoldierAI {
     // Stance: crouch when engaging or suppressed; stand to run. Machine gunners lie down behind the bipod
     // when they fire from a position; a rifleman pinned down in the open (no cover claimed) goes flat.
     const mgPosition = engaging && !moving && (s.cls === InfantryClass.MachineGunner);
-    const pinnedInOpen = s.injury.suppression > 0.75 && !this.cover && !moving;
+    const pinnedInOpen = s.injury.suppression > this.personality.courage + 0.25 && !this.cover && !moving;
     if (mgPosition || pinnedInOpen) {
       if (s.stance !== 'prone') s.setStance('prone', ctx);
     } else if (engaging || s.injury.suppression > 0.5) {
@@ -786,14 +845,16 @@ export class SoldierAI {
     let fire = false;
     if (engaging && this.target) {
       const eye = s.eye();
-      const aim = this.target.center.clone().add(this.aimOffset);
-      if (this.target.kind === 'soldier') aim.y += 0.35;
+      // Aim at the body: a soldier's chest (centre + 0.35 m) or a vehicle's centre, plus his own small
+      // offset; the pitch never leaves the target's outline (aimAngles).
+      const soldier = this.target.kind === 'soldier';
+      const body = this.target.center.clone();
+      if (soldier) body.y += 0.35;
+      const aim = body.clone().add(this.aimOffset);
       const dist = aim.distanceTo(eye);
-      // lead moving targets slightly and compensate for drop at long range
-      const to = aim.sub(eye);
-      const wantYaw = Math.atan2(-to.x, -to.z);
-      const wantPitch = Math.atan2(to.y, Math.hypot(to.x, to.z));
-      const turn = (2.5 + this.skill * 3) * dt;
+      const half = soldier ? 0.5 : Math.max(0.6, this.target.boundRadius * 0.5);
+      const { yaw: wantYaw, pitch: wantPitch } = aimAngles(eye, aim, body, half);
+      const turn = Math.max(1.5, 2.5 + this.skill * 3 + this.personality.handling) * dt;
       s.yaw += clamp(wrapRad(wantYaw - s.yaw), -turn, turn);
       s.pitch += clamp(wantPitch - s.pitch, -turn, turn);
       const err = Math.abs(wrapRad(wantYaw - s.yaw)) + Math.abs(wantPitch - s.pitch);
@@ -803,7 +864,7 @@ export class SoldierAI {
       if (this.reaction <= 0 && err < 3 * DEG && canHurt && clear && this.shotWait <= 0 && s.busy <= 0) {
         if (w.spec.mode === 'auto') {
           if (this.burst <= 0) {
-            this.burst = 4 + Math.floor(Math.random() * 8);
+            this.burst = 4 + Math.floor(aiRand() * 8);
           }
           fire = true;
         } else {
@@ -812,14 +873,14 @@ export class SoldierAI {
       }
       s.aiming = dist > 40 && !moving;
       // Aim error in degrees: ~0.25 deg at 50 m, ~0.45 deg at 200 m for an average soldier.
-      const extraErr = (1.0 - this.skill * 0.6) * (1 + s.injury.suppression * 2) * (moving ? 2 : 1) * (0.5 + dist / 250) * 0.5;
+      const extraErr = (1.0 - this.skill * 0.6) * this.personality.aimError * (1 + s.injury.suppression * 2) * (moving ? 2 : 1) * (0.5 + dist / 250) * 0.5;
       if (s.trigger(fire, ctx, extraErr)) {
-        if (w.spec.mode !== 'auto') this.shotWait = 0.6 + Math.random() * 1.4 * (1.2 - this.skill);
+        if (w.spec.mode !== 'auto') this.shotWait = 0.6 + aiRand() * 1.4 * (1.2 - this.skill);
         else {
           this.burst--;
-          if (this.burst <= 0) this.shotWait = 0.4 + Math.random() * 0.8;
+          if (this.burst <= 0) this.shotWait = 0.4 + aiRand() * 0.8;
         }
-        if (Math.random() < 0.3) this.aimOffset.multiplyScalar(0.6);
+        if (aiRand() < 0.3) this.aimOffset.multiplyScalar(0.6);
       }
     } else if (this.suppressAt && this.suppressFire(dt, ctx, moving)) {
       // firing at the last known enemy position
