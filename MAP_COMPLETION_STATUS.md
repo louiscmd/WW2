@@ -173,7 +173,13 @@ enterable building entered; AI watched attacking and defending each objective; o
   takes over, re-manning up to 150 m) and metal shine (rougher finishes, capped sky reflections). Still open: prone
   MG 34 crews lose men to head hits (pose/hitbox in soldier.ts); PzB 38 keeps a slight warm sheen toward a low sun;
   environment map still contains the sun disc (world.ts).
-- **Still open from reaction physics:** dynamic debris (after the 5 Dec reset).
+- **daed3b0 (physics part 3a):** ragdoll with human joint limits (src/entities/jointLimits.ts), swing-twist clamps,
+  segment masses, fading tone, damping, self-contact limits (38 in-game deaths: no limit broken at rest, no legs to the
+  head). Tank HE breaches walls (src/world/breach.ts: hole sized by charge, collider opening, burst inside, room
+  confinement), windows shatter and stay broken, furniture smashed, goods spilled; AP punches a small hole. Open: nav
+  does not path through breaches; shadows show solid walls; no damage on far LOD; breaches/glass not synced online;
+  shells hitting a spot with a stove or cross wall right behind burst outside; grenades in closed rooms are now deadlier.
+- **Still open from reaction physics:** roof tiles, debris and rubble, objects with weight, plaster chips (after 5 Dec).
 
 ## Left open when the 29 Nov workflow stopped at the weekly usage cap
 
