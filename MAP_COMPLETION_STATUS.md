@@ -183,6 +183,8 @@ enterable building entered; AI watched attacking and defending each objective; o
   and bombs breach buildings through src/world/breach.ts. Not checked: men killed inside by Pz IV HE (test soldiers
   snapped back), Railway Town shots, driving it by keyboard; breaches from artillery/bombs not synced online; a door
   frame can hang in a breach.
+- **fd678dd:** infantry-mode tank spawns (src/game/tankDeploy.ts: side's tanks, 5 s cooldown, 2 per player, cleanup);
+  bigger What's new button; rule: every update gets a src/ui/news.ts entry. Not checked: two players, Last Resistance.
 - **Still open from reaction physics:** roof tiles, debris and rubble, objects with weight, plaster chips (after 5 Dec).
 
 ## Left open when the 29 Nov workflow stopped at the weekly usage cap
@@ -273,7 +275,7 @@ Includes the battle debris step below, plus:
 - **Panzer VIII Maus** in grey paint, added on purpose although not historical for 1939 (a 1944 prototype that never
   fought): ~188 t, 12.8 cm KwK 44 L/55 with a coaxial 7.5 cm KwK 44 L/36.5, up to 200-240 mm armour, ~20 km/h. Owner's
   references: a brick model and the Kubinka museum vehicle. Its HE should blow very large holes in buildings.
-- **Spawn in a tank in infantry mode:** a deploy option to start in a tank, like the motorcycle and car spawns.
+- **Spawn in a tank in infantry mode:** DONE 30 Nov (fd678dd).
 
 ## Later step: realistic motorcycle riding (owner, 30 Nov)
 - When the player gets on a motorcycle, both the rider and the bike switch to different (simpler) graphics. Keep the
