@@ -239,6 +239,20 @@ Includes the battle debris step below, plus:
   an anti-tank grenade for that class (period-correct: bundled grenades, the German geballte Ladung of stick-grenade
   heads, and the Polish equivalent of bundled grenades).
 
+### Reaction physics, part 3 (owner, 30 Nov; estimate given before starting, waits for his go)
+- **Buildings break:** roof tiles knocked off by fire; windows shatter (glass falls, the opening stays); debris and
+  rubble pieces on the maps.
+- **Tank shells inside buildings:** an HE shell makes a large hole in the wall and bursts inside like a real shell:
+  blast and fragments kill the men in the room (e.g. an enemy hidden in a Warsaw cafe behind a window), the interior
+  is wrecked, shelf goods are thrown about, some boxes stay lying on the floor.
+- **Objects have weight:** crates, boxes, furniture and loose objects are physics bodies with mass; bullets and blasts
+  push, topple or throw them; nothing loose is fixed to the map.
+- **Realistic ragdoll:** human joint limits (knee and elbow hinges, hip and shoulder cones, spine and neck within real
+  range), muscle stiffness and damping, settling into natural lying poses; random but believable, never legs curled
+  to the head or gymnastics.
+- **Plaster chips (lowest priority, only with spare budget):** shots knock plaster off walls to show brick, not just
+  holes.
+
 ## Later step: named soldiers, squads and command (owner, 29 Nov; NOT part of the running workflow)
 
 - Every AI soldier has a name and rank shown in the game (names already exist in the kill feed), organised in real
