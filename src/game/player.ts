@@ -12,6 +12,8 @@ import type { SupplyCrate } from '../entities/crate';
 import type { Combatant } from '../entities/types';
 import { InteractOption, pickInteraction } from './interact';
 import { cannotTake, isSidearm } from '../sim/items';
+import { isAntiTankGrenade } from '../sim/atGrenade';
+import { findGrenade } from '../sim/infantry';
 import type { Battle } from './battle';
 import { ViewModel } from './viewmodel';
 import type { Tank } from '../entities/tank';
@@ -192,7 +194,7 @@ export class PlayerController {
         s.trigger(false, b);
         if (input.wasPressed('Mouse0')) this.useItem(b, s, input);
       }
-      if (input.wasPressed(key('grenade')) && !s.throwGrenade(b) && s.grenades === 0) this.note(b, 'No grenades');
+      if (input.wasPressed(key('grenade'))) this.throwFromSlot(b, s, 1);
       if (input.wasPressed(key('drop')) && s.busy <= 0) {
         const items = s.dropInHand();
         if (items.length) {
@@ -259,11 +261,19 @@ export class PlayerController {
     return s.binoculars;
   }
 
+  /** Throws the grenade (or anti-tank bundle) and says what to do next. */
+  private throwFromSlot(b: Battle, s: Soldier, strength: number): void {
+    const bundle = s.grenades > 0 && isAntiTankGrenade(findGrenade(s.grenadeId));
+    if (s.throwGrenade(b, strength)) {
+      if (bundle) this.note(b, 'Bundle away: get down!');
+    } else if (s.grenades === 0) this.note(b, 'No grenades');
+  }
+
   /** Left mouse button with an item in hand. */
   private useItem(b: Battle, s: Soldier, input: Input): void {
     if (s.slot === 3) {
       // Right mouse held: short underhand lob for close targets.
-      s.throwGrenade(b, input.isDown('Mouse2') ? 0.45 : 1);
+      this.throwFromSlot(b, s, input.isDown('Mouse2') ? 0.45 : 1);
     } else if (s.slot === 4) {
       if (!s.startBandage()) this.note(b, s.injury.bleedPerSecond <= 0 ? 'Not bleeding' : 'Busy');
     } else if (s.slot === 5) {

@@ -14,6 +14,15 @@ import type { Soldier } from './soldier';
 import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
 import { HitBox, rayBoxes } from './vehicleUtil';
 import { vehicleModel } from '../world/models';
+import { mergeByMaterial, MergedPart } from '../world/mergeParts';
+
+/** Beyond this distance (m) a vehicle is drawn as its merged copy (wheel spin and steering are not seen). */
+const VEHICLE_MERGED_DISTANCE = 60;
+/** Two-wheelers and cars/trucks are not drawn beyond these distances (m): under ~2 pixels at 1080p. */
+const TWO_WHEELER_DRAW_DISTANCE = 550;
+const VEHICLE_DRAW_DISTANCE = 2500;
+/** Merged copies of each authored vehicle in its rest pose (shared by every vehicle of that type). */
+const mergedCache = new Map<string, MergedPart[] | null>();
 
 let nextId = 40000;
 
@@ -67,6 +76,12 @@ export class WheeledVehicle implements Combatant {
   private readonly rng = new Rng(Math.floor(Math.random() * 1e6));
   private burning = false;
   private engineWasOn = false;
+  /** The parts in one mesh per material (see setViewDistance), and the separate parts it stands in for. */
+  private merged: Group | null = null;
+  private parts: Object3D[] = [];
+  private showMerged = false;
+  /** Wheels and steering still in the rest pose (never driven): the merged copy is then exact at any distance. */
+  private pristine = true;
 
   constructor(spec: WheeledSpec, faction: Faction) {
     this.spec = spec;
@@ -278,6 +293,57 @@ export class WheeledVehicle implements Combatant {
       this.model.add(vm.crank);
       this.crank = vm.crank;
     }
+    this.buildMerged();
+  }
+
+  /** The merged copy of the authored parts (built once per vehicle type, geometry shared). */
+  private buildMerged(): void {
+    const parts = this.model.children.filter((c) => !this.figures.includes(c));
+    let cached = mergedCache.get(this.spec.id);
+    if (cached === undefined) {
+      cached = mergeByMaterial(parts, this.model);
+      mergedCache.set(this.spec.id, cached);
+    }
+    if (!cached) return;
+    const g = new Group();
+    g.name = 'merged';
+    for (const p of cached) {
+      const m = new Mesh(p.geometry, p.material);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      g.add(m);
+    }
+    g.visible = false;
+    g.userData.markRoot = this.model; // bullet marks on it stay with the vehicle when the parts are shown
+    this.parts = parts;
+    this.merged = g;
+    this.model.add(g);
+  }
+
+  /** The wheels or steering moved: the separate parts are shown until the next distance check. */
+  private leaveRest(): void {
+    this.pristine = false;
+    if (!this.showMerged || !this.merged) return;
+    this.showMerged = false;
+    this.merged.visible = false;
+    for (const p of this.parts) p.visible = true;
+  }
+
+  /**
+   * Detail by distance from the camera: the separate parts close up or while someone is aboard, the merged
+   * copy (a few draw calls instead of a few dozen) beyond VEHICLE_MERGED_DISTANCE or while the vehicle has
+   * never been driven, and nothing at all once it would be a speck.
+   */
+  setViewDistance(d: number): void {
+    const two = this.spec.kind === 'motorcycle' || this.spec.kind === 'bicycle';
+    this.model.visible = d < (two ? TWO_WHEELER_DRAW_DISTANCE : VEHICLE_DRAW_DISTANCE);
+    if (!this.merged) return;
+    const aboard = this.seats.some((o) => o !== null && o !== false);
+    const merged = !aboard && (d > VEHICLE_MERGED_DISTANCE || this.pristine);
+    if (merged === this.showMerged) return;
+    this.showMerged = merged;
+    this.merged.visible = merged;
+    for (const p of this.parts) p.visible = !merged;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -322,6 +388,7 @@ export class WheeledVehicle implements Combatant {
     if (!this.alive || this.remote) {
       if (this.remote) {
         const spin = (this.drive.speed * dt) / this.spec.wheelR;
+        if (this.pristine && (spin !== 0 || this.drive.wheel !== 0)) this.leaveRest();
         for (const w of this.wheels) w.rotation.x -= spin;
         for (const p of this.steerWheels) p.rotation.y = this.drive.wheel;
         if (this.crank) this.crank.rotation.x -= spin / 2.6;
@@ -410,6 +477,7 @@ export class WheeledVehicle implements Combatant {
     }
     // Wheels
     const spin = (this.drive.speed * dt) / this.spec.wheelR;
+    if (this.pristine && (spin !== 0 || this.drive.wheel !== 0)) this.leaveRest();
     for (const w of this.wheels) w.rotation.x -= spin;
     if (this.crank) this.crank.rotation.x -= spin / 2.6; // chain ring about 2.6 times the rear sprocket
     for (const p of this.steerWheels) p.rotation.y = this.drive.wheel;

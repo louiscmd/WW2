@@ -25,11 +25,13 @@ import type { Soldier } from '../entities/soldier';
  */
 // Anti-tank rifles: the rear sight sits at the front of a long receiver, and the bolt and cocking piece lie only a
 // centimetre under the sight line. With a rifle's 22 cm the eye was inside the receiver, and the end-on bolt and
-// receiver filled the lower half of the aimed view. With the cheek on the comb the eye is about half a metre behind
-// the wz. 35 sight (a third of a metre behind the PzB 38's, set further back on its short receiver), so the receiver
-// is small below the notch; their aimed view is magnified less than a rifle's (ADS_FOV).
+// receiver filled the lower half of the aimed view; at half a metre the wz. 35's bolt knob and the PzB 38's breech
+// and cartridge boxes still covered a third of the screen. As with the Mauser rifles above, the eye is put further
+// from the sight than a real cheek weld would (some 64 cm behind the wz. 35 notch, 66 cm behind the PzB 38's), and
+// the aimed view is barely magnified (ADS_FOV), so the receiver is a small block under the notch and the field
+// around it stays clear. The sight picture itself is unchanged.
 const EYE_RELIEF: Record<string, number> = {
-  rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085, kb_ppanc_wz35: 0.5, pzb38: 0.34,
+  rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085, kb_ppanc_wz35: 0.64, pzb38: 0.66,
 };
 const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.38 : spec.scoped ? 0.085 : 0.22);
 /**
@@ -42,7 +44,7 @@ const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.cat
  * the view. The sights lie on the view axis, so the screen centre (where the bullet goes) is the same
  * in both layers.
  */
-const ADS_FOV: Record<string, number> = { rifle: 24, smg: 24, mg: 20, lmg: 38, pistol: 22, atRifle: 38 };
+const ADS_FOV: Record<string, number> = { rifle: 24, smg: 24, mg: 20, lmg: 38, pistol: 22, atRifle: 48 };
 const FORWARD = new Vector3(0, 0, -1);
 const IDENTITY = new Quaternion();
 
@@ -191,11 +193,12 @@ export class ViewModel {
       this.sightRear.copy(sr);
       this.relief = eyeRelief(spec);
       // Machine guns are carried lower at the hip so the receiver and belt drum stay out of the eye line.
-      // Anti-tank rifles (16-18 kg, the PzB 38 with its cartridge boxes on the receiver) are carried low and to the side.
+      // Anti-tank rifles (10-16 kg, the PzB 38 with its cartridge boxes on the receiver) are carried low, to the side
+      // and a little forward, so the receiver sits in the bottom corner and only the barrel crosses the view.
       const mg = spec.category === 'mg' || spec.category === 'lmg';
       const at = spec.category === 'atRifle';
       this.hipPose = pistol ? { x: 0.12, y: -0.14, z: -0.34 } : mg ? { x: 0.17, y: -0.27, z: -0.2 }
-        : at ? { x: 0.17, y: -0.3, z: -0.26 } : { x: 0.13, y: -0.15, z: -0.17 };
+        : at ? { x: 0.18, y: -0.36, z: -0.34 } : { x: 0.13, y: -0.15, z: -0.17 };
       if (this.arms) {
         this.gun.traverse((o) => {
           o.frustumCulled = false;

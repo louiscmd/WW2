@@ -49,11 +49,28 @@ function colored(g: BufferGeometry, hex: number, vary = 0): BufferGeometry {
   return ng;
 }
 
+/**
+ * A trunk without the caps nobody can see: the bottom one always (it faces into the ground), the top one when
+ * the crown encloses the trunk's top. Thousands of far trees are drawn at once, so the few triangles add up.
+ */
+function trunk(rTop: number, rBottom: number, h: number, segments: number, topHidden: boolean): BufferGeometry {
+  const g = new CylinderGeometry(rTop, rBottom, h, segments);
+  const index = g.getIndex();
+  if (!index || g.groups.length < 3) return g;
+  // CylinderGeometry's groups: 0 the side, 1 the top cap, 2 the bottom cap
+  const keep = topHidden ? [g.groups[0]] : [g.groups[0], g.groups[1]];
+  const out: number[] = [];
+  for (const grp of keep) for (let i = grp.start; i < grp.start + grp.count; i++) out.push(index.getX(i));
+  g.setIndex(out);
+  g.clearGroups();
+  return g;
+}
+
 function treeGeometry(kind: TreeKind, detailed: boolean): BufferGeometry {
   const parts: BufferGeometry[] = [];
   if (kind === 0) {
     // Scots pine: tall bare reddish trunk, crown in the top third.
-    parts.push(colored(new CylinderGeometry(0.014, 0.024, 1, detailed ? 6 : 4).translate(0, 0.5, 0), 0x6b4a32));
+    parts.push(colored(trunk(0.014, 0.024, 1, detailed ? 6 : 4, false).translate(0, 0.5, 0), 0x6b4a32));
     if (detailed) {
       // Scots pine crowns are flat, irregular plates of needles high on the trunk.
       parts.push(colored(new IcosahedronGeometry(0.11, 0).scale(1.2, 0.55, 1).translate(0.02, 0.72, 0), 0x2a3b22, 0.3));
@@ -65,7 +82,7 @@ function treeGeometry(kind: TreeKind, detailed: boolean): BufferGeometry {
     }
   } else if (kind === 1) {
     // Oak / linden: short stout trunk, broad irregular crown of many overlapping clumps.
-    parts.push(colored(new CylinderGeometry(0.035, 0.06, 0.5, detailed ? 6 : 4).translate(0, 0.25, 0), 0x4a3b2c));
+    parts.push(colored(trunk(0.035, 0.06, 0.5, detailed ? 6 : 4, true).translate(0, 0.25, 0), 0x4a3b2c));
     if (detailed) {
       const clumps: [number, number, number, number, number][] = [
         [0, 0.6, 0, 0.24, 0x3a4c22], [0.18, 0.52, 0.06, 0.17, 0x42552a], [-0.17, 0.55, -0.08, 0.18, 0x354620],
@@ -78,11 +95,11 @@ function treeGeometry(kind: TreeKind, detailed: boolean): BufferGeometry {
     }
   } else {
     // Birch: white trunk with dark marks, light airy crown.
-    const trunk = colored(new CylinderGeometry(0.012, 0.018, 0.85, detailed ? 6 : 4).translate(0, 0.42, 0), 0xd9d6cc);
-    const col = trunk.getAttribute('color') as BufferAttribute;
-    const pos = trunk.getAttribute('position') as BufferAttribute;
+    const bark = colored(trunk(0.012, 0.018, 0.85, detailed ? 6 : 4, !detailed).translate(0, 0.42, 0), 0xd9d6cc);
+    const col = bark.getAttribute('color') as BufferAttribute;
+    const pos = bark.getAttribute('position') as BufferAttribute;
     for (let i = 0; i < col.count; i++) if (Math.sin(pos.getY(i) * 60) > 0.6) col.setXYZ(i, 0.12, 0.12, 0.11);
-    parts.push(trunk);
+    parts.push(bark);
     if (detailed) {
       parts.push(colored(new IcosahedronGeometry(0.13, 1).translate(0, 0.72, 0), 0x6f8a3c, 0.25));
       parts.push(colored(new IcosahedronGeometry(0.1, 1).translate(0.05, 0.88, 0.02), 0x7a9444, 0.25));

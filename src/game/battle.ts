@@ -705,8 +705,11 @@ export class Battle implements BattleContext {
           s.showFigure(true);
           s.model.root.visible = true;
         }
-        if (s.model instanceof RiggedSoldier && !s.isPlayer) s.model.setDetail(d < 25 ? 0 : d < 80 ? 1 : 2);
+        if (s.model instanceof RiggedSoldier && !s.isPlayer) s.model.setDetail(d < 25 ? 0 : d < 80 ? 1 : d < 150 ? 2 : 3);
       }
+      for (const v of this.vehicles) v.setViewDistance(Math.hypot(v.pos.x - cam.x, v.pos.z - cam.z));
+      // an aircraft whose span is under a pixel (a Ju 87 beyond ~11 km, in the haze) is not drawn: ~50 calls each
+      for (const a of this.aircraft) if (a !== this.playerAircraft) a.model.visible = a.pos.distanceTo(cam) * 0.0012 < a.spec.wingSpan;
       this.bodies.update(cam, BODY_DRAW_DISTANCE);
       this.scavenge();
     }
@@ -864,6 +867,7 @@ export class Battle implements BattleContext {
    * allocation (the owner's choice).
    */
   private stockBikes(): void {
+    this.clearBikeWrecks();
     const bikes = this.vehicles.filter((v) => v.alive && v.spec.kind === 'motorcycle');
     if (bikes.length > this.spawns.length * 2 + 12) return;
     const front = this.scenario.zones[0];
@@ -882,6 +886,23 @@ export class Battle implements BattleContext {
     }
   }
 
+  /**
+   * A spawn under fire collects wrecked bikes (each replaced within 10 s), a dozen after a long battle, each
+   * drawn and hit-tested like a whole vehicle. A wreck there is cleared two minutes after it was destroyed,
+   * when no player (here or online) is within 150 m to see it go.
+   */
+  private clearBikeWrecks(): void {
+    const L = audio.listenerPos;
+    const watched = (x: number, z: number): boolean => Math.hypot(x - L.x, z - L.z) < 150
+      || this.soldiers.some((s) => s.alive && (s.remote || s.isPlayer) && Math.hypot(s.pos.x - x, s.pos.z - z) < 150);
+    for (const v of [...this.vehicles]) {
+      if (v.alive || v.spec.kind !== 'motorcycle' || v.destroyedAt < 0 || this.time - v.destroyedAt < 120) continue;
+      if (!this.spawns.some((s) => Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) < 30)) continue;
+      if (watched(v.pos.x, v.pos.z)) continue;
+      this.removeVehicle(v);
+    }
+  }
+
   /** Open ground 6-14 m from a spawn: walkable, not in a building, clear of colliders and other vehicles. */
   private bikeSpot(x: number, z: number, n: number): { x: number; z: number } | null {
     const w = this.world;
@@ -893,7 +914,7 @@ export class Battle implements BattleContext {
         if (w.insideBuilding(px, pz, 1.5) || w.heightAt(px, pz) < w.terrain.waterLevel + 0.3) continue;
         const g = w.col.heightAt(px, pz);
         if (w.col.overlapsFootprint(px, pz, 0.6, 1.3, a, g + 0.3, g + 1.4, true)) continue;
-        if (this.vehicles.some((v) => v.alive && Math.hypot(v.pos.x - px, v.pos.z - pz) < 3.5)) continue;
+        if (this.vehicles.some((v) => Math.hypot(v.pos.x - px, v.pos.z - pz) < 3.5)) continue; // wrecks too
         return { x: px, z: pz };
       }
     }

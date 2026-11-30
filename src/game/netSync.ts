@@ -13,6 +13,15 @@
 // Damage. Each bullet and blast is simulated everywhere, but damage is applied only by the machine
 // that owns the victim (the host for AI, each player for himself). Nobody is hit twice and nobody is
 // hit behind cover on his own screen.
+//
+// Borrowed tanks. A player who climbs into a tank simulated on another machine (an AI tank of the
+// host, or a tank another player left) takes it over: his machine starts simulating it (driving,
+// turret, guns, the damage it takes) and sends it in its own list under the tank's network id. The
+// owner sees its own tank arrive from someone else, stops its AI, turns its copy into a puppet that
+// follows the borrower and marks it manned, so nobody else can climb in. When the borrower gets out,
+// dies or leaves, he hands it back (with its damage and ammunition); the owner simulates it again,
+// left standing where it was parked. If the owner's own player sat in it first, the owner says so
+// and the borrower gets out again.
 import { Vector3 } from 'three';
 import { audio, ShotKind } from '../core/audio';
 import { Faction, findMunition } from '../sim/ballistics';
@@ -36,16 +45,19 @@ type Nade = [number, number, number, number, number, number, string, string];
 type Boom = [number, number, number, number];
 type SoldierState = [string, number, number, number, number, number, number, number, number, string, number, number, number];
 type VehState = [string, string, number, number, number, number, number, number, number, number, number, number, number];
-type TankState = [string, string, number, number, number, number, number, number, number, number, number, number, number?];
+/** [nid, spec, side, x, y, z, yaw, pitch, roll, turret, gun, alive, manned, hand-off state (see handState)] */
+type TankState = [string, string, number, number, number, number, number, number, number, number, number, number, number?, number[]?];
 interface PlayerState { id: string; n: string; s: SoldierState; l: number; r: [string, number] | null }
-interface Events { shots: Shot[]; nades: Nade[]; booms?: Boom[]; say?: [string, string][]; kf?: string[]; died?: { by: string; how: string } }
+/** `rel`: borrowed tanks handed back to their owner since the last message, in their final state. */
+interface Events { shots: Shot[]; nades: Nade[]; booms?: Boom[]; say?: [string, string][]; kf?: string[]; died?: { by: string; how: string }; rel?: TankState[] }
 /** Where a player is, whatever he is in (on foot, in a car, a tank or an aircraft), for the friend nameplates:
  *  [name, side, x, y, z, alive, kind, ride]. Sent even when there is no soldier (tank and air missions). `ride` is the
  *  network id of the vehicle or tank he sits in ('' on foot): every machine pins the name to its own copy of that
  *  vehicle, so it sits on the vehicle you see instead of trailing behind it at the beacon rate. */
 type Beacon = [string, number, number, number, number, number, FriendKind, string?];
-interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null }
-interface Me { pl: PlayerState | null; veh: VehState[]; tk?: TankState[]; ev: Events; fb?: Beacon | null }
+/** `ln`: this machine's tanks lent to other players, [tank network id, borrower's room id]. */
+interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null; ln?: [string, string][] }
+interface Me { pl: PlayerState | null; veh: VehState[]; tk?: TankState[]; ev: Events; fb?: Beacon | null; ln?: [string, string][] }
 
 export type FriendKind = 'foot' | 'car' | 'tank' | 'air';
 /** A real player elsewhere in the room, as the HUD and the tactical map show him. */
@@ -73,8 +85,15 @@ function rideTop(c: WheeledVehicle | Tank): number {
   return 4.5;
 }
 
-interface Target { x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vz: number; t: number }
-interface Puppet<T> { e: T; tgt: Target; seen: number }
+interface Target { x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vz: number; t: number; ty?: number; gp?: number }
+/** `src`: room id of the machine whose state it last followed; `h`: the last hand-off state received (tanks). */
+interface Puppet<T> { e: T; tgt: Target; seen: number; src?: string; h?: number[] }
+
+/** Room id of the machine that created a network id (`t:<owner>:<n>`). */
+const ownerOf = (nid: string): string => nid.slice(2, nid.lastIndexOf(':'));
+/** A borrowed tank not heard of for this long is taken back by its owner (seconds). Getting out hands it back at once
+ *  (see giveBack); this only covers a borrower whose game stalled or whose hand-back was lost. */
+const LEND_TIMEOUT = 5;
 
 const round = (v: number, k = 100): number => Math.round(v * k) / k;
 const KIND: Record<string, ShotKind> = { rifle: 'rifle', sniper: 'rifle', pistol: 'pistol', smg: 'smg', lmg: 'mg', mg: 'mg', atRifle: 'atRifle' };
@@ -83,7 +102,7 @@ export class NetSync {
   readonly host: boolean;
   private acc = 0;
   private now = 0;
-  private ev: Events = { shots: [], nades: [], booms: [], say: [], kf: [] };
+  private ev: Events = { shots: [], nades: [], booms: [], say: [], kf: [], rel: [] };
   private readonly soldiers = new Map<string, Puppet<Soldier>>();
   private readonly vehicles = new Map<string, Puppet<WheeledVehicle>>();
   private readonly tanks = new Map<string, Puppet<Tank>>();
@@ -100,6 +119,10 @@ export class NetSync {
   readonly heard = new Map<string, number>();
   /** Other real players by room id: name, side and position (see Beacon). */
   private readonly friendTracks = new Map<string, FriendTrack>();
+  /** Our tanks another player drives now: tank network id -> his room id. */
+  private readonly lent = new Map<string, string>();
+  /** Other machines' tanks our player drives now (network ids). */
+  private readonly borrowed = new Set<string>();
   /** Client: battle time when the host left (-1 while the host is here). */
   private hostLeftAt = -1;
 
@@ -179,11 +202,19 @@ export class NetSync {
   onKill(text: string, victim: Combatant, killer: Combatant | null, how: string): void {
     if (this.host) {
       this.ev.kf!.push(text);
-      const k = this.nidOf(killer);
+      const k = this.creditOf(killer);
       if (killer && killer.faction !== victim.faction && k.startsWith('p:')) this.scores[k] = (this.scores[k] ?? 0) + 1;
     } else if (victim === this.b.playerSoldier) {
       this.ev.died = { by: this.nidOf(killer), how };
     }
+  }
+
+  /** Who gets the kill: a player for his soldier, and for a tank another player drives (his own or a borrowed one). */
+  private creditOf(killer: Combatant | null): string {
+    const k = this.nidOf(killer);
+    if (!killer || killer.kind !== 'tank' || this.owns(killer) || !(killer as Tank).playerControlled) return k;
+    const src = this.tanks.get(k)?.src;
+    return src ? `p:${src}` : k;
   }
 
   /** The local player deployed again (a new life for the puppets elsewhere). */
@@ -196,13 +227,20 @@ export class NetSync {
   // ------------------------------------------------------------------------------------------
   update(dt: number): void {
     this.now += dt;
+    this.borrowing();
     this.interpolate(dt);
     this.acc += dt;
     if (this.acc < TICK) return;
     this.acc = 0;
-    if (this.host) this.room.send('snap', this.snapshot());
-    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), tk: this.ownTanks(), ev: this.ev, fb: this.beacon() } satisfies Me);
-    this.ev = { shots: [], nades: [], booms: [], say: [], kf: [] };
+    // borrowers that went quiet (a lost hand-back, a dropped connection): the tank comes home
+    for (const nid of [...this.lent.keys()]) {
+      const p = this.tanks.get(nid);
+      if (!p || this.now - p.seen > LEND_TIMEOUT) this.reclaim(nid);
+    }
+    const ln = [...this.lent];
+    if (this.host) this.room.send('snap', { ...this.snapshot(), ln });
+    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), tk: this.ownTanks(), ev: this.ev, fb: this.beacon(), ln } satisfies Me);
+    this.ev = { shots: [], nades: [], booms: [], say: [], kf: [], rel: [] };
     // forget players who left
     const t = performance.now();
     for (const [id, last] of this.heard) if (t - last > 12000) this.dropPeer(id);
@@ -308,8 +346,151 @@ export class NetSync {
   /** Tanks simulated here: the host's AI armour, and on any machine the tank its player deployed in (tank battles),
    *  which the other players must see too. */
   private ownTanks(): TankState[] {
-    return this.b.tanks.filter((t) => this.owns(t)).map((t) => [this.nidOf(t), t.spec.id, t.faction, round(t.pos.x), round(t.pos.y), round(t.pos.z),
-      round(t.yaw, 1000), round(t.pitch, 1000), round(t.roll, 1000), round(t.turretYaw, 1000), round(t.gunPitch, 1000), t.alive ? 1 : 0, t.playerControlled ? 1 : 0]);
+    return this.b.tanks.filter((t) => this.owns(t)).map((t) => this.tankState(t));
+  }
+
+  private tankState(t: Tank): TankState {
+    return [this.nidOf(t), t.spec.id, t.faction, round(t.pos.x), round(t.pos.y), round(t.pos.z),
+      round(t.yaw, 1000), round(t.pitch, 1000), round(t.roll, 1000), round(t.turretYaw, 1000), round(t.gunPitch, 1000), t.alive ? 1 : 0, t.playerControlled ? 1 : 0,
+      this.handState(t)];
+  }
+
+  /** What a tank carries over when someone else takes it: its damage and its ammunition.
+   *  [engine, transmission, trackL, trackR, gun, turretRing, ammoRack, fuel, structure, onFire, mg rounds, clip, ammo type,
+   *   reload left, ...rounds per ammo type, ...crew health]. */
+  private handState(t: Tank): number[] {
+    const d = t.damage;
+    const r = (v: number): number => round(v, 1000);
+    return [r(d.engine), r(d.transmission), r(d.trackL), r(d.trackR), r(d.gun), r(d.turretRing), r(d.ammoRack), r(d.fuel), r(d.structure),
+      d.onFire ? 1 : 0, t.mgAmmo, t.clipLeft, t.ammoIndex, round(t.reloadTimer, 10), ...t.ammo, ...d.crew.map(r)];
+  }
+
+  private applyHand(t: Tank, h: number[] | undefined): void {
+    const d = t.damage;
+    if (!h || h.length !== 14 + t.ammo.length + d.crew.length) return;
+    [d.engine, d.transmission, d.trackL, d.trackR, d.gun, d.turretRing, d.ammoRack, d.fuel, d.structure] = h;
+    d.onFire = !!h[9];
+    t.mgAmmo = h[10];
+    t.clipLeft = h[11];
+    t.ammoIndex = h[12];
+    t.reloadTimer = h[13];
+    for (let i = 0; i < t.ammo.length; i++) t.ammo[i] = h[14 + i];
+    for (let i = 0; i < d.crew.length; i++) d.crew[i] = h[14 + t.ammo.length + i];
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Borrowed tanks (see the top of the file)
+  // ------------------------------------------------------------------------------------------
+  /** Every frame: take over a tank of someone else our player has just climbed into, hand back the ones he left. */
+  private borrowing(): void {
+    const pt = this.b.playerTank;
+    if (pt && pt.remote && pt.alive) {
+      const nid = this.nids.get(pt);
+      const p = nid ? this.tanks.get(nid) : undefined;
+      if (nid && p && p.e === pt && !this.borrowed.has(nid)) {
+        pt.remote = false;
+        this.applyHand(pt, p.h);
+        pt.drive.speed = 0;
+        pt.drive.yawRate = 0;
+        if (p.tgt.ty !== undefined) pt.turretYaw = p.tgt.ty;
+        if (p.tgt.gp !== undefined) pt.gunPitch = p.tgt.gp;
+        p.src = this.room.me;
+        this.borrowed.add(nid);
+      }
+    }
+    for (const nid of [...this.borrowed]) {
+      const p = this.tanks.get(nid);
+      if (!p) this.borrowed.delete(nid);
+      else if (this.b.playerTank !== p.e) this.giveBack(nid, p);
+    }
+  }
+
+  /** Our player is out of a borrowed tank (or was never let in): it goes back to its owner. */
+  private giveBack(nid: string, p: Puppet<Tank>): void {
+    const t = p.e;
+    this.borrowed.delete(nid);
+    if (!t.remote) this.ev.rel!.push(this.tankState(t));
+    t.remote = true;
+    t.playerControlled = false;
+    t.throttle = 0;
+    t.steer = 0;
+    t.mgTrigger = false;
+    t.occupant = null;
+    p.src = ownerOf(nid);
+    p.seen = this.now;
+    p.tgt = { x: t.pos.x, y: t.pos.y, z: t.pos.z, yaw: t.yaw, pitch: t.pitch, vx: 0, vz: 0, t: this.now, ty: t.turretYaw, gp: t.gunPitch };
+  }
+
+  /** Someone else's machine is simulating one of our tanks: lend it (stop our AI, follow his state), unless our own
+   *  player is in it or it is lent to someone else already. */
+  private lendTank(from: string, st: TankState): void {
+    const nid = st[0];
+    const to = this.lent.get(nid);
+    if (to !== undefined && to !== from) return;
+    let p = this.tanks.get(nid);
+    if (!p) {
+      const t = this.b.tanks.find((x) => this.owns(x) && this.nidOf(x) === nid);
+      if (!t || !t.alive || !st[11] || this.b.playerTank === t) return; // our player sits in it: our state says so
+      this.b.tankAI.delete(t);
+      t.remote = true;
+      t.throttle = 0;
+      t.steer = 0;
+      t.mgTrigger = false;
+      t.drive.speed = 0;
+      t.drive.yawRate = 0;
+      p = { e: t, tgt: { x: t.pos.x, y: t.pos.y, z: t.pos.z, yaw: t.yaw, pitch: t.pitch, vx: 0, vz: 0, t: this.now, ty: t.turretYaw, gp: t.gunPitch }, seen: this.now, src: from };
+      this.tanks.set(nid, p);
+      this.lent.set(nid, from);
+    }
+    this.followTank(p, st, from);
+    // knocked out in his hands: the wreck burns here too, and the loss counts (this machine reports it)
+    if (!st[11] && p.e.alive) this.wreck(p.e);
+  }
+
+  /** A lent tank was knocked out by its borrower's machine: the owner shows the wreck and reports the loss. */
+  private wreck(t: Tank): void {
+    t.damage.destroyed = true;
+    if (!t.damage.cause) t.damage.cause = 'destroyed';
+    t.destroy(null, this.b);
+  }
+
+  /** A lent tank comes home: simulated here again, parked where its borrower left it. */
+  private reclaim(nid: string, st?: TankState): void {
+    const p = this.tanks.get(nid);
+    if (p && st) {
+      this.followTank(p, st, p.src ?? ''); // still lent here: a dead one stays alive for wreck()
+      if (!st[11] && p.e.alive) this.wreck(p.e);
+    }
+    this.lent.delete(nid);
+    if (!p) return;
+    this.tanks.delete(nid);
+    const t = p.e;
+    const g = p.tgt;
+    t.pos.set(g.x, g.y, g.z);
+    t.yaw = g.yaw;
+    t.pitch = g.pitch;
+    if (g.ty !== undefined) t.turretYaw = g.ty;
+    if (g.gp !== undefined) t.gunPitch = g.gp;
+    this.applyHand(t, p.h);
+    t.remote = false;
+    t.playerControlled = false;
+    t.hasAim = false; // no stale aim point turning the empty turret
+    t.occupant = null;
+    t.throttle = 0;
+    t.steer = 0;
+    t.mgTrigger = false;
+    t.drive.speed = 0;
+    t.drive.yawRate = 0;
+  }
+
+  /** Our player climbed into someone else's tank, but its owner says it is taken (his own player, or another borrower). */
+  private yieldTank(nid: string, p: Puppet<Tank>): void {
+    if (this.b.playerTank === p.e) {
+      p.e.drive.speed = 0;
+      this.b.tryExitVehicle();
+    }
+    p.e.remote = true; // never lent to us: nothing to hand back
+    this.giveBack(nid, p);
   }
 
   private ownVehicles(): VehState[] {
@@ -333,6 +514,14 @@ export class NetSync {
   // ------------------------------------------------------------------------------------------
   private receive(m: RoomMessage): void {
     this.heard.set(m.from, performance.now());
+    const ln = (m.d as { ln?: [string, string][] }).ln;
+    if (ln && (m.t === 'snap' || m.t === 'me')) {
+      // the owner lent a tank we climbed into to someone else first
+      for (const [nid, to] of ln) {
+        const p = this.tanks.get(nid);
+        if (p && to !== this.room.me && this.borrowed.has(nid) && ownerOf(nid) === m.from) this.yieldTank(nid, p);
+      }
+    }
     if (m.t === 'snap' && !this.host) {
       const s = m.d as Snap;
       this.applyMission(s.ms);
@@ -345,7 +534,7 @@ export class NetSync {
       if (s.pl) this.applyPlayer(s.pl);
       this.applyVehicles(m.from, s.veh);
       this.applyTanks(m.from, s.tk);
-      this.applyEvents(s.ev);
+      this.applyEvents(s.ev, m.from);
       this.scores = s.sc ?? {};
       this.applyBeacon(m.from, s.fb);
       const mine = this.scores[`p:${this.room.me}`];
@@ -356,7 +545,7 @@ export class NetSync {
       this.applyBeacon(m.from, d.fb);
       this.applyVehicles(m.from, d.veh);
       if (d.tk) this.applyTanks(m.from, d.tk);
-      this.applyEvents(d.ev);
+      this.applyEvents(d.ev, m.from);
       if (this.host && d.ev.died && d.pl) {
         const victim = this.soldiers.get(`p:${d.pl.id}`)?.e;
         const killer = this.entity(d.ev.died.by);
@@ -527,40 +716,67 @@ export class NetSync {
     }
   }
 
-  private applyTanks(owner: string, list: TankState[]): void {
+  private applyTanks(from: string, list: TankState[]): void {
     const seen = new Set<string>();
     for (const st of list) {
-      const [nid, id, f, x, y, z, yaw, pitch, roll, ty, gp, alive, manned = 0] = st;
+      const [nid, id, f, x, , z, yaw, , , , , , manned = 0] = st;
       seen.add(nid);
+      if (ownerOf(nid) === this.room.me) {
+        this.lendTank(from, st);
+        continue;
+      }
       let p = this.tanks.get(nid);
       if (!p) {
         const t = new Tank(findTank(id), f as Faction);
         t.remote = true;
         this.b.adoptTank(t, x, z, yaw);
         this.nids.set(t, nid);
-        p = { e: t, tgt: { x, y, z, yaw, pitch, vx: 0, vz: 0, t: this.now }, seen: this.now };
+        p = { e: t, tgt: { x, y: st[4], z, yaw, pitch: st[7], vx: 0, vz: 0, t: this.now, ty: st[9], gp: st[10] }, seen: this.now, src: from };
         this.tanks.set(nid, p);
       }
-      p.tgt = { x, y, z, yaw, pitch, vx: 0, vz: 0, t: this.now };
-      p.seen = this.now;
-      p.e.roll = roll;
-      p.e.turretYaw = ty;
-      p.e.gunPitch = gp;
-      if (!alive && p.e.alive) p.e.alive = false;
-      // a tank another player drives cannot be climbed into here (our own seat in a puppet stays ours)
-      if (this.b.playerTank !== p.e) p.e.playerControlled = !!manned;
+      if (this.borrowed.has(nid)) {
+        // ours to drive now, unless its owner's player got in first or it was knocked out there before our claim
+        // arrived (the owner lends neither): then out we get
+        if (from === ownerOf(nid) && (manned || !st[11])) this.yieldTank(nid, p);
+        else continue;
+      }
+      this.followTank(p, st, from);
     }
-    // only this sender's tanks can be gone (every player sends his own, the host its AI armour)
+    // only the tanks this sender simulates can be gone (every player sends his own, the host its AI armour); one
+    // someone else has borrowed is still there
     for (const [nid, p] of this.tanks) {
-      if (!nid.startsWith(`t:${owner}:`) || seen.has(nid)) continue;
-      if (this.b.playerTank === p.e) this.b.tryExitVehicle();
+      if (ownerOf(nid) !== from || seen.has(nid) || p.src !== from || this.lent.has(nid) || this.borrowed.has(nid)) continue;
+      if (this.b.playerTank === p.e) {
+        p.e.drive.speed = 0;
+        this.b.tryExitVehicle();
+      }
       this.b.removeTank(p.e);
       this.tanks.delete(nid);
     }
   }
 
-  private applyEvents(ev: Events): void {
+  /** A puppet tank follows the latest state from the machine simulating it. */
+  private followTank(p: Puppet<Tank>, st: TankState, from: string): void {
+    const [, , , x, y, z, yaw, pitch, roll, ty, gp, alive, manned = 0, h] = st;
+    const prev = p.tgt;
+    const gap = this.now - prev.t;
+    // speed over the last interval, to lead the puppet a little (as the other vehicles are)
+    const lead = gap > 0.05 && gap < 1 && p.src === from;
+    const vx = lead ? (x - prev.x) / gap : 0;
+    const vz = lead ? (z - prev.z) / gap : 0;
+    p.tgt = { x, y, z, yaw, pitch, vx: Math.abs(vx) < 25 ? vx : 0, vz: Math.abs(vz) < 25 ? vz : 0, t: this.now, ty, gp };
+    p.seen = this.now;
+    p.src = from;
+    if (h) p.h = h;
+    p.e.roll = roll;
+    if (!alive && p.e.alive && !this.lent.has(st[0])) p.e.alive = false;
+    // a tank another player drives cannot be climbed into here (our own seat in a puppet stays ours)
+    if (this.b.playerTank !== p.e) p.e.playerControlled = !!manned;
+  }
+
+  private applyEvents(ev: Events, from: string): void {
     const b = this.b;
+    for (const st of ev.rel ?? []) if (this.lent.get(st[0]) === from) this.reclaim(st[0], st);
     for (const [ox, oy, oz, vx, vy, vz, mid, tracer, src, kind] of ev.shots) {
       const source = this.entity(src);
       const origin = new Vector3(ox, oy, oz);
@@ -619,11 +835,17 @@ export class NetSync {
     }
     for (const p of this.tanks.values()) {
       const v = p.e, t = p.tgt;
-      v.pos.x += (t.x - v.pos.x) * k;
-      v.pos.z += (t.z - v.pos.z) * k;
+      if (!v.remote) continue; // a borrowed tank our player drives
+      const age = Math.min(0.25, this.now - t.t);
+      const px = t.x + t.vx * age, pz = t.z + t.vz * age;
+      if (Math.hypot(px - v.pos.x, pz - v.pos.z) > 15) v.pos.set(px, t.y, pz);
+      v.pos.x += (px - v.pos.x) * k;
+      v.pos.z += (pz - v.pos.z) * k;
       v.pos.y += (t.y - v.pos.y) * k;
       v.yaw += wrap(t.yaw - v.yaw) * k;
       v.pitch += (t.pitch - v.pitch) * k;
+      if (t.ty !== undefined) v.turretYaw += wrap(t.ty - v.turretYaw) * k;
+      if (t.gp !== undefined) v.gunPitch += (t.gp - v.gunPitch) * k;
     }
     // after the puppets have moved: the nameplates sit on them
     for (const f of this.friendTracks.values()) this.placeFriend(f, k);
@@ -656,9 +878,15 @@ export class NetSync {
       this.b.removeVehicle(vp.e);
       this.vehicles.delete(vid);
     }
+    // our tanks he had borrowed come home
+    for (const [nid, to] of [...this.lent]) if (to === id) this.reclaim(nid);
     for (const [tid, tp] of this.tanks) {
       if (!tid.startsWith(`t:${id}:`)) continue;
-      if (this.b.playerTank === tp.e) this.b.tryExitVehicle();
+      if (this.b.playerTank === tp.e) {
+        tp.e.drive.speed = 0;
+        this.b.tryExitVehicle();
+      }
+      this.borrowed.delete(tid);
       this.b.removeTank(tp.e);
       this.tanks.delete(tid);
     }

@@ -3,6 +3,7 @@
 import {
   BoxGeometry, BufferGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SkinnedMesh, Sphere, SphereGeometry, Vector3,
 } from 'three';
+import { antiTankIssue, isAntiTankGrenade } from '../sim/atGrenade';
 import { AMMO_PACK, CARRY, carriedKg, compatible, interchangeable, isSidearm, maxReserve, type Stack } from '../sim/items';
 import { audio, ShotKind } from '../core/audio';
 import { settings, SoldierLook } from '../core/settings';
@@ -280,6 +281,10 @@ export class Soldier implements Combatant {
   castShadows(on: boolean): void {
     if (on === this.shadows) return;
     this.shadows = on;
+    if (this.model instanceof RiggedSoldier) {
+      this.model.setShadows(on);
+      return;
+    }
     this.model.root.traverse((o) => {
       if ((o as Mesh).isMesh) o.castShadow = on;
     });
@@ -391,6 +396,12 @@ export class Soldier implements Combatant {
     const opts = crateOptions(faction, cls);
     this.grenadeId = opts.grenades[0];
     this.grenades = Math.min(2, opts.maxGrenades);
+    // Anti-tank riflemen carry one or two anti-tank bundles (geballte Ladung / wiązka granatów) in the grenade slot.
+    const at = antiTankIssue(faction, cls);
+    if (at) {
+      this.grenadeId = at.id;
+      this.grenades = at.count;
+    }
     this.binoculars = opts.binoculars;
     this.look = look ?? randomLook();
     if (cls === InfantryClass.Medic && !look) this.look.equipment.medBag = true;
@@ -516,11 +527,13 @@ export class Soldier implements Combatant {
 
   /**
    * Lobs the grenade at a point (AI): low-arc ballistic solution for the grenade's throw speed,
-   * corrected for the height difference; if out of reach it is thrown at 45 degrees.
+   * corrected for the height difference; if out of reach it is thrown at 45 degrees. An anti-tank
+   * bundle is only thrown when `atTank` says the target is a tank (it is wasted on infantry).
    */
-  throwGrenadeAt(ctx: BattleContext, target: Vector3): boolean {
+  throwGrenadeAt(ctx: BattleContext, target: Vector3, atTank = false): boolean {
     if (this.grenades <= 0 || this.grenadeCooldown > 0 || !this.alive || this.busy > 0 || this.inVehicle) return false;
     const spec = findGrenade(this.grenadeId);
+    if (isAntiTankGrenade(spec) && !atTank) return false;
     const eye = this.eye();
     const dx = target.x - eye.x, dz = target.z - eye.z;
     const d = Math.hypot(dx, dz);

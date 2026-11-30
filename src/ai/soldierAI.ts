@@ -3,10 +3,13 @@
 import { Vector3 } from 'three';
 import { clamp, DEG, pointSegmentDistance, wrapRad } from '../core/math';
 import { InfantryClass } from '../sim/infantry';
+import { cannotTake, isSidearm } from '../sim/items';
 import type { CoverPoint } from '../world/builder';
 import type { NavPoint } from '../world/nav';
 import type { Soldier, SoldierInput } from '../entities/soldier';
 import type { BattleContext, Combatant } from '../entities/types';
+import type { GroundItem } from '../entities/groundItem';
+import type { WeaponState } from '../entities/weapon';
 import type { Squad } from './squad';
 
 export interface AIOrder {
@@ -16,6 +19,38 @@ export interface AIOrder {
   radius: number;
   mode: 'attack' | 'defend';
 }
+
+/**
+ * What the battle offers a soldier short of ammunition: the fallen, the items lying about and the
+ * same take functions the player uses (Battle provides them; other contexts, such as tests, may not).
+ */
+interface ResupplyHost {
+  bodiesNear(p: Vector3, r: number): Soldier[];
+  readonly groundItems: GroundItem[];
+  takeFromBody(s: Soldier, body: Soldier, weapon: WeaponState | null): string | null;
+  pickUp(s: Soldier, g: GroundItem): string | null;
+  readonly netClient?: boolean;
+}
+
+function resupplyHost(ctx: BattleContext): ResupplyHost | null {
+  const h = ctx as unknown as Partial<ResupplyHost>;
+  if (typeof h.bodiesNear !== 'function' || typeof h.takeFromBody !== 'function' || typeof h.pickUp !== 'function' || !Array.isArray(h.groundItems)) return null;
+  return h.netClient ? null : (h as ResupplyHost);
+}
+
+/** A trip to a body or to an item on the ground for ammunition (or for a loaded weapon). */
+interface ResupplyTrip {
+  body: Soldier | null;
+  item: GroundItem | null;
+  /** Take this weapon from the body (his own is empty); null = ammunition only. */
+  weapon: WeaponState | null;
+  x: number;
+  z: number;
+  until: number;
+}
+
+/** How far a soldier will go for ammunition (metres). */
+const RESUPPLY_RANGE = 40;
 
 export class SoldierAI {
   readonly s: Soldier;
@@ -80,6 +115,16 @@ export class SoldierAI {
   /** Number of times he has been stuck (for tests and the debug overlay). */
   stuckEvents = 0;
   private vaultWait = 0;
+  // ---- ammunition from the fallen ----
+  /** Going to a body or a dropped item for ammunition; cleared once taken (or given up). */
+  resupply: ResupplyTrip | null = null;
+  private nextResupplyCheck = 1 + Math.random() * 2;
+  /** Bodies and items that could not be reached or held nothing after all: skipped for a while. */
+  private readonly resupplySkip = new Map<object, number>();
+  /** Number of times he has taken ammunition or a weapon on his own (for tests and the debug overlay). */
+  resupplies = 0;
+  /** Why the last trip ended without ammunition ('gone', 'late', 'blocked', 'under fire', 'refused'; for tests). */
+  resupplyEnd = '';
 
   constructor(s: Soldier, skill = 0.5) {
     this.s = s;
@@ -289,6 +334,7 @@ export class SoldierAI {
     const s = this.s;
     if (!s.alive) {
       this.releaseCover();
+      this.resupply = null;
       return;
     }
     this.now = ctx.time;
@@ -348,6 +394,7 @@ export class SoldierAI {
         }
       }
     }
+    this.planResupply(ctx);
     const attacker = this.order?.mode === 'attack';
     if (attacker && !this.targetVisible && !this.holdPosition) this.releaseCover();
     if (this.target && this.targetVisible) {
@@ -384,6 +431,191 @@ export class SoldierAI {
     } else {
       this.state.label = ctx.time < this.holdUntil ? 'hold (blocked)' : this.order?.mode ?? 'idle';
     }
+    if (this.resupply) this.state.label = this.resupply.weapon || this.resupply.item?.stack.kind === 'weapon' ? 'resupply (weapon)' : 'resupply';
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Ammunition from the fallen
+  // ------------------------------------------------------------------------------------------
+  /** Rounds he has left for a weapon (loaded and spare). */
+  private static rounds(w: WeaponState): number {
+    return w.ammo + w.reserve;
+  }
+
+  /** His long arm (the weapon that matters): the first weapon that is not a pistol, else the first. */
+  private mainWeapon(): WeaponState | undefined {
+    return this.s.weapons.find((w) => !isSidearm(w.spec)) ?? this.s.weapons[0];
+  }
+
+  /** Point an enemy is (or was lately) shooting from, or null when no threat is known. */
+  private threatPoint(ctx: BattleContext): Vector3 | null {
+    if (this.target && this.target.alive && (this.targetVisible || ctx.time - this.lastSeenTime < 12)) {
+      return this.targetVisible ? this.target.center : this.lastSeen;
+    }
+    return this.suppressAt;
+  }
+
+  /**
+   * Seen from the enemy: is a man crouching at (x, z) exposed? A body behind a wall, a house or a
+   * fold in the ground is not. Also checks the halfway point of the way there (open ground).
+   */
+  private exposedAt(ctx: BattleContext, threat: Vector3, x: number, z: number): { at: boolean; way: boolean } {
+    const col = ctx.world.col;
+    const eye = threat.clone().setY(Math.max(threat.y, col.heightAt(threat.x, threat.z) + 1.2));
+    const at = new Vector3(x, col.heightAt(x, z) + 0.8, z);
+    const mx = (x + this.s.pos.x) / 2, mz = (z + this.s.pos.z) / 2;
+    const mid = new Vector3(mx, col.heightAt(mx, mz) + 1.0, mz);
+    return { at: col.lineOfSight(eye, at), way: col.lineOfSight(eye, mid) };
+  }
+
+  /**
+   * Low on ammunition (or out of it): picks the nearest body or dropped item within ~40 m that has
+   * rounds for his weapons, or a loaded weapon when his own is empty. Under fire he only goes to one
+   * the enemy cannot see (behind cover) and not across open ground; while he can still shoot back and
+   * an enemy is in sight he keeps fighting unless the ammunition lies a few steps away in cover.
+   */
+  private planResupply(ctx: BattleContext): void {
+    const s = this.s;
+    if (this.resupply) {
+      const r = this.resupply;
+      const gone = r.body
+        ? r.body.stripped || (r.weapon ? !r.body.weapons.includes(r.weapon) : s.ammoFrom(r.body, false).rounds <= 0)
+        : !r.item || r.item.taken || r.item.stack.count <= 0;
+      // caught in the open by heavy fire with rounds still in the rifle: back to fighting
+      const hot = s.injury.suppression > 0.8 && SoldierAI.rounds(s.weapon) > 0;
+      const why = gone ? 'gone' : ctx.time > r.until ? 'late' : this.stuckLevel >= 3 ? 'blocked' : hot ? 'under fire' : '';
+      if (why) {
+        this.resupplyEnd = why;
+        this.endResupply(ctx, !gone);
+      }
+      return;
+    }
+    // the weapon in hand is dry: draw the other one if it has rounds (a pistol beats an empty rifle)
+    if (SoldierAI.rounds(s.weapon) <= 0 && !s.weapon.reloading && s.busy <= 0) {
+      const i = s.weapons.findIndex((w) => SoldierAI.rounds(w) > 0);
+      if (i >= 0) s.switchWeapon(i);
+    }
+    if (ctx.time < this.nextResupplyCheck) return;
+    this.nextResupplyCheck = ctx.time + 2 + Math.random() * 1.5;
+    if (s.inVehicle || s.remote || s.busy > 0 || this.healTarget || (this.scatter && ctx.time < this.scatter.until)) return;
+    const host = resupplyHost(ctx);
+    const main = this.mainWeapon();
+    if (!host || !main || main.spec.reserve <= 0) return;
+    const empty = SoldierAI.rounds(main) <= 0;
+    // low: under a third of the spare rounds he set out with
+    const low = empty || main.reserve < main.spec.reserve * 0.34;
+    if (!low) return;
+    const supp = s.injury.suppression;
+    const threat = this.threatPoint(ctx);
+    const canFight = this.targetVisible && SoldierAI.rounds(s.weapon) > 0;
+    // pinned down hard and still able to shoot: stay put
+    if (supp > 0.7 && !empty) return;
+    for (const [k, t] of this.resupplySkip) if (t < ctx.time) this.resupplySkip.delete(k);
+
+    type Cand = { body: Soldier | null; item: GroundItem | null; weapon: WeaponState | null; x: number; z: number; d: number };
+    const cands: Cand[] = [];
+    for (const b of host.bodiesNear(s.pos, RESUPPLY_RANGE)) {
+      if (b === s || this.resupplySkip.has(b)) continue;
+      const d = Math.hypot(b.pos.x - s.pos.x, b.pos.z - s.pos.z);
+      if (s.ammoFrom(b, false).rounds > 0) cands.push({ body: b, item: null, weapon: null, x: b.pos.x, z: b.pos.z, d });
+      else if (empty) {
+        // his rifle is dry and nothing on the body fits it: the fallen man's loaded weapon instead
+        const w = b.lootWeapons().find((lw) => !isSidearm(lw.spec) && lw.spec.reserve > 0 && SoldierAI.rounds(lw) > 0 && !cannotTake(s, { kind: 'weapon', id: lw.spec.id, count: 1, full: 0 }));
+        if (w) {
+          const p = w === b.droppedWeapon ? b.droppedWeaponPos() : b.pos;
+          cands.push({ body: b, item: null, weapon: w, x: p.x, z: p.z, d: d + 3 });
+        }
+      }
+    }
+    for (const g of host.groundItems) {
+      if (g.taken || this.resupplySkip.has(g)) continue;
+      if (Math.abs(g.pos.x - s.pos.x) > RESUPPLY_RANGE || Math.abs(g.pos.z - s.pos.z) > RESUPPLY_RANGE) continue;
+      if (g.stack.kind !== 'ammo' && !(empty && g.stack.kind === 'weapon')) continue;
+      if (cannotTake(s, g.stack)) continue;
+      const d = Math.hypot(g.pos.x - s.pos.x, g.pos.z - s.pos.z);
+      if (d > RESUPPLY_RANGE) continue;
+      cands.push({ body: null, item: g, weapon: null, x: g.pos.x, z: g.pos.z, d: g.stack.kind === 'weapon' ? d + 5 : d });
+    }
+    if (!cands.length) return;
+    cands.sort((a, b) => a.d - b.d);
+    let best: Cand | null = null;
+    let bestScore = Infinity;
+    for (const c of cands.slice(0, 6)) {
+      // with rounds still in the rifle and the enemy in sight: only a few steps away
+      if (canFight && !empty && c.d > 8) continue;
+      let score = c.d;
+      if (threat) {
+        const e = this.exposedAt(ctx, threat, c.x, c.z);
+        // the enemy can see the body: only when out of ammunition, close by and not under fire
+        if (e.at && !(empty && supp < 0.3 && c.d < 15)) continue;
+        // across open ground in sight of the enemy: not while rounds are flying
+        if (e.way && c.d > 6 && supp > 0.3) continue;
+        score += (e.at ? 25 : 0) + (e.way ? 10 : 0);
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+    if (!best) return;
+    const nav = ctx.world.nav;
+    if (nav && best.d > 2 && !nav.findPath({ x: s.pos.x, z: s.pos.z }, { x: best.x, z: best.z }, 6000)) {
+      this.resupplySkip.set(best.body ?? best.item!, ctx.time + 30);
+      return;
+    }
+    this.resupply = { body: best.body, item: best.item, weapon: best.weapon, x: best.x, z: best.z, until: ctx.time + 8 + best.d / 2 };
+    this.path = [];
+    this.repath = 0;
+  }
+
+  /** Ends the trip; one that failed (not reached in time, blocked) skips that body for a while. */
+  private endResupply(ctx: BattleContext, failed: boolean): void {
+    const r = this.resupply;
+    if (!r) return;
+    if (failed) this.resupplySkip.set(r.body ?? r.item!, ctx.time + 40);
+    this.resupply = null;
+    this.path = [];
+    this.repath = 0;
+    this.nextResupplyCheck = ctx.time + 1.5 + Math.random();
+  }
+
+  /** At the body or item: takes the ammunition (or the weapon) with the same functions the player uses. */
+  private takeResupply(ctx: BattleContext): void {
+    const s = this.s;
+    const r = this.resupply!;
+    const host = resupplyHost(ctx);
+    if (!host) return this.endResupply(ctx, true);
+    if (s.busy > 0) return;
+    let ok = false;
+    if (r.body) {
+      ok = host.takeFromBody(s, r.body, r.weapon) === null;
+      // a fresh weapon: the spare rounds on the body that fit it as well
+      if (ok && r.weapon && s.ammoFrom(r.body, false).rounds > 0) {
+        s.ammoFrom(r.body, true);
+        s.busy = Math.max(s.busy, 1.2);
+        s.busyLabel = 'Taking ammunition';
+      }
+    } else if (r.item) {
+      // packets one at a time until the pouches are full or none are left
+      for (let i = 0; i < 8 && !r.item.taken && !cannotTake(s, r.item.stack); i++) {
+        if (host.pickUp(s, r.item) !== null) break;
+        ok = true;
+        if (r.item.stack.kind === 'weapon') break;
+      }
+      if (ok) {
+        s.busy = Math.max(s.busy, 1.4);
+        s.busyLabel = 'Taking ammunition';
+      }
+    }
+    if (ok) {
+      this.resupplies++;
+      // back to the long arm if it has rounds again (else whatever has)
+      const main = this.mainWeapon();
+      const i = main && SoldierAI.rounds(main) > 0 ? s.weapons.indexOf(main) : s.weapons.findIndex((w) => SoldierAI.rounds(w) > 0);
+      if (i >= 0 && i !== s.weaponIndex) s.switchWeapon(i);
+    }
+    if (!ok) this.resupplyEnd = 'refused';
+    this.endResupply(ctx, !ok);
   }
 
   private act(dt: number, ctx: BattleContext): void {
@@ -396,6 +628,10 @@ export class SoldierAI {
     // ---- choose where to stand ----
     if (this.scatter && ctx.time < this.scatter.until) {
       moveTo = { x: this.scatter.x, z: this.scatter.z };
+    } else if (this.resupply) {
+      const r = this.resupply;
+      if (Math.hypot(r.x - s.pos.x, r.z - s.pos.z) < 1.6) this.takeResupply(ctx);
+      else moveTo = { x: r.x, z: r.z };
     } else if (this.healTarget && !engaging) {
       moveTo = { x: this.healTarget.pos.x, z: this.healTarget.pos.z };
       if (this.healTarget.pos.distanceTo(s.pos) < 2) {
@@ -444,7 +680,7 @@ export class SoldierAI {
         moveTo = ctx.world.nav?.nearestFree(moveTo.x, moveTo.z, 4) ?? moveTo;
       }
     }
-    if (moveTo && ctx.time < this.holdUntil && !(this.scatter && ctx.time < this.scatter.until)) {
+    if (moveTo && ctx.time < this.holdUntil && !(this.scatter && ctx.time < this.scatter.until) && !this.resupply) {
       // gave up on reaching it for now: fight from here
       moveTo = null;
     } else if (this.holdUntil > 0 && ctx.time >= this.holdUntil) {

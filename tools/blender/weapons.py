@@ -909,7 +909,163 @@ def pzb38():
     finish('pzb38', grip, metal, None, points, bake, steel, size=1024, extra=[('sights', sights, sight_steel()), ('rubber', rubber, rub)])
 
 
+# ------------------------------------------------------------------------------------------------
+# Anti-tank grenade bundles (1939): the German geballte Ladung and the Polish wiazka granatow.
+# Built along +X like the weapons (handle towards -X, heads towards +X), real sizes in metres.
+# ------------------------------------------------------------------------------------------------
+def wire_band(name, centers, r, x, tube=0.0016, arc_steps=6, segs=8):
+    """A tight wire loop around a ring of round bodies (circles of radius r at the (y, z) centres,
+    counter-clockwise), at station x: arcs over each body, straight runs across the gaps."""
+    pts = []
+    n = len(centers)
+    for i in range(n):
+        cy, cz = centers[i]
+        py, pz = centers[i - 1]
+        ny, nz = centers[(i + 1) % n]
+        # outward normals of the incoming and outgoing straight runs
+        a0 = math.atan2(cz - pz, cy - py) - math.pi / 2
+        a1 = math.atan2(nz - cz, ny - cy) - math.pi / 2
+        while a1 < a0:
+            a1 += 2 * math.pi
+        for k in range(arc_steps + 1):
+            a = a0 + (a1 - a0) * k / arc_steps
+            pts.append(Vector((x, cy + (r + tube) * math.cos(a), cz + (r + tube) * math.sin(a))))
+    import bmesh
+    bm = bmesh.new()
+    rings = []
+    m = len(pts)
+    for i, p in enumerate(pts):
+        t = (pts[(i + 1) % m] - pts[i - 1]).normalized()
+        u = Vector((1, 0, 0))
+        v = t.cross(u).normalized()
+        ring = [bm.verts.new(p + (u * math.cos(2 * math.pi * k / segs) + v * math.sin(2 * math.pi * k / segs)) * tube) for k in range(segs)]
+        rings.append(ring)
+    for i in range(m):
+        r0, r1 = rings[i], rings[(i + 1) % m]
+        for k in range(segs):
+            j = (k + 1) % segs
+            bm.faces.new((r0[k], r0[j], r1[j], r1[k]))
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-7)
+    me = bpy.data.meshes.new(name)
+    bm.normal_update()
+    bm.to_mesh(me)
+    bm.free()
+    return W.new_obj(name, me)
+
+
+def finish_charge(name, groups, points, size=512):
+    """Join each material group, bake it and export (small thrown item: no LOD)."""
+    objs = []
+    for label, parts, mat in groups:
+        ob = W.join(label, parts)
+        W.shade_smooth(ob, 40)
+        W.assign(ob, mat)
+        W.unwrap(ob)
+        W.bake_material(ob, size=size, name=f'{name}_{label}')
+        objs.append(ob)
+    empties = [W.empty(k, v) for k, v in points.items()]
+    os.makedirs(OUT, exist_ok=True)
+    W.export_glb(os.path.join(OUT, f'{name}.glb'), objs + empties)
+    print('EXPORTED', name, sum(len(o.data.polygons) for o in objs), 'faces')
+
+
+def stg24_head(name, y, z, socket=True):
+    """Stielhandgranate 24 head: sheet-steel can 70 mm across and 76 mm long, filled with about 170 g of
+    TNT; the threaded socket for the handle (and detonator) at its base."""
+    can = W.lathe(name, [(0, 0), (0, 0.0300), (0.003, 0.0345), (0.006, 0.0350), (0.0705, 0.0350), (0.0735, 0.0340),
+                         (0.0760, 0.0300), (0.0760, 0)], segs=28)
+    can.location = (0, y, z)
+    parts = [can]
+    # rolled seam bead round the can and the filling plug on top
+    parts.append(W.lathe(f'{name}_seam', [(0.0095, 0), (0.0095, 0.0357), (0.0125, 0.0357), (0.0125, 0)], segs=28))
+    parts[-1].location = (0, y, z)
+    parts.append(W.cyl(f'{name}_plug', 0.0085, 0.0025, (0.0768, y, z), segs=16))
+    steel = []
+    if socket:
+        steel.append(W.cyl(f'{name}_socket', 0.0130, 0.0110, (-0.0050, y, z), segs=18))
+    return parts, steel
+
+
+def geballte_ladung():
+    """Geballte Ladung: six Stg 24 heads (handles unscrewed) wired round a complete stick grenade.
+    About 3 kg with some 1.2 kg of TNT; thrown short onto the engine deck or under a track."""
+    W.reset()
+    paint, steel, wood = [], [], []
+    p, s = stg24_head('head_c', 0, 0, socket=False)
+    paint += p
+    steel += s
+    R = 0.0710
+    centers = []
+    for i in range(6):
+        a = math.radians(60 * i + 30)
+        y, z = R * math.cos(a), R * math.sin(a)
+        centers.append((y, z))
+        p, s = stg24_head(f'head{i}', y, z)
+        paint += p
+        steel += s
+    # Handle of the central grenade: beech, 32 mm across, the steel collar at the head and the screw
+    # cap over the pull cord at the far end.
+    wood.append(W.lathe('handle', [(-0.268, 0), (-0.268, 0.0148), (-0.010, 0.0152), (-0.010, 0)], segs=20))
+    steel.append(W.lathe('collar', [(-0.020, 0), (-0.020, 0.0165), (-0.004, 0.0172), (0.000, 0.0150), (0.000, 0)], segs=20))
+    steel.append(W.lathe('cap', [(-0.291, 0), (-0.291, 0.0150), (-0.288, 0.0168), (-0.268, 0.0168), (-0.266, 0.0150), (-0.266, 0)], segs=20))
+    # Belt hook (Koppelhaken) on the side of one outer head
+    steel.append(W.box('hook', (0.050, 0.004, 0.010), (0.038, centers[0][0] * 1.52, centers[0][1] * 1.52), bevel=0.001,
+                       rot=(math.radians(30), 0, 0)))
+    # Two bands of binding wire round the bundle
+    steel.append(wire_band('wire_a', centers, 0.0350, 0.018))
+    steel.append(wire_band('wire_b', centers, 0.0350, 0.058))
+    feldgrau = W.paint_material('feldgrau', (0.040, 0.047, 0.036), rough=0.6, dirt=0.3)
+    beech = W.wood_material('beech', base=(0.42, 0.29, 0.16), dark=(0.24, 0.15, 0.07), finish=0.6)
+    metal = W.steel_material('steel', color=(0.06, 0.062, 0.065), rough=0.45, wear=0.4)
+    points = {'grip': (-0.200, 0, 0), 'center': (0.0, 0, 0)}
+    finish_charge('geballte_ladung', [('paint', paint, feldgrau), ('wood', wood, beech), ('metal', steel, metal)], points)
+
+
+def wz33_body(name, x0, y, z):
+    """Granat obronny wz. 33: cast-iron egg about 55 mm across and 88 mm tall."""
+    prof = [(0, 0), (0.003, 0.012), (0.010, 0.021), (0.022, 0.0265), (0.040, 0.0275), (0.058, 0.0262), (0.071, 0.0215),
+            (0.080, 0.0150), (0.086, 0.0105), (0.088, 0.0100), (0.088, 0)]
+    ob = W.lathe(name, prof, segs=24)
+    ob.location = (x0, y, z)
+    seam = W.lathe(f'{name}_seam', [(0.039, 0), (0.039, 0.0281), (0.042, 0.0281), (0.042, 0)], segs=24)
+    seam.location = (x0, y, z)
+    return [ob, seam]
+
+
+def wiazka_wz33():
+    """Polish wiazka granatow: four wz. 33 bodies with their fuse wells plugged, wired round a fifth
+    complete grenade whose fuse fires the bundle. About 3 kg; the pioneers' answer to a tank in 1939."""
+    W.reset()
+    paint, steel = [], []
+    xc = 0.016  # the central grenade stands proud so its fuse is clear of the others
+    paint += wz33_body('body_c', xc, 0, 0)
+    R = 0.0560
+    centers = []
+    for i in range(4):
+        a = math.radians(90 * i + 45)
+        y, z = R * math.cos(a), R * math.sin(a)
+        centers.append((y, z))
+        paint += wz33_body(f'body{i}', 0, y, z)
+        steel.append(W.cyl(f'plug{i}', 0.0090, 0.0050, (0.0905, y, z), segs=16))
+    # Fuse of the central grenade: threaded neck, fuse body, striker housing, the lever (spoon) running
+    # down the side and the safety pin with its ring.
+    top = xc + 0.088
+    steel.append(W.cyl('fuse_neck', 0.0110, 0.0060, (top + 0.003, 0, 0), segs=18))
+    steel.append(W.lathe('fuse', [(top + 0.006, 0), (top + 0.006, 0.0095), (top + 0.028, 0.0090), (top + 0.031, 0.0060), (top + 0.031, 0)], segs=18))
+    steel.append(W.box('lever_top', (0.006, 0.014, 0.003), (top + 0.031, 0, 0.012), bevel=0.0006))
+    steel.append(W.box('lever', (0.052, 0.012, 0.0025), (top - 0.014, 0, 0.0185), bevel=0.0006, rot=(0, math.radians(14), 0)))
+    steel.append(W.cyl('pin', 0.0012, 0.030, (top + 0.020, 0, 0), axis='Y', segs=8))
+    steel.append(W.torus_arc('ring', 0.012, 0.0013, 0, 2 * math.pi, (top + 0.020, 0.027, 0), rot=(0, 0, 0), segs=20, tube=6))
+    steel.append(wire_band('wire_a', centers, 0.0270, 0.026))
+    steel.append(wire_band('wire_b', centers, 0.0270, 0.060))
+    olive = W.paint_material('olive', (0.048, 0.054, 0.024), rough=0.62, dirt=0.35)
+    metal = W.steel_material('steel', color=(0.07, 0.07, 0.07), rough=0.45, wear=0.4)
+    points = {'grip': (0.045, 0, 0), 'center': (0.045, 0, 0)}
+    finish_charge('wiazka_wz33', [('paint', paint, olive), ('metal', steel, metal)], points)
+
+
 BUILD = {
+    'geballte_ladung': geballte_ladung, 'wiazka_wz33': wiazka_wz33,
     'kb_ppanc_wz35': ur, 'pzb38': pzb38,
     'kar98k': lambda: mauser('kar98k'), 'kbk_wz29': lambda: mauser('kbk_wz29', polish=True), 'mp38': mp38, 'vis_wz35': vis,
     'gew98': lambda: mauser('gew98', long=True), 'kb_wz98a': lambda: mauser('kb_wz98a', polish=True, long=True),

@@ -12,7 +12,7 @@ import type { TerrainDef } from '../sim/terrain';
 import type { CoverPoint } from './builder';
 import { CollisionWorld } from './collision';
 import { NavGrid } from './nav';
-import { InstancedBuildings } from './lod';
+import { InstancedBuildings, SHADOW_LAYER } from './lod';
 import { buildRoads } from './roads';
 import { TerrainRenderer, Water, WeightField } from './terrainRenderer';
 import { Grass, TreeData, Vegetation } from './vegetation';
@@ -152,6 +152,8 @@ export class World {
     this.sun = new DirectionalLight(atmosphere.sunColor, atmosphere.sunIntensity);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.05;
+    // the map's buildings cast their shadows through shadow-only tiles (builder.ts), seen only by the sun
+    this.sun.shadow.camera.layers.enable(SHADOW_LAYER);
     this.scene.add(this.sun, this.sun.target);
     this.applyQuality();
     const dull = this.weather === 'overcast' || this.weather === 'rain';

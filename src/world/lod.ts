@@ -10,6 +10,9 @@
 // Collision, cover and doorways always come from the authored model.
 import { InstancedMesh, Matrix4, MeshStandardMaterial, Object3D, Vector3 } from 'three';
 
+/** Layer of shadow-only meshes (map shadow tiles, soldiers' shadow stand-ins): the sun's shadow camera renders it, the view camera does not. */
+export const SHADOW_LAYER = 1;
+
 /** Distance from the camera (m) inside which the authored model is shown. */
 export const LOD_RADIUS = 160;
 

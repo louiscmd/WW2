@@ -6,6 +6,7 @@ import { Faction } from '../sim/ballistics';
 import { mat } from '../world/assets';
 import type { CollisionWorld } from '../world/collision';
 import { crateStock, restockOne, type Stack } from '../sim/items';
+import { mergeByMaterial } from '../world/mergeParts';
 
 const LEN = 1.25, WID = 0.55, HGT = 0.5;
 
@@ -100,10 +101,25 @@ export class SupplyCrate {
     ammo.position.set(LEN / 2 + 0.4, 0, 0.12);
     ammo.rotation.y = 0.3;
     this.root.add(ammo);
+    // The fixed parts and the lid's parts each drawn as one mesh per material (7 draw calls instead of 17).
+    this.mergeParts(this.root.children.filter((c) => c !== this.lid), this.root);
+    this.mergeParts([...this.lid.children], this.lid);
     this.root.position.copy(pos);
     this.root.rotation.y = yaw;
     this.center = pos.clone().setY(pos.y + 0.4);
     col.addBox(pos.x, pos.y + HGT / 2, pos.z, LEN / 2, HGT / 2, WID / 2, yaw, 'wood');
+  }
+
+  private mergeParts(parts: Object3D[], frame: Object3D): void {
+    const merged = mergeByMaterial(parts, frame);
+    if (!merged) return;
+    for (const p of parts) frame.remove(p);
+    for (const { geometry, material } of merged) {
+      const m = new Mesh(geometry, material);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      frame.add(m);
+    }
   }
 
   update(dt: number): void {

@@ -38,6 +38,8 @@ const PER_VEHICLE = 18;
 /** Marks are not made this far from the camera (nobody sees them, and they would push out near ones). */
 const WORLD_RANGE = 320;
 const ATTACH_RANGE = 160;
+/** A mark narrower than this many metres per metre of distance (under ~1 pixel at 1080p) is not drawn. */
+const MARK_PIXEL = 0.0012;
 /**
  * Building collision boxes can sit a few centimetres inside the drawn facade (cladding, render, mouldings),
  * so a mark placed on the box face can lie a few centimetres behind the visible surface. Marks on structures are
@@ -437,6 +439,7 @@ export class Decals {
   private readonly castList: Mesh[] = [];
   private readonly tracked = new Map<BleedingBody, Tracked>();
   private sweep = 0;
+  private cullT = 0;
   private time = 0;
   /** For checks: marks made since the start. */
   made = 0;
@@ -738,7 +741,9 @@ export class Decals {
     // world normal of the (skinned) face
     _n.copy(hit.face!.normal).transformDirection(obj.matrixWorld);
     if (_n.dot(dir) > 0) _n.negate();
-    let parent: Object3D = obj.parent ?? obj;
+    // a merged stand-in (a vehicle's parts in one mesh per material) names the object its marks belong to,
+    // so they stay in place when the separate parts are shown instead
+    let parent: Object3D = (obj.parent?.userData.markRoot as Object3D | undefined) ?? obj.parent ?? obj;
     const sm = obj as SkinnedMesh;
     if (sm.isSkinnedMesh && sm.skeleton) {
       const si = sm.geometry.getAttribute('skinIndex'), sw = sm.geometry.getAttribute('skinWeight');
@@ -769,6 +774,8 @@ export class Decals {
       m.frustumCulled = true;
     }
     m.geometry = this.cellGeo[cell];
+    m.userData.size = size;
+    m.visible = true;
     _a.copy(hit.point).addScaledVector(_n, 0.003);
     m.position.copy(_a);
     _q.setFromUnitVectors(Z, _n);
@@ -891,6 +898,17 @@ export class Decals {
       if (g.t >= g.dur) this.grows.splice(i, 1);
     }
     this.flush();
+    // marks on bodies and vehicles smaller than about a pixel are not drawn (each one is a draw call)
+    this.cullT -= dt;
+    if (this.cullT <= 0) {
+      this.cullT = 0.25;
+      const L = audio.listenerPos;
+      const placed = L.x !== 0 || L.y !== 0 || L.z !== 0;
+      for (const m of this.attached) {
+        m.getWorldPosition(_a);
+        m.visible = !placed || _a.distanceTo(L) * MARK_PIXEL < ((m.userData.size as number | undefined) ?? 1);
+      }
+    }
     // return marks whose body or vehicle has been taken out of the scene
     this.sweep -= dt;
     if (this.sweep <= 0) {

@@ -2,11 +2,12 @@
 // momentum they had, tumble, bounce on the terrain, slide to rest and may keep burning.
 // Also building rubble (RubbleSystem): roof tiles, bricks, plaster and boards knocked off houses by blasts.
 import {
-  BoxGeometry, BufferGeometry, Color, DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, Matrix4, MeshStandardMaterial,
+  BoxGeometry, BufferGeometry, Color, DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial,
   Object3D, Quaternion, Scene, Vector3,
 } from 'three';
 import type { Effects } from './effects';
 import type { CollisionWorld } from '../world/collision';
+import { mergeByMaterial } from '../world/mergeParts';
 
 interface Piece {
   obj: Object3D;
@@ -55,6 +56,26 @@ export class DebrisSystem {
     if (burning) this.effects.burn(() => (p.life < 90 ? p.obj.position : null), 90, 'fire', Math.max(0.6, radius * 0.4));
   }
 
+  /**
+   * The piece has come to rest: its parts (a wing is a few dozen boxes) are merged into one mesh per
+   * material, so a field of wreckage costs a few draw calls per piece instead of one per part.
+   */
+  private settle(p: Piece): void {
+    p.resting = true;
+    const o = p.obj;
+    if ((o as Mesh).isMesh || o.children.length < 2) return;
+    const parts = [...o.children];
+    const merged = mergeByMaterial(parts, o);
+    if (!merged) return;
+    for (const c of parts) o.remove(c);
+    for (const { geometry, material } of merged) {
+      const m = new Mesh(geometry, material);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      o.add(m);
+    }
+  }
+
   update(dt: number): void {
     this.rubble.update(dt);
     for (let i = this.pieces.length - 1; i >= 0; i--) {
@@ -84,7 +105,7 @@ export class DebrisSystem {
           if (impact > 3) this.effects.splash(p.obj.position, Math.min(3, impact / 8));
           p.vel.multiplyScalar(0.3);
           p.vel.y = -0.4; // sinks
-          if (p.life > 20) p.resting = true;
+          if (p.life > 20) this.settle(p);
           continue;
         }
         if (impact > 4) {
@@ -96,7 +117,7 @@ export class DebrisSystem {
         p.vel.z *= 0.6;
         p.spin.multiplyScalar(0.5);
         if (p.vel.lengthSq() < 0.5) {
-          p.resting = true;
+          this.settle(p);
           p.vel.set(0, 0, 0);
         }
       }

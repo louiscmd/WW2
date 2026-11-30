@@ -7,7 +7,7 @@
 // - Country: uniform, legwear, leather, helmet and kit meshes are chosen and tinted per soldier.
 import {
   AnimationAction, AnimationClip, AnimationMixer, Bone, BufferGeometry, Group, LoopOnce, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
-  Skeleton, SkinnedMesh, Vector3,
+  Skeleton, SkinnedMesh, Sphere, Vector3,
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { clamp } from '../core/math';
@@ -15,6 +15,7 @@ import type { SoldierLook } from '../core/settings';
 import { Faction } from '../sim/ballistics';
 import { FACES, HEADGEAR, pickIndex, UNIFORMS } from '../sim/uniforms';
 import { PALETTE } from '../world/assets';
+import { SHADOW_LAYER } from '../world/lod';
 import type { CollisionWorld } from '../world/collision';
 import { soldierAsset, weaponModel, WeaponModel } from '../world/models';
 import { DeathHit, Ragdoll } from './ragdoll';
@@ -323,8 +324,66 @@ export class RiggedSoldier {
       else if (n.startsWith('helmet_wz31')) m.visible = pl && hg.kind === 'helmetPL';
       else if (n.startsWith('cap_de')) m.visible = !pl && hg.kind === 'capDE';
       else if (n.startsWith('cap_pl')) m.visible = pl && hg.kind === 'capPL';
+      // straps, badges and the canteen: sub-pixel beyond the far detail distance
+      const part = /^(helmet|cap|breadbag).*_(\d+)$/.exec(n);
+      if (m.visible && part && Number(part[2]) > 1) this.accessories.push(m);
+      // the figure's shadow: the far body and the larger kit (see setShadows)
+      if (n.startsWith(`lod2_${nat}`) || (m.visible && ((part && Number(part[2]) === 1) || n === 'pack'))) this.shadowCasters.add(m);
+    });
+    // A living figure is culled with a sphere round its middle (2.2 m: any pose, prone included) instead of
+    // being drawn behind the camera too; the skinned geometry's own bounds do not follow the bones. The
+    // ragdoll turns culling off (the body can slide away from the root) until the body is frozen.
+    this.root.updateMatrixWorld(true);
+    const mid = this.root.localToWorld(new Vector3(0, 0.9, 0));
+    const scale = new Vector3();
+    inner.traverse((o) => {
+      const sm = o as SkinnedMesh;
+      if (this.fp || !sm.isSkinnedMesh) return;
+      sm.getWorldScale(scale);
+      sm.boundingSphere = new Sphere(sm.worldToLocal(mid.clone()), 2.2 / Math.max(1e-3, Math.min(scale.x, scale.y, scale.z)));
+      sm.frustumCulled = true;
+      this.culled.push(sm);
     });
   }
+
+  /** Meshes that cast the figure's shadow once setShadows is used (with the weapon). */
+  private readonly shadowCasters = new Set<Mesh>();
+  /** setShadows has been called: the far body stands in for the figure in the shadow map. */
+  private proxied = false;
+  private shadowOn = true;
+
+  /**
+   * Shadows on or off. The shadow is cast by the far body (lod2, 2 400 triangles in one draw call) with the
+   * helmet, pack and weapon, whatever level is shown: the same silhouette on the ground as the full figure's
+   * (40 000 triangles in 19 calls). Below level 2 the far body is drawn only into the shadow map (SHADOW_LAYER).
+   */
+  setShadows(on: boolean): void {
+    if (this.fp) return;
+    this.proxied = true;
+    this.shadowOn = on;
+    const gun = new Set<Object3D>();
+    this.gun.traverse((o) => gun.add(o));
+    this.root.traverse((o) => {
+      const m = o as Mesh;
+      if (m.isMesh) m.castShadow = on && (this.shadowCasters.has(m) || gun.has(m));
+    });
+    this.placeProxy();
+  }
+
+  private placeProxy(): void {
+    if (!this.proxied) return;
+    const far = this.level >= 2;
+    for (const m of this.detail[2]) {
+      m.visible = far || this.shadowOn;
+      if (far) m.layers.set(0);
+      else m.layers.set(SHADOW_LAYER);
+    }
+  }
+
+  /** Small kit parts hidden at the farthest level of detail. */
+  private readonly accessories: Mesh[] = [];
+  /** Skinned meshes culled by their sphere while the man is alive. */
+  private readonly culled: SkinnedMesh[] = [];
 
   /** Meshes of each level of detail: 0 full (body and the nation's uniform and kit), 1 and 2 simplified. */
   private readonly detail: Mesh[][] = [[], [], []];
@@ -334,8 +393,19 @@ export class RiggedSoldier {
   setDetail(level: number): void {
     if (this.fp || level === this.level || !this.detail[1].length) return;
     this.level = level;
+    const body = Math.min(level, 2);
     this.detail.forEach((list, i) => {
-      for (const m of list) m.visible = i === level;
+      for (const m of list) m.visible = i === body;
+    });
+    // level 3 (far): level 2 without the small kit parts and the weapon's sights
+    for (const m of this.accessories) m.visible = level < 3;
+    this.showSights();
+    this.placeProxy();
+  }
+
+  private showSights(): void {
+    this.weapon?.low.traverse((o) => {
+      if ((o as Mesh).isMesh && o.name.startsWith('sights')) o.visible = this.level < 3;
     });
   }
 
@@ -364,6 +434,7 @@ export class RiggedSoldier {
     if (this.weapon) this.gun.remove(this.weapon.low);
     this.weapon = weaponModel(id);
     if (this.weapon) this.gun.add(this.weapon.low);
+    this.showSights();
   }
 
   /** Standing at ease with the weapon at the low ready (menus). */
@@ -378,6 +449,7 @@ export class RiggedSoldier {
   startRagdoll(hit: DeathHit, vel: Vector3, col: CollisionWorld): void {
     if (this.ragdoll || this.fp) return;
     this.dead = true;
+    for (const sm of this.culled) sm.frustumCulled = false;
     this.root.updateMatrixWorld(true);
     this.saved = Object.values(this.bones).map((b) => ({ b, p: b.position.clone(), q: b.quaternion.clone() }));
     const wm = this.weapon;

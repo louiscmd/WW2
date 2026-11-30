@@ -8,6 +8,7 @@
 import { Faction, findMunition } from './ballistics';
 import { findGrenade, findWeapon, InfantryClass, WEAPONS, type WeaponSpec } from './infantry';
 import { WeaponState } from '../entities/weapon';
+import { isAntiTankGrenade, MAX_AT_GRENADES } from './atGrenade';
 
 export type ItemKind = 'weapon' | 'ammo' | 'grenade' | 'bandage' | 'medkit' | 'repairkit' | 'binoculars';
 
@@ -65,6 +66,9 @@ export const CARRY = {
   repairKits: (cls: InfantryClass): number => (cls === InfantryClass.Engineer ? 6 : 1),
 };
 
+/** How many of a grenade type fit: four hand grenades in the pouches, or two 3 kg anti-tank bundles. */
+export const maxGrenadesOf = (id: string): number => (isAntiTankGrenade(findGrenade(id)) ? MAX_AT_GRENADES : CARRY.grenades);
+
 /** Pouch (or belt box) capacity for a weapon's spare rounds: half again the standard issue. */
 export const maxReserve = (spec: WeaponSpec): number => Math.round(spec.reserve * 1.5);
 
@@ -103,7 +107,7 @@ export function itemInfo(kind: ItemKind, id: string): ItemInfo {
     }
     case 'grenade': {
       const g = findGrenade(id);
-      return { name: g.name, unit: 'one grenade', weightKg: g.massKg, description: `${g.note} Fuse ${g.fuse} s.` };
+      return { name: g.name, unit: isAntiTankGrenade(g) ? 'one bundle' : 'one grenade', weightKg: g.massKg, description: `${g.note} Fuse ${g.fuse} s.` };
     }
     case 'bandage':
       return { name: 'Field dressing', unit: 'one dressing', weightKg: 0.08, description: 'Personal field dressing to stop bleeding. Takes a few seconds to apply.' };
@@ -140,13 +144,13 @@ const BASE_STOCK: Record<number, [ItemKind, string, number][]> = {
   [Faction.Poland]: [
     ['weapon', 'kbk_wz29', 6], ['weapon', 'kb_wz98a', 4], ['weapon', 'rkm_wz28', 1], ['weapon', 'kbk_wz29_scoped', 1], ['weapon', 'kb_ppanc_wz35', 1], ['weapon', 'vis_wz35', 3],
     ['ammo', '792_s_pl', 40], ['ammo', '9x19', 10], ['ammo', '792_ds', 8],
-    ['grenade', 'wz33', 10], ['grenade', 'wz24', 8],
+    ['grenade', 'wz33', 10], ['grenade', 'wz24', 8], ['grenade', 'wiazka_wz33', 2],
     ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
   ],
   [Faction.Germany]: [
     ['weapon', 'kar98k', 6], ['weapon', 'gew98', 3], ['weapon', 'mp38', 2], ['weapon', 'mg34', 1], ['weapon', 'kar98k_zf', 1], ['weapon', 'pzb38', 1], ['weapon', 'p08', 3],
     ['ammo', '792_ss', 40], ['ammo', '792_smk', 10], ['ammo', '9x19', 20], ['ammo', '792_p318', 8],
-    ['grenade', 'stg24', 16],
+    ['grenade', 'stg24', 16], ['grenade', 'geballte_ladung', 2],
     ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
   ],
 };
@@ -228,7 +232,8 @@ export function cannotTake(c: Carrier, st: Stack): string | null {
     }
     case 'grenade': {
       if (c.grenades > 0 && c.grenadeId !== st.id) return `Put back your ${findGrenade(c.grenadeId).name} first`;
-      if (c.grenades >= CARRY.grenades) return `Grenade pouches full (${CARRY.grenades})`;
+      const limit = maxGrenadesOf(st.id);
+      if (c.grenades >= limit) return limit < CARRY.grenades ? `Too bulky to carry more than ${limit}` : `Grenade pouches full (${limit})`;
       return heavy(findGrenade(st.id).massKg);
     }
     case 'bandage':

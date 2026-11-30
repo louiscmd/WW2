@@ -1,7 +1,7 @@
 // Builds static map content: every visual box can also register a collider, and static geometry is
 // merged per material so a whole map renders in a few dozen draw calls.
 import {
-  BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Float32BufferAttribute, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Scene, Vector3,
+  Box3, BoxGeometry, BufferGeometry, Color, CylinderGeometry, Euler, Float32BufferAttribute, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion, Scene, Sphere, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Rng } from '../core/math';
@@ -9,7 +9,7 @@ import type { SurfaceMaterial } from '../sim/ballistics';
 import { mat, PALETTE } from './assets';
 import { buildingAsset, kitMaterial } from './models';
 import { CollisionWorld } from './collision';
-import { InstancedBuildings, lodMaterial } from './lod';
+import { InstancedBuildings, lodMaterial, SHADOW_LAYER } from './lod';
 import type { TreeData, TreeKind } from './vegetation';
 import { SurfaceIndex, surfaceOf } from './surfaceIndex';
 import type { ImpactMaterial } from './decals';
@@ -53,6 +53,8 @@ const _q = new Quaternion();
 const _s = new Vector3();
 const _p = new Vector3();
 const _e = new Euler();
+/** Side of the square tiles (m) the merged map geometry's shadow casters are split into (see Builder.merge). */
+const SHADOW_TILE = 128;
 
 
 export class Builder {
@@ -721,9 +723,28 @@ export class Builder {
         out.push(g);
       }
     }
-    for (const [material, geoms] of regrouped) {
-      for (let i = 0; i < geoms.length; i += 4000) {
-        const merged = mergeGeometries(geoms.slice(i, i + 4000), false);
+    // The pieces of each material are ordered by map tile (the tile of each piece's first vertex): the merged
+    // mesh draws them all in the main pass, and for the sun's shadow (a box of ~140-190 m round the player)
+    // each tile's run of it is a separate shadow-only mesh sharing the same vertex buffers, so the shadow
+    // pass skips the tiles outside its box instead of drawing every building of the map (see SHADOW_LAYER).
+    const tileOf = (g: BufferGeometry): string => {
+      const p = g.getAttribute('position');
+      return p.count ? `${Math.floor(p.getX(0) / SHADOW_TILE)}|${Math.floor(p.getZ(0) / SHADOW_TILE)}` : '';
+    };
+    for (const [material, all] of regrouped) {
+      const byTile = new Map<string, BufferGeometry[]>();
+      for (const g of all) {
+        const k = tileOf(g);
+        let list = byTile.get(k);
+        if (!list) byTile.set(k, (list = []));
+        list.push(g);
+      }
+      regrouped.set(material, [...byTile.values()].flat());
+    }
+    for (const [material, all] of regrouped) {
+      for (let i = 0; i < all.length; i += 4000) {
+        const geoms = all.slice(i, i + 4000);
+        const merged = mergeGeometries(geoms, false);
         if (!merged) continue;
         if (lod === null) {
           // the drawn triangles, for bullet marks (see surfaceIndex.ts); the merged arrays are referenced
@@ -731,20 +752,60 @@ export class Builder {
           if (merged.index) index.add(merged, 0, merged.index.count / 3, surfaceOf(material, PALETTE.glass));
           else {
             let v = 0;
-            for (const g of geoms.slice(i, i + 4000)) {
+            for (const g of geoms) {
               const n = g.getAttribute('position').count;
               index.add(merged, v / 3, Math.floor(n / 3), surfaces.get(g) ?? null);
               v += n;
             }
           }
+          this.shadowTiles(merged, geoms, material, parent, tileOf);
         }
         const mesh = new Mesh(merged, lod === null ? material : lodMaterial(material, lod));
-        mesh.castShadow = true;
+        mesh.castShadow = lod !== null; // ordinary content casts through its shadow tiles
         mesh.receiveShadow = true;
         mesh.matrixAutoUpdate = false;
         // LOD vertices are moved in the shader: the merged bounds stay valid, culling stays correct
         parent.add(mesh);
       }
     }
+  }
+
+  /**
+   * Shadow-only meshes for one merged mesh: a draw range per tile over the same attributes (no extra
+   * memory), each with the bounds of its own pieces, on SHADOW_LAYER (seen by the sun, not the camera).
+   */
+  private shadowTiles(merged: BufferGeometry, geoms: BufferGeometry[], material: MeshStandardMaterial, parent: Object3D, tileOf: (g: BufferGeometry) => string): void {
+    const box = new Box3(), part = new Box3();
+    let start = 0, n = 0, key: string | null = null;
+    const flush = (): void => {
+      if (!n) return;
+      const g = new BufferGeometry();
+      for (const [name, attr] of Object.entries(merged.attributes)) g.setAttribute(name, attr);
+      if (merged.index) g.setIndex(merged.index);
+      g.setDrawRange(start, n);
+      g.boundingBox = box.clone();
+      g.boundingSphere = box.getBoundingSphere(new Sphere());
+      const m = new Mesh(g, material);
+      m.castShadow = true;
+      m.receiveShadow = false;
+      m.matrixAutoUpdate = false;
+      m.layers.set(SHADOW_LAYER);
+      m.name = 'shadow_tile';
+      parent.add(m);
+    };
+    for (const g of geoms) {
+      const k = tileOf(g);
+      if (k !== key) {
+        flush();
+        start += n;
+        n = 0;
+        key = k;
+        box.makeEmpty();
+      }
+      if (!g.boundingBox) g.computeBoundingBox();
+      box.union(part.copy(g.boundingBox!));
+      n += g.index ? g.index.count : g.getAttribute('position').count;
+    }
+    flush();
   }
 }
