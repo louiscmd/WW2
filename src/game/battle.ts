@@ -5,7 +5,7 @@ import { audio, EngineHandle } from '../core/audio';
 import { Rng } from '../core/math';
 import { customization, profile, saveProfile, settings, SoldierLook } from '../core/settings';
 import { aiDensity } from '../core/quality';
-import { Faction, factionName, opponent } from '../sim/ballistics';
+import { Faction, factionName, opponent, type Munition } from '../sim/ballistics';
 import { AIRCRAFT, findAircraft, isBomber } from '../sim/flight';
 import { findTank } from '../sim/armor';
 import { crateOptions, findWeapon, InfantryClass } from '../sim/infantry';
@@ -35,6 +35,8 @@ import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/type
 import { buildBzura, buildCountryside, buildKock, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps/index';
 import { World } from '../world/world';
 import { knockBuildingDebris } from '../world/buildingDamage';
+import { BreachSystem, equivalentKg, roomBlastDamage } from '../world/breach';
+import type { Collider, RayHit } from '../world/collision';
 import { SupplyCrate } from '../entities/crate';
 import { NetSync } from './netSync';
 import type { Room } from '../online/room';
@@ -141,6 +143,8 @@ export class Battle implements BattleContext {
   readonly kills: KillEvent[] = [];
   readonly radio: { time: number; from: string; text: string }[] = [];
   readonly debris: DebrisSystem;
+  /** Shattered windows, breached walls and wrecked rooms (world/breach.ts). */
+  readonly breach: BreachSystem;
   readonly grenades: GrenadeSystem;
   readonly aaGuns: AAGun[] = [];
   /** Crewed mounted weapons (heavy machine guns; see placeEmplaced). The index is the network id. */
@@ -222,6 +226,8 @@ export class Battle implements BattleContext {
     this.effects = new Effects(this.world.scene);
     this.grenades = new GrenadeSystem(this.world.scene);
     this.debris = new DebrisSystem(this.world.scene, this.effects, this.world.heightAt, this.world.terrain.waterLevel);
+    this.debris.rubble.col = this.world.col;
+    this.breach = new BreachSystem(this.world.scene, this.world.col, this.debris.rubble, this.effects);
     this.bodies = new BodyBatches(this.world.scene);
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
       : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world) : buildCountryside(this.world);
@@ -286,11 +292,31 @@ export class Battle implements BattleContext {
     audio.explosion(point, explosiveKg);
     // roof tiles, bricks and plaster knocked off nearby houses
     knockBuildingDebris(this.world, this.debris.rubble, this.effects, point, explosiveKg);
+    // windows within reach shatter; a burst in a room is confined by it (far deadlier to the men in it)
+    // and wrecks its furniture
+    this.breach.blastWindows(point, explosiveKg);
+    const closure = explosiveKg > 0 && explosiveKg < 20 ? this.breach.closure(point) : 0;
+    if (closure > 0.3) this.breach.wreckInterior(point, explosiveKg, closure);
     for (const g of this.emplaced) if (!g.remote) g.onBlast(point, explosiveKg, this);
+    const seen = new Vector3(point.x, point.y + 0.3, point.z);
     for (const c of [...this.combatants()]) {
       if (!c.alive && c.kind !== 'tank') continue;
-      if (c.center.distanceTo(point) < 60 && this.ownsDamage(c)) c.onBlast(point, explosiveKg, source, this);
+      const d = c.center.distanceTo(point);
+      if (d >= 60 || !this.ownsDamage(c)) continue;
+      let kg = explosiveKg;
+      // a man in the same room (in its line of sight) takes the confined blast, handed over as the charge
+      // that would do it in the open
+      if (closure > 0 && c.kind === 'soldier' && this.world.col.lineOfSight(seen, c.center)) kg = equivalentKg(explosiveKg, d, roomBlastDamage(explosiveKg, d, closure));
+      c.onBlast(point, kg, source, this);
     }
+  }
+
+  breakGlass(c: Collider, point: Vector3, dir: Vector3): void {
+    this.breach.breakWindow(c, point, dir);
+  }
+
+  shellOnWall(hit: RayHit, m: Munition, dir: Vector3, penetrated: boolean): Vector3 | null {
+    return this.breach.shellOnWall(hit, m, dir, penetrated);
   }
 
   isPlayer(c: Combatant | null | undefined): boolean {

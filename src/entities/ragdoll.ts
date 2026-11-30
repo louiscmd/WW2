@@ -1,18 +1,24 @@
 // Physically based deaths: a verlet ragdoll on the soldier's main joints.
 // - Particles sit on the joints of the skinned skeleton (pelvis, waist, chest, neck, head, shoulders,
-//   elbows, wrists, hands, hips, knees, ankles, toes) plus three on the dropped weapon. They start in the
-//   pose the man was in when he was hit, moving with his momentum plus the bullet or blast impulse.
+//   elbows, wrists, hands, hips, knees, ankles, toes) plus three on the dropped weapon, with the segment
+//   masses of a real man. They start in the pose he was in when hit, moving with his momentum plus the
+//   bullet or blast impulse.
 // - Distance constraints keep the bones their length; the torso and pelvis are rigid blocks joined at the
-//   waist; range constraints and cones keep the spine, hips and neck inside a human range of motion;
-//   knees and elbows are hinges that cannot bend backwards.
-// - "Muscle tone" (soft constraints to the pose at death) fades over a fraction of a second, so a man
-//   hit in the chest staggers as one piece before he folds, while a headshot drops at once.
+//   waist. Every joint keeps to an anatomical range (jointLimits.ts): knees and elbows are hinges (no
+//   hyperextension, no sideways bend), hips, shoulders, spine and neck are elliptical swing cones with the
+//   twist limited separately (swing-twist), wrists and ankles have their small ranges. A correction turns
+//   the limb and the rest of the body against each other by their moments of inertia, so the solver never
+//   pumps energy into the body (no bouncing, creeping or gymnastics).
+// - Muscle tone: soft links to the pose at death fade over a fraction of a second (a man hit in the chest
+//   staggers as one piece before he folds, a headshot drops at once), and the joints spring toward a
+//   relaxed, slightly bent pose for 0.5-1.5 s. Joint dampers make limbs swing heavily, not whip.
 // - Every particle collides with the terrain height and with the solid boxes of the collision world
-//   (walls, sandbags, floors); contacts are inelastic with strong friction, so bodies settle.
+//   (walls, sandbags, floors); contacts are inelastic with strong friction, so bodies settle and stay.
 // - Each frame the particle positions are written back into the skeleton as bone rotations (a frame per
 //   bone from its two joints and a side axis). When the body has come to rest it stops simulating.
 import { Bone, Matrix4, Object3D, Quaternion, Vector3 } from 'three';
 import type { Collider, CollisionWorld } from '../world/collision';
+import { clampHinge, clampSwing, deg, hingeAngles, limbTwist, LIMITS, swingRatio, type HingeLimits, type SwingLimits } from './jointLimits';
 
 /** What killed the soldier, as far as the body is concerned. */
 export interface DeathHit {
@@ -38,11 +44,15 @@ const BODY = 23, COUNT = 26;
 
 /** Bone the particle sits on, how far along the bone's +Y (its length axis), radius, mass (kg). */
 const PDEF: [string, number, number, number][] = [
-  ['hips', 0, 0.1, 11], ['spine', 0, 0.12, 8], ['chest', 0, 0.15, 12], ['neck', 0, 0.1, 3], ['head', 0, 0.08, 2], ['head', 0.11, 0.12, 3],
-  ['upperarmL', 0, 0.07, 2.5], ['forearmL', 0, 0.055, 1.5], ['handL', 0, 0.045, 0.7], ['handL', 0.11, 0.04, 0.4],
-  ['upperarmR', 0, 0.07, 2.5], ['forearmR', 0, 0.055, 1.5], ['handR', 0, 0.045, 0.7], ['handR', 0.11, 0.04, 0.4],
-  ['thighL', 0, 0.09, 6], ['shinL', 0, 0.07, 3.5], ['footL', 0, 0.06, 1.2], ['footL', 0.16, 0.035, 0.5],
-  ['thighR', 0, 0.09, 6], ['shinR', 0, 0.07, 3.5], ['footR', 0, 0.06, 1.2], ['footR', 0.16, 0.035, 0.5],
+  // segment masses of a 77 kg man (de Leva 1996): trunk ~43 %, head and neck ~8 %, each leg ~19 %, each arm ~5 %
+  // radii: the back and the front of the trunk lie nearly flat across the shoulders and the hips (a ball-shaped
+  // chest or seat would roll the body over by itself and twist it); limbs taper so a straight limb lying on
+  // the ground is straight, not bent against its joint limit
+  ['hips', 0, 0.06, 10], ['spine', 0, 0.12, 8], ['chest', 0, 0.12, 11], ['neck', 0, 0.1, 2], ['head', 0, 0.08, 2], ['head', 0.11, 0.12, 2.5],
+  ['upperarmL', 0, 0.08, 2.5], ['forearmL', 0, 0.055, 1.3], ['handL', 0, 0.045, 0.7], ['handL', 0.11, 0.04, 0.4],
+  ['upperarmR', 0, 0.08, 2.5], ['forearmR', 0, 0.055, 1.3], ['handR', 0, 0.045, 0.7], ['handR', 0.11, 0.04, 0.4],
+  ['thighL', 0, 0.1, 7], ['shinL', 0, 0.075, 5], ['footL', 0, 0.055, 1.8], ['footL', 0.16, 0.035, 0.6],
+  ['thighR', 0, 0.1, 7], ['shinR', 0, 0.075, 5], ['footR', 0, 0.055, 1.8], ['footR', 0.16, 0.035, 0.6],
 ];
 
 /** Rigid links (bones and the rigid pelvis / upper-torso / hand / foot / head blocks). */
@@ -53,25 +63,69 @@ const RIGID: [number, number][] = [
   [W, C], [C, N], [W, N], [C, SL], [C, SR], [N, SL], [N, SR], [SL, SR], [W, SL], [W, SR],
   // head on the neck
   [N, H], [H, CR], [N, CR], [C, CR],
-  // arms, hands rigid with the forearm
-  [SL, EL], [EL, WL], [WL, TL], [EL, TL], [SR, ER], [ER, WR], [WR, TR], [ER, TR],
-  // legs, feet rigid with the shin
-  [HL, KL], [KL, AL], [AL, FL], [KL, FL], [HR, KR], [KR, AR], [AR, FR], [KR, FR],
+  // arms and hands (the wrists turn within their small range, see limits())
+  [SL, EL], [EL, WL], [WL, TL], [SR, ER], [ER, WR], [WR, TR],
+  // legs and feet (the ankles likewise)
+  [HL, KL], [KL, AL], [AL, FL], [HR, KR], [KR, AR], [AR, FR],
 ];
-/** Range links [a, b, min, max] as fractions of the length at death: spine bend and twist. */
-const RANGE: [number, number, number, number][] = [
-  [P, C, 0.8, 1.03], [P, N, 0.78, 1.03], [HL, SL, 0.78, 1.06], [HR, SR, 0.78, 1.06], [HL, SR, 0.88, 1.06], [HR, SL, 0.88, 1.06],
-];
-/** Minimum distances (m): limbs do not pass through each other or into the torso. */
+/**
+ * Minimum distances (m): limbs do not pass through each other or into the torso, and the feet and knees
+ * never come up to the head (no gymnastics).
+ */
 const APART: [number, number, number][] = [
-  [KL, KR, 0.13], [AL, AR, 0.11], [FL, FR, 0.08], [KL, N, 0.25], [KR, N, 0.25],
-  [EL, SR, 0.2], [ER, SL, 0.2], [WL, C, 0.12], [WR, C, 0.12], [EL, W, 0.13], [ER, W, 0.13], [WL, P, 0.12], [WR, P, 0.12],
-  [AL, P, 0.2], [AR, P, 0.2], [HL, AL, 0.12], [HR, AR, 0.12], [SL, WL, 0.1], [SR, WR, 0.1],
+  [KL, KR, 0.13], [AL, AR, 0.11], [FL, FR, 0.08], [KL, N, 0.3], [KR, N, 0.3], [KL, CR, 0.4], [KR, CR, 0.4],
+  [AL, C, 0.3], [AR, C, 0.3], [AL, CR, 0.55], [AR, CR, 0.55], [FL, CR, 0.5], [FR, CR, 0.5], [AL, N, 0.4], [AR, N, 0.4],
+  [KL, C, 0.2], [KR, C, 0.2],
+  [EL, SR, 0.2], [ER, SL, 0.2], [WL, C, 0.18], [WR, C, 0.18], [EL, C, 0.19], [ER, C, 0.19], [EL, W, 0.16], [ER, W, 0.16],
+  [WL, P, 0.15], [WR, P, 0.15], [WL, W, 0.16], [WR, W, 0.16],
+  [AL, P, 0.2], [AR, P, 0.2], [HL, AL, 0.12], [HR, AR, 0.12], [SL, WL, 0.1], [SR, WR, 0.1], [WL, CR, 0.14], [WR, CR, 0.14],
 ];
-/** Muscle tone: soft links to the pose at death that fade out. */
-const TONE: [number, number][] = [
-  [P, KL], [P, KR], [HL, AL], [HR, AR], [P, AL], [P, AR], [SL, WL], [SR, WR], [C, EL], [C, ER], [P, CR], [W, CR], [HL, FL], [HR, FR],
+/** Muscle tone: soft links to the pose at death that fade out; the flag marks the legs. */
+const TONE: [number, number, number][] = [
+  [P, KL, 1], [P, KR, 1], [HL, AL, 1], [HR, AR, 1], [P, AL, 1], [P, AR, 1], [SL, WL, 0], [SR, WR, 0], [C, EL, 0], [C, ER, 0], [P, CR, 0], [W, CR, 0],
+  [HL, FL, 1], [HR, FR, 1],
 ];
+/**
+ * Joint dampers: dashpots between the bones on either side of a joint (hip to ankle damps the knee, pelvis
+ * to knee the hip, ...). They resist the joint's motion with equal and opposite pushes (soft tissue and
+ * joint friction), so limbs swing heavily, not like whips, without slowing the body's fall.
+ */
+const DAMPERS: [number, number][] = [
+  [HL, AL], [HR, AR], [P, KL], [U, KL], [W, KL], [P, KR], [U, KR], [W, KR],
+  [SL, WL], [SR, WR], [W, EL], [CR, EL], [W, ER], [CR, ER],
+  [P, N], [HL, SR], [HR, SL], [W, CR], [C, CR],
+];
+
+/** Rest directions in the GLB rest pose relative to the anatomical frames (measured; see tests). */
+const HIP_TILT = deg(0);
+const SPINE_TILT = deg(0);
+const NECK_TILT = deg(0);
+/** Relaxed (dead, no tone) bends the tone spring pulls toward: knees and elbows a little bent. */
+const KNEE_RELAX = deg(15), ELBOW_RELAX = deg(25);
+/** The foot's rest direction slopes this far down from square to the shin (measured on the model). */
+const FOOT_SLOPE = deg(14);
+
+/** Angles of a pose against the joint limits (degrees; ratio 1 = on the limit of a ball joint). */
+export interface PoseReport {
+  hip: { ratio: number; flex: number; abd: number; twist: number }[];
+  knee: { flex: number; side: number }[];
+  shoulder: { ratio: number; twist: number }[];
+  elbow: { flex: number; side: number }[];
+  ankle: { ratio: number; flex: number }[];
+  wrist: number[];
+  spine: { ratio: number; flex: number; side: number; twist: number };
+  neck: { ratio: number; flex: number };
+  /** Nearest ankle or toe to the crown or neck (m). */
+  footHead: number;
+  /** Nearest knee to the crown (m). */
+  kneeHead: number;
+  /** Highest knee, foot, elbow or hand above the top of the torso particles (m; negative = below). */
+  limbAbove: number;
+  /** Torso lying (chest and pelvis low) at the time of the report. */
+  lying: boolean;
+  /** Pelvis travel from where he died (m, horizontal). */
+  travel: number;
+}
 
 const tmpA = new Vector3(), tmpB = new Vector3(), tmpC = new Vector3(), tmpD = new Vector3();
 const _q = new Quaternion(), _q2 = new Quaternion(), _m = new Matrix4();
@@ -82,7 +136,7 @@ interface Drive {
   bone: Bone;
   a: number;
   b: number;
-  /** side axis: 0 pelvis, 1 shoulders, 2 left arm hinge, 3 right arm hinge */
+  /** side axis: 0 pelvis, 1 shoulders, 2 left arm hinge, 3 right arm hinge, 4 left knee hinge, 5 right knee hinge */
   side: number;
   /** F0^-1 * Q0: bone rotation relative to its particle frame. */
   off: Quaternion;
@@ -96,14 +150,14 @@ export class Ragdoll {
   private readonly w = new Float64Array(COUNT); // inverse mass
   private readonly contact = new Uint8Array(COUNT);
   private readonly rigid: [number, number, number][] = [];
-  private readonly range: [number, number, number, number][] = [];
-  private readonly tone: [number, number, number][] = [];
+  private readonly tone: [number, number, number, number][] = [];
   private readonly apart: [number, number, number][] = [];
   private readonly drives: Drive[] = [];
   /** Rigid bones (shoulders): keep their local rotation. Order of application is the drive list's. */
   private readonly order: { bone: Bone; drive: Drive | null; local: Quaternion }[] = [];
   private readonly nArm = [new Vector3(), new Vector3()];
   private readonly nLeg = [new Vector3(), new Vector3()];
+  private readonly hingeAxes = [...this.nArm, ...this.nLeg];
   private readonly gunOff = new Quaternion();
   /** Hips bone position at death; afterwards its offset from the pelvis particle in the pelvis frame. */
   private readonly hipsAt = new Vector3();
@@ -116,6 +170,10 @@ export class Ragdoll {
   private still = 0;
   private toneK: number;
   private toneT: number;
+  private relaxT: number;
+  private legTone: number;
+  /** Where he died (pelvis), for the report. */
+  private readonly start = new Vector3();
   /** True once the body has stopped moving: nothing more to do. */
   resting = false;
   /** Writes to the skeleton since the last step (LOD 2 writes less often). */
@@ -149,11 +207,12 @@ export class Ragdoll {
       const up = B.spine.getWorldPosition(new Vector3()).sub(hp).normalize();
       const right = B.thighR.getWorldPosition(new Vector3()).sub(B.thighL.getWorldPosition(tmpB));
       const back = new Vector3().crossVectors(right, up).normalize(); // -(up x right)
-      this.set(P, hp.clone().addScaledVector(back, 0.08));
-      this.set(U, hp.clone().addScaledVector(back, -0.1).addScaledVector(up, 0.04));
-      this.r[U] = 0.1;
+      this.set(P, hp.clone().addScaledVector(back, 0.05));
+      this.set(U, hp.clone().addScaledVector(back, -0.07).addScaledVector(up, 0.04));
+      this.r[U] = 0.06;
       this.w[U] = 1 / 3;
       this.hipsAt.copy(hp);
+      this.start.copy(this.get(P, tmpA));
     }
     // the weapon: muzzle, butt and a point above the receiver (a rigid triangle that lies on its side)
     this.hasGun = !!(gun && gunPoints && gun.visible !== false);
@@ -181,39 +240,7 @@ export class Ragdoll {
     const link = (a: number, b: number): number => this.dist(a, b);
     for (const [a, b] of RIGID) this.rigid.push([a, b, link(a, b)]);
     if (this.hasGun) for (const [a, b] of [[G0, G1], [G1, G2], [G0, G2]] as [number, number][]) this.rigid.push([a, b, link(a, b)]);
-    for (const [a, b, lo, hi] of RANGE) {
-      const d = link(a, b);
-      this.range.push([a, b, d * lo, d * hi]);
-    }
-    for (const [a, b] of TONE) this.tone.push([a, b, link(a, b)]);
-    // Hip range of motion as distances from the knee to three points of the pelvis (seat, front, waist):
-    // sampled over flexion -25..125 deg and abduction -10..45 deg. Distance limits are mass-weighted
-    // like the bones, so they cannot fight the ground the way a hard angle limit does.
-    {
-      const fu = new Vector3(), fr = new Vector3(), ff = new Vector3();
-      this.pelvisFrame(fu, fr, ff);
-      for (const [h, k, side] of [[HL, KL, -1], [HR, KR, 1]]) {
-        const hp = this.get(h, new Vector3());
-        const len = this.dist(h, k);
-        const lo = [1e9, 1e9, 1e9], hi = [0, 0, 0];
-        const refs = [P, U, W].map((i) => this.get(i, new Vector3()));
-        const kp = new Vector3();
-        for (let a = -0.44; a <= 2.19; a += 0.08) {
-          for (let b = -0.17; b <= 0.79; b += 0.08) {
-            kp.copy(hp).addScaledVector(fu, -Math.cos(a) * Math.cos(b) * len).addScaledVector(ff, Math.sin(a) * Math.cos(b) * len).addScaledVector(fr, side * Math.sin(b) * len);
-            refs.forEach((r, j) => {
-              const d = kp.distanceTo(r);
-              lo[j] = Math.min(lo[j], d);
-              hi[j] = Math.max(hi[j], d);
-            });
-          }
-        }
-        [P, U, W].forEach((r, j) => {
-          const now = this.dist(k, r);
-          this.range.push([k, r, Math.min(lo[j], now * 0.98), Math.max(hi[j], now * 1.02)]);
-        });
-      }
-    }
+    for (const [a, b, legs] of TONE) this.tone.push([a, b, link(a, b), legs]);
     // (never closer than the pose of the moment already was: a limit the body starts inside of would
     // fight the joint limits and the ground)
     for (const [a, b, d] of APART) this.apart.push([a, b, Math.min(d, 0.9 * link(a, b))]);
@@ -226,20 +253,34 @@ export class Ragdoll {
       this.nArm[k].copy(nn.addScaledVector(u.clone().normalize(), -nn.dot(u.clone().normalize()))).normalize();
     }
 
-    // knee hinge axes: from the bend at death, or the pelvis side axis when the leg is straight
-    for (const [k, h, kn, an] of [[0, HL, KL, AL], [1, HR, KR, AR]]) {
-      const u = this.get(kn, tmpA).sub(this.get(h, tmpB)).normalize();
-      const f = this.get(an, tmpC).sub(this.get(kn, tmpD)).normalize();
-      const nn = u.clone().cross(f);
-      if (nn.length() < 0.15) nn.copy(this.get(HL, tmpC).sub(this.get(HR, tmpD)));
-      this.nLeg[k].copy(nn.addScaledVector(u, -nn.dot(u))).normalize();
+    // knee hinge axes: from the bend at death, or the pelvis side axis when the leg is (nearly) straight
+    {
+      const fu = new Vector3(), fr = new Vector3(), ff = new Vector3();
+      this.pelvisFrame(fu, fr, ff);
+      for (const [k, h, kn, an] of [[0, HL, KL, AL], [1, HR, KR, AR]]) {
+        const u = this.get(kn, tmpA).sub(this.get(h, tmpB)).normalize();
+        const f = this.get(an, tmpC).sub(this.get(kn, tmpD)).normalize();
+        const nn = u.clone().cross(f);
+        if (nn.length() < 0.3 || nn.dot(fr) > 0) nn.copy(fr).negate();
+        this.nLeg[k].copy(nn.addScaledVector(u, -nn.dot(u))).normalize();
+      }
     }
 
     // ---- How he dies: tone, momentum and the impulse -------------------------------------------
     const head = hit.zone === 'head', blast = !!hit.blast;
     this.toneK = head || blast ? 0.04 : hit.zone === 'none' ? 0.35 : hit.zone === 'leg' ? 0.15 : 0.3;
     this.toneT = head ? 0.12 : blast ? 0.15 : hit.zone === 'none' ? 0.9 : 0.4;
-    const v0 = new Vector3(vel.x, Math.max(-2, Math.min(2, vel.y)), vel.z);
+    // The relaxed-pose tone (joints springing toward a slightly bent rest) is lost over 0.5-1.5 s.
+    this.relaxT = head || blast ? 0.5 + 0.3 * rng() : 0.9 + 0.6 * rng();
+    // How the legs go: most men shot dead drop where they stand (the knees buckle and the body folds
+    // down onto them before it falls), others go over stiff-legged in the push's direction.
+    this.legTone = head ? 0.25 : hit.zone === 'leg' ? 0.1 : hit.zone === 'none' ? 0.2 : blast ? 0.6 : rng() < 0.55 ? 0.25 : 1;
+    // (a running man's last stride is not completed: his legs stop driving and brake him a little)
+    const v0 = new Vector3(vel.x * 0.8, Math.max(-2, Math.min(2, vel.y)), vel.z * 0.8);
+    // A running man's momentum dwarfs a bullet's: the push hardly checks him, and his feet, braking on
+    // the ground, lag behind the trunk, so he pitches forward instead of being swept backwards feet first.
+    const runV = Math.hypot(v0.x, v0.z);
+    const runPush = 1 - 0.55 * Math.min(1, runV / 5);
     const dv = new Vector3();
     // the struck particle: nearest to the hit point (bullets), else by zone
     let struck = C;
@@ -265,8 +306,11 @@ export class Ragdoll {
     const spin = new Vector3();
     if (!blast) {
       const arm = (hit.point ? tmpA.copy(hit.point) : this.get(struck, tmpA)).sub(com);
-      spin.crossVectors(arm, hit.dir).multiplyScalar(hit.impulse * (head ? 1.2 : 2.4));
+      spin.crossVectors(arm, hit.dir).multiplyScalar(hit.impulse * runPush * (head ? 1.2 : 2));
     }
+    // A blast throws a man a plausible distance (a metre or three, rolling), not across the street:
+    // the push the explosion code gives (2..9) is mapped to 1.8..4.5 m/s.
+    const blastV = Math.min(4.5, 1 + 0.4 * hit.impulse);
     for (let i = 0; i < n; i++) {
       dv.copy(v0);
       // a little randomness so no two men fall alike and no balance is perfect
@@ -277,12 +321,17 @@ export class Ragdoll {
         away.y = Math.max(away.y, 0) + 0.6 * away.length();
         away.normalize();
         // lower parts nearer a ground burst take more; the whole body is thrown
-        dv.addScaledVector(away, hit.impulse * (0.75 + 0.5 * rng()));
+        dv.addScaledVector(away, blastV * (0.8 + 0.35 * rng()));
       } else if (i < BODY) {
         const d = this.get(i, tmpA).distanceTo(this.get(struck, tmpB));
-        const fall = i === struck ? 0.8 : 0.2 + 0.4 * Math.exp(-d / 0.35);
-        dv.addScaledVector(hit.dir, hit.impulse * fall);
+        // (a bullet's real momentum moves nobody; this is the visible flinch and stagger, kept modest)
+        const fall = i === struck ? 0.55 : 0.15 + 0.3 * Math.exp(-d / 0.35);
+        dv.addScaledVector(hit.dir, hit.impulse * runPush * fall);
         dv.add(tmpC.crossVectors(spin, this.get(i, tmpB).sub(com)));
+      }
+      if (i >= HL && i <= FR) {
+        dv.x -= v0.x * 0.3;
+        dv.z -= v0.z * 0.3;
       }
       if (i >= BODY) {
         // the weapon leaves the hands: a toss forward/down and a spin
@@ -329,12 +378,12 @@ export class Ragdoll {
     drive('upperarmR', SR, ER, 3);
     drive('forearmR', ER, WR, 3);
     drive('handR', WR, TR, 3);
-    drive('thighL', HL, KL, 0);
-    drive('shinL', KL, AL, 0);
-    drive('footL', AL, FL, 0);
-    drive('thighR', HR, KR, 0);
-    drive('shinR', KR, AR, 0);
-    drive('footR', AR, FR, 0);
+    drive('thighL', HL, KL, 4);
+    drive('shinL', KL, AL, 4);
+    drive('footL', AL, FL, 4);
+    drive('thighR', HR, KR, 5);
+    drive('shinR', KR, AR, 5);
+    drive('footR', AR, FR, 5);
     this.gather();
     // The pose of the moment may sit a little outside the joint limits or inside a wall (a rifle barrel
     // in the sandbags): settle it into a valid pose first, keeping every particle's velocity.
@@ -414,59 +463,6 @@ export class Ragdoll {
     }
   }
 
-  /**
-   * Keeps the direction pivot->tip within `maxAngle` of `axis` by turning the chain about the pivot.
-   */
-  private cone(pivot: number, tip: number, axis: Vector3, cosMax: number, chain: number[], k = 0.6): void {
-    const d = this.get(tip, tmpA).sub(this.get(pivot, tmpB));
-    const len = d.length();
-    if (len < 1e-6) return;
-    d.divideScalar(len);
-    const c = d.dot(axis);
-    if (c >= cosMax) return;
-    const perp = tmpC.copy(d).addScaledVector(axis, -c);
-    if (perp.lengthSq() < 1e-8) perp.set(axis.y, axis.z, axis.x).cross(axis);
-    perp.normalize();
-    const sinMax = Math.sqrt(1 - cosMax * cosMax);
-    const to = perp.multiplyScalar(sinMax).addScaledVector(axis, cosMax);
-    _q.setFromUnitVectors(d, to.normalize());
-    this.rotateAbout(pivot, _q2.identity().slerp(_q, k), chain);
-  }
-
-  /**
-   * Hinge at `joint` (knee, elbow): the child segment stays (mostly) in the plane normal to `n` and bends
-   * only toward n x parent, never backwards. Turns the child chain about the joint.
-   */
-  private hinge(root: number, joint: number, tip: number, n: Vector3, chain: number[], maxBend: number): void {
-    const u = this.get(joint, tmpA).sub(this.get(root, tmpB)).normalize();
-    const f0 = this.get(tip, tmpB).sub(this.get(joint, tmpC));
-    const len = f0.length();
-    if (len < 1e-6) return;
-    const f = f0.divideScalar(len);
-    const b = tmpC.crossVectors(n, u);
-    if (b.lengthSq() < 0.04) return;
-    b.normalize();
-    const g = tmpD.copy(f);
-    // in the hinge plane (a little give)
-    g.addScaledVector(n, -0.35 * g.dot(n));
-    // not backwards past straight
-    const fb = g.dot(b);
-    if (fb < 0) g.addScaledVector(b, -fb);
-    // not folded further than maxBend
-    const fu = g.dot(u);
-    const gl = g.length();
-    if (gl < 1e-6) g.copy(u);
-    else if (fu / gl < Math.cos(maxBend)) {
-      const side = g.addScaledVector(u, -fu);
-      if (side.lengthSq() < 1e-8) side.copy(b);
-      side.normalize().multiplyScalar(Math.sin(maxBend)).addScaledVector(u, Math.cos(maxBend));
-    }
-    g.normalize();
-    if (g.dot(f) > 0.99999) return;
-    _q.setFromUnitVectors(f, g);
-    this.rotateAbout(joint, _q2.identity().slerp(_q, 0.45), chain);
-  }
-
   /** Pushes particle i out of the terrain and the solid boxes; marks contacts. */
   private collide(i: number): void {
     const p = this.p, k = i * 3, r = this.r[i];
@@ -544,47 +540,321 @@ export class Ragdoll {
   private readonly cu = new Vector3();
   private readonly cr = new Vector3();
   private readonly cf = new Vector3();
-  private readonly axis = new Vector3();
+  private readonly jRef = new Vector3();
+  private readonly jFwd = new Vector3();
+  private readonly jOut = new Vector3();
+  private readonly jSide = new Vector3();
+  private readonly jAxis = new Vector3();
+  private readonly vd = new Vector3();
+  private readonly vu = new Vector3();
+  private readonly vf = new Vector3();
+  private readonly vt = new Vector3();
+  private readonly vs = new Vector3();
+  private readonly qa = new Quaternion();
+  private readonly qb = new Quaternion();
+  private readonly hipLim: SwingLimits = { ...LIMITS.hip };
   private static readonly UPPER = [C, N, H, CR, SL, SR, EL, WL, TL, ER, WR, TR];
+  private static readonly LEG: number[][] = [[KL, AL, FL], [KR, AR, FR]];
+  private static readonly ARM: number[][] = [[EL, WL, TL], [ER, WR, TR]];
 
-  /** Constraint projection: bones, ranges, muscle tone, joint limits and collisions. */
-  private solve(iterations: number, tone: number): void {
+  /** Unit direction a->b. */
+  private dir(a: number, b: number, out: Vector3): Vector3 {
+    return this.get(b, out).sub(this.get(a, tmpA)).normalize();
+  }
+
+  /**
+   * Turns `chain` about `pivot` so direction `from` goes `k` of the way to `to` (unit vectors); the hinge
+   * axes in `axes` turn with it.
+   */
+  private turn(pivot: number, from: Vector3, to: Vector3, chain: number[], k: number, axes?: Vector3[]): void {
+    this.qa.setFromUnitVectors(from, to);
+    this.split(pivot, chain, k, axes);
+  }
+
+  private readonly mark = new Uint8Array(COUNT);
+
+  /** Moment of inertia of particle i about particle `pivot` (kg m^2). */
+  private inertia(pivot: number, i: number): number {
+    const p = this.p, a = pivot * 3, b = i * 3;
+    return ((p[b] - p[a]) ** 2 + (p[b + 1] - p[a + 1]) ** 2 + (p[b + 2] - p[a + 2]) ** 2) / this.w[i];
+  }
+  private readonly qc = new Quaternion();
+
+  /**
+   * Applies the relative rotation qa (k of it) at a joint the way the body's own inertia would share it:
+   * the chain beyond the joint turns one way and the rest of the body the other, in inverse proportion to
+   * their moments of inertia about the joint. A hand or foot just turns; a trunk and a leg share the
+   * turn; a limb pinned under the body makes the body give instead of the solver pumping energy into it.
+   */
+  private split(pivot: number, chain: number[], k: number, axes?: Vector3[]): void {
+    let ic = 0, ir = 0;
+    for (const i of chain) {
+      ic += this.inertia(pivot, i);
+      this.mark[i] = 1;
+    }
+    this.mark[pivot] = 1;
+    for (let i = 0; i < BODY; i++) if (!this.mark[i]) ir += this.inertia(pivot, i);
+    const share = ic + ir > 1e-9 ? ir / (ic + ir) : 1;
+    const q1 = this.qb.identity().slerp(this.qa, k * share);
+    this.rotateAbout(pivot, q1, chain);
+    if (axes) for (const a of axes) a.applyQuaternion(q1);
+    const q2 = this.qc.identity().slerp(this.qa.invert(), k * (1 - share));
+    const c = this.get(pivot, tmpD);
+    for (let i = 0; i < BODY; i++) {
+      // (what lies on the ground stays: friction holds it, so the body cannot creep along the ground)
+      if (this.mark[i] || this.contact[i] === 1) continue;
+      this.get(i, tmpC).sub(c).applyQuaternion(q2).add(c);
+      this.put(i, tmpC);
+    }
+    for (const a of this.hingeAxes) if (!axes || !axes.includes(a)) a.applyQuaternion(q2);
+    for (const i of chain) this.mark[i] = 0;
+    this.mark[pivot] = 0;
+  }
+
+  /** Rest frame of a hip (s = -1 left, 1 right): rest direction down the thigh, forward, outward. */
+  private hipFrame(s: number): void {
+    const c = Math.cos(HIP_TILT), n = Math.sin(HIP_TILT);
+    this.jRef.copy(this.fu).multiplyScalar(-c).addScaledVector(this.ff, n);
+    this.jFwd.copy(this.ff).multiplyScalar(c).addScaledVector(this.fu, n);
+    this.jOut.copy(this.fr).multiplyScalar(s);
+  }
+
+  private shoulderFrame(s: number): void {
+    this.jRef.copy(this.cu).negate();
+    this.jFwd.copy(this.cf);
+    this.jOut.copy(this.cr).multiplyScalar(s);
+  }
+
+  /** Ankle frame from the shin (u, unit) and the knee hinge axis n: rest = the foot forward. */
+  private ankleFrame(u: Vector3, n: Vector3): void {
+    const b = this.vs.crossVectors(n, u).normalize();
+    const c = Math.cos(FOOT_SLOPE), sn = Math.sin(FOOT_SLOPE);
+    this.jRef.copy(b).multiplyScalar(-c).addScaledVector(u, sn);
+    this.jFwd.copy(u).multiplyScalar(c).addScaledVector(b, sn);
+    this.jOut.copy(n);
+  }
+
+  /** Wrist frame: rest = along the forearm (u), flexion toward the elbow's bend side. */
+  private wristFrame(u: Vector3, n: Vector3): void {
+    this.jRef.copy(u);
+    this.jOut.copy(n).addScaledVector(u, -n.dot(u)).normalize();
+    this.jFwd.crossVectors(this.jOut, u);
+  }
+
+  /**
+   * Shoulder twist reference: the arm forward and out with the elbow's hinge axis carried there from the
+   * hanging arm. Twist measured from the hanging arm would be undefined with the arm overhead (180 deg of
+   * swing), as when a prone rifleman's arms reach forward; from here the whole range stays well inside.
+   */
+  private shoulderTwistFrame(s: number): void {
+    this.shoulderFrame(s);
+    this.vt.copy(this.jFwd).add(this.jOut).addScaledVector(this.jRef, 0.3).normalize();
+    this.qa.setFromUnitVectors(this.jRef, this.vt);
+    this.jSide.copy(this.cr).applyQuaternion(this.qa);
+    this.jRef.copy(this.vt);
+  }
+
+  private spineFrame(): void {
+    const c = Math.cos(SPINE_TILT), n = Math.sin(SPINE_TILT);
+    this.jRef.copy(this.fu).multiplyScalar(c).addScaledVector(this.ff, n);
+    this.jFwd.copy(this.ff).multiplyScalar(c).addScaledVector(this.fu, -n);
+    this.jOut.copy(this.fr);
+  }
+
+  private neckFrame(): void {
+    const c = Math.cos(NECK_TILT), n = Math.sin(NECK_TILT);
+    this.jRef.copy(this.cu).multiplyScalar(c).addScaledVector(this.cf, n);
+    this.jFwd.copy(this.cf).multiplyScalar(c).addScaledVector(this.cu, -n);
+    this.jOut.copy(this.cr);
+  }
+
+  /**
+   * Ball joint: the direction pivot->tip kept inside the swing cone of the current joint frame (jRef,
+   * jFwd, jOut); tone > 0 also pulls it toward the rest direction.
+   */
+  private ball(pivot: number, tip: number, lim: SwingLimits, chain: number[], k: number, tone: number, axes?: Vector3[]): void {
+    const d = this.dir(pivot, tip, this.vd);
+    if (clampSwing(d, this.jRef, this.jFwd, this.jOut, lim, this.vt)) this.turn(pivot, d, this.vt, chain, k, axes);
+    else if (tone > 0) this.turn(pivot, d, this.jRef, chain, tone, axes);
+  }
+
+  /**
+   * Twist of a limb about its own axis d (from jRef's swing): its side vector `side` measured from the rest
+   * side vector `refSide` carried along by the swing; clamped to +-max by turning `side` itself (a hinge
+   * axis), or the trunk `chain` about the pivot.
+   */
+  private twist(d: Vector3, refSide: Vector3, side: Vector3, max: number, pivot = -1, chain?: number[], axes?: Vector3[]): void {
+    const tw = limbTwist(this.jRef, refSide, d, side);
+    if (Math.abs(tw) <= max) return;
+    this.qa.setFromAxisAngle(d, Math.sign(tw) * max - tw);
+    if (chain) this.split(pivot, chain, 0.6, axes);
+    else side.applyQuaternion(this.qa);
+  }
+
+  /**
+   * Knee or elbow: the hinge axis n follows the limb (a bend out of the plane turns the upper bone, within
+   * its twist limit); the lower bone stays within the hinge range; tone pulls it toward a relaxed bend.
+   */
+  private hingeJoint(root: number, joint: number, tip: number, n: Vector3, lim: HingeLimits, chain: number[], tone: number, relax: number, soft: number, leg: boolean, k: number): void {
+    const u = this.dir(root, joint, this.vu);
+    n.addScaledVector(u, -n.dot(u));
+    if (n.lengthSq() < 1e-8) return;
+    n.normalize();
+    const f = this.dir(joint, tip, this.vf);
+    const a = hingeAngles(u, n, f);
+    if (a.flex > 0.3) {
+      // the bend defines the plane: the hinge axis comes round toward it (the bone above turns) ...
+      this.vs.crossVectors(u, f).normalize();
+      n.lerp(this.vs, 0.25).addScaledVector(u, -n.dot(u)).normalize();
+    }
+    // ... as far as the bone above may twist (hip or shoulder rotation); then the lower bone keeps to the
+    // hinge plane. In this order nothing is left to ratchet the limb round from one pass to the next.
+    if (leg) {
+      this.hipFrame(k ? 1 : -1);
+      this.jSide.copy(this.fr).negate();
+      this.twist(u, this.jSide, n, LIMITS.hipTwist);
+    } else {
+      this.shoulderTwistFrame(k ? 1 : -1);
+      this.twist(u, this.jSide, n, LIMITS.shoulderTwist);
+    }
+    if (clampHinge(u, n, f, lim, this.vt)) this.turn(joint, f, this.vt, chain, 0.7);
+    else if (tone > 0 || a.flex > soft) {
+      // muscle tone toward the relaxed bend; past `soft` the calf and thigh (forearm and upper arm) press
+      // together and push the joint back open, tone or not
+      const fl = a.flex > soft ? a.flex - (a.flex - soft) * 0.1 : a.flex + (relax - a.flex) * tone;
+      const b = this.vs.crossVectors(n, u);
+      this.vt.copy(u).multiplyScalar(Math.cos(fl)).addScaledVector(b, Math.sin(fl)).normalize();
+      this.turn(joint, f, this.vt, chain, 1);
+    }
+  }
+
+  /** Joint limits of the whole body (anatomical ranges, swing-twist), with the relaxed-pose tone. */
+  private limits(tone: number): void {
+    const legT = tone * this.legTone;
+    this.pelvisFrame(this.fu, this.fr, this.ff);
+    // spine (pelvis -> chest): swing, then twist of the shoulders against the hips
+    this.spineFrame();
+    this.ball(W, N, LIMITS.spine, Ragdoll.UPPER, 0.6, tone * 0.5, this.nArm);
+    this.dir(W, N, this.jAxis);
+    this.get(SR, this.jSide).sub(this.get(SL, tmpB));
+    this.twist(this.jAxis, this.fr, this.jSide, LIMITS.spineTwist, W, Ragdoll.UPPER, this.nArm);
+    // neck
+    this.chestFrame(this.cu, this.cr, this.cf);
+    this.neckFrame();
+    this.ball(N, CR, LIMITS.neck, [H, CR], 0.6, tone * 0.5);
+    // shoulders and elbows
+    for (let k = 0; k < 2; k++) {
+      const s = k ? SR : SL, e = k ? ER : EL, w = k ? WR : WL;
+      this.shoulderFrame(k ? 1 : -1);
+      this.ball(s, e, LIMITS.shoulder, Ragdoll.ARM[k], 0.6, 0, [this.nArm[k]]);
+      this.hingeJoint(s, e, w, this.nArm[k], LIMITS.elbow, [w, k ? TR : TL], tone, ELBOW_RELAX, LIMITS.elbowSoft, false, k);
+      this.wristFrame(this.dir(e, w, this.jAxis), this.nArm[k]);
+      this.ball(w, k ? TR : TL, LIMITS.wrist, [k ? TR : TL], 1, tone * 0.5);
+    }
+    // hips and knees (the hamstrings stop a straight leg coming up as far as a bent one)
+    for (let k = 0; k < 2; k++) {
+      const h = k ? HR : HL, kn = k ? KR : KL, an = k ? AR : AL;
+      this.hipFrame(k ? 1 : -1);
+      const knee = hingeAngles(this.dir(h, kn, this.vu), this.nLeg[k], this.dir(kn, an, this.vf)).flex;
+      const bent = Math.min(1, Math.max(0, knee / deg(60)));
+      this.hipLim.fwd = LIMITS.hipFlexKneeStraight + (LIMITS.hip.fwd - LIMITS.hipFlexKneeStraight) * bent;
+      this.ball(h, kn, this.hipLim, Ragdoll.LEG[k], 0.7, legT * 0.5, [this.nLeg[k]]);
+      this.hingeJoint(h, kn, an, this.nLeg[k], LIMITS.knee, [an, k ? FR : FL], legT, KNEE_RELAX, LIMITS.kneeSoft, true, k);
+      this.ankleFrame(this.dir(kn, an, this.jAxis), this.nLeg[k]);
+      this.ball(an, k ? FR : FL, LIMITS.ankle, [k ? FR : FL], 1, legT * 0.5);
+    }
+  }
+
+  /** Constraint projection: bones, muscle tone, joint limits, self-contact and collisions. */
+  private solve(iterations: number, tone: number, relax = 0): void {
     const n = this.hasGun ? COUNT : BODY;
     for (let it = 0; it < iterations; it++) {
       for (const [a, b, d] of this.rigid) this.solveDist(a, b, d, d, 1);
-      for (const [a, b, lo, hi] of this.range) this.solveDist(a, b, lo, hi, 0.6);
-      for (const [a, b, d] of this.apart) this.solveDist(a, b, d, 1e9, 0.3);
-      if (tone > 0) for (const [a, b, d] of this.tone) this.solveDist(a, b, d, d, tone);
-      // joint limits
-      this.pelvisFrame(this.fu, this.fr, this.ff);
-      // spine: upper body within ~20 deg back, 85 forward, 45 to the side of the pelvis axis
-      this.axis.copy(this.fu).multiplyScalar(Math.cos(0.5)).addScaledVector(this.ff, Math.sin(0.5)).normalize();
-      this.cone(W, N, this.axis, Math.cos(1.0), Ragdoll.UPPER);
-      // knees: hinges whose axis turns with the thigh, drawn gently toward the pelvis side axis
-      for (const [k, h, kn, an, toe] of [[0, HL, KL, AL, FL], [1, HR, KR, AR, FR]]) {
-        const u = this.get(kn, tmpA).sub(this.get(h, tmpB)).normalize();
-        const nl = this.nLeg[k];
-        nl.addScaledVector(this.fr, -0.03);
-        nl.addScaledVector(u, -nl.dot(u));
-        if (nl.lengthSq() < 1e-6) nl.copy(this.fr).negate().addScaledVector(u, this.fr.dot(u));
-        nl.normalize();
-        this.hinge(h, kn, an, nl, [an, toe], 2.75);
-      }
-      // neck: head within ~55 deg of the chest axis
-      this.chestFrame(this.cu, this.cr, this.cf);
-      this.axis.copy(this.cu).multiplyScalar(Math.cos(0.2)).addScaledVector(this.cf, Math.sin(0.2)).normalize();
-      this.cone(N, CR, this.axis, Math.cos(0.95), [H, CR]);
-      // elbows: hinge axes carried with the upper arm
-      for (const [k, s, e, wr, t] of [[0, SL, EL, WL, TL], [1, SR, ER, WR, TR]]) {
-        const u = this.get(e, tmpA).sub(this.get(s, tmpB)).normalize();
-        const na = this.nArm[k];
-        na.addScaledVector(u, -na.dot(u));
-        if (na.lengthSq() < 1e-6) na.copy(this.cr).addScaledVector(u, -this.cr.dot(u));
-        na.normalize();
-        this.hinge(s, e, wr, na, [wr, t], 2.6);
-      }
+      if (tone > 0) for (const [a, b, d, legs] of this.tone) this.solveDist(a, b, d, d, legs ? tone * this.legTone : tone);
+      for (const [a, b, d] of this.apart) this.solveDist(a, b, d, 1e9, 0.5);
       for (let i = 0; i < n; i++) this.collide(i);
+      // the joint limits last: a body lying on its own limb never ends a step with the joint broken
+      // (a centimetre into the ground, which the next pass takes back, does not show)
+      this.limits(relax);
     }
+  }
+
+  /** Damps the joints' motion (k: fraction of the closing speed taken out per step). */
+  private dampJoints(k: number): void {
+    const p = this.p, o = this.o, w = this.w;
+    for (const [a, b] of DAMPERS) {
+      const ia = a * 3, ib = b * 3;
+      const ex = p[ib] - p[ia], ey = p[ib + 1] - p[ia + 1], ez = p[ib + 2] - p[ia + 2];
+      const d = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      if (d < 1e-6) continue;
+      const rv = ((p[ib] - o[ib] - p[ia] + o[ia]) * ex + (p[ib + 1] - o[ib + 1] - p[ia + 1] + o[ia + 1]) * ey + (p[ib + 2] - o[ib + 2] - p[ia + 2] + o[ia + 2]) * ez) / d;
+      const j = (k * rv) / (d * (w[a] + w[b]));
+      // velocity is p - o: raising o lowers the velocity
+      o[ia] -= ex * j * w[a];
+      o[ia + 1] -= ey * j * w[a];
+      o[ia + 2] -= ez * j * w[a];
+      o[ib] += ex * j * w[b];
+      o[ib + 1] += ey * j * w[b];
+      o[ib + 2] += ez * j * w[b];
+    }
+  }
+
+  /** The pose measured against the joint limits (tests, the in-game check). */
+  report(): PoseReport {
+    const D = 180 / Math.PI;
+    const rep: PoseReport = {
+      hip: [], knee: [], shoulder: [], elbow: [], ankle: [], wrist: [], spine: { ratio: 0, flex: 0, side: 0, twist: 0 }, neck: { ratio: 0, flex: 0 },
+      footHead: 0, kneeHead: 0, limbAbove: 0, lying: false, travel: 0,
+    };
+    this.pelvisFrame(this.fu, this.fr, this.ff);
+    this.chestFrame(this.cu, this.cr, this.cf);
+    this.spineFrame();
+    const sd = this.dir(W, N, new Vector3());
+    const sp = swingRatio(sd, this.jRef, this.jFwd, this.jOut, LIMITS.spine);
+    const sh = this.get(SR, new Vector3()).sub(this.get(SL, tmpB));
+    rep.spine = { ratio: sp.ratio, flex: sp.a * D, side: sp.b * D, twist: limbTwist(this.jRef, this.fr, sd, sh) * D };
+    this.neckFrame();
+    const nk = swingRatio(this.dir(N, CR, new Vector3()), this.jRef, this.jFwd, this.jOut, LIMITS.neck);
+    rep.neck = { ratio: nk.ratio, flex: nk.a * D };
+    for (let k = 0; k < 2; k++) {
+      const h = k ? HR : HL, kn = k ? KR : KL, an = k ? AR : AL;
+      this.hipFrame(k ? 1 : -1);
+      const u = this.dir(h, kn, new Vector3()), f = this.dir(kn, an, new Vector3());
+      const n = this.nLeg[k].clone().addScaledVector(u, -this.nLeg[k].dot(u)).normalize();
+      const ka = hingeAngles(u, n, f);
+      const lim = { ...LIMITS.hip };
+      lim.fwd = LIMITS.hipFlexKneeStraight + (LIMITS.hip.fwd - LIMITS.hipFlexKneeStraight) * Math.min(1, Math.max(0, ka.flex / deg(60)));
+      const hs = swingRatio(u, this.jRef, this.jFwd, this.jOut, lim);
+      rep.hip.push({ ratio: hs.ratio, flex: hs.a * D, abd: hs.b * D, twist: limbTwist(this.jRef, this.fr.clone().negate(), u, n) * D });
+      rep.knee.push({ flex: ka.flex * D, side: ka.side * D });
+      this.ankleFrame(f, n);
+      const ak = swingRatio(this.dir(an, k ? FR : FL, new Vector3()), this.jRef, this.jFwd, this.jOut, LIMITS.ankle);
+      rep.ankle.push({ ratio: ak.ratio, flex: ak.a * D });
+      const s = k ? SR : SL, e = k ? ER : EL, w = k ? WR : WL;
+      this.shoulderFrame(k ? 1 : -1);
+      const ua = this.dir(s, e, new Vector3()), fa = this.dir(e, w, new Vector3());
+      const na = this.nArm[k].clone().addScaledVector(ua, -this.nArm[k].dot(ua)).normalize();
+      const shr = swingRatio(ua, this.jRef, this.jFwd, this.jOut, LIMITS.shoulder).ratio;
+      this.shoulderTwistFrame(k ? 1 : -1);
+      rep.shoulder.push({ ratio: shr, twist: limbTwist(this.jRef, this.jSide, ua, na) * D });
+      const ea = hingeAngles(ua, na, fa);
+      rep.elbow.push({ flex: ea.flex * D, side: ea.side * D });
+      this.wristFrame(fa, na);
+      rep.wrist.push(swingRatio(this.dir(w, k ? TR : TL, new Vector3()), this.jRef, this.jFwd, this.jOut, LIMITS.wrist).ratio);
+    }
+    let fh = 1e9, kh = 1e9;
+    for (const f of [AL, AR, FL, FR]) for (const t of [CR, H, N]) fh = Math.min(fh, this.dist(f, t));
+    for (const kn of [KL, KR]) kh = Math.min(kh, this.dist(kn, CR));
+    rep.footHead = fh;
+    rep.kneeHead = kh;
+    const top = Math.max(this.p[C * 3 + 1] + this.r[C], this.p[P * 3 + 1] + this.r[P], this.p[W * 3 + 1] + this.r[W]);
+    let above = -1e9;
+    for (const i of [KL, KR, AL, AR, FL, FR, EL, ER, WL, WR, TL, TR]) above = Math.max(above, this.p[i * 3 + 1] + this.r[i] - top);
+    rep.limbAbove = above;
+    const g = this.col.groundAt(this.p[P * 3], this.p[P * 3 + 2], this.p[P * 3 + 1] + 0.2);
+    rep.lying = this.p[C * 3 + 1] - g < 0.45 && this.p[P * 3 + 1] - g < 0.45;
+    rep.travel = Math.hypot(this.p[P * 3] - this.start.x, this.p[P * 3 + 2] - this.start.z);
+    return rep;
   }
 
   /** One fixed step of the simulation. */
@@ -604,7 +874,9 @@ export class Ragdoll {
     }
     if (Math.hypot(p[0] - this.boxAt.x, p[2] - this.boxAt.z) > 1.5) this.gather();
     const tone = this.t < this.toneT ? this.toneK * (1 - this.t / this.toneT) : 0;
-    this.solve(iterations, tone);
+    // relaxed-pose tone per iteration (fewer iterations at LOD 2 take bigger bites)
+    const relax = this.t < this.relaxT ? (0.025 / iterations) * (1 - this.t / this.relaxT) : 0;
+    this.solve(iterations, tone, relax);
     // friction and inelastic contacts
     let maxMove = 0;
     // safety net: no particle moves faster than a blast could throw it (a solver fight cannot explode)
@@ -628,6 +900,8 @@ export class Ragdoll {
       }
       if (mv > maxMove) maxMove = mv;
     }
+    // joint damping: strong while he falls, stronger once he is down
+    this.dampJoints(this.t < 0.6 ? 0.12 : 0.25);
     this.t += STEP;
     this.still = maxMove < 0.002 ? this.still + STEP : 0;
     if ((this.t > 1 && this.still > 0.35) || this.t > 6) this.resting = true;
@@ -666,6 +940,7 @@ export class Ragdoll {
     const x = tmpB;
     if (d.side === 0) this.get(HR, x).sub(this.get(HL, tmpC));
     else if (d.side === 1) this.get(SR, x).sub(this.get(SL, tmpC));
+    else if (d.side >= 4) x.copy(this.nLeg[d.side - 4]);
     else x.copy(this.nArm[d.side - 2]);
     x.addScaledVector(y, -x.dot(y));
     if (x.lengthSq() < 0.09 * 0.09 && !init) {

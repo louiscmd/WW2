@@ -3,6 +3,7 @@
 import { AnimationClip, BoxGeometry, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, ShaderChunk, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { patchKitMaterial } from './breach';
 
 /** Weapons that have an authored model, by weapon id (several ids may share a model). */
 const WEAPON_FILES: Record<string, string> = {
@@ -306,6 +307,8 @@ function parseBuilding(id: string, scene: Group): BuildingAsset {
     let shared = sharedMaterials.get(m0.name);
     if (!shared) {
       sharedMaterials.set(m0.name, m0);
+      // draws breaches, broken panes and smashed furniture as gaps (see breach.ts)
+      patchKitMaterial(m0);
       shared = m0;
     }
     out.parts.push({ geometry: mesh.geometry, material: shared, matrix: mesh.matrixWorld.clone() });

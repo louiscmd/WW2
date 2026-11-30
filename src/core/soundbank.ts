@@ -7,7 +7,7 @@
 // machine-gun effect of one sample repeated.
 
 export type GunKind = 'rifle' | 'pistol' | 'smg' | 'mg' | 'atRifle' | 'aircraftGun' | 'cannon' | 'tankGun';
-export type ImpactKind = 'dirt' | 'wood' | 'metal' | 'masonry' | 'water' | 'flesh' | 'sand';
+export type ImpactKind = 'dirt' | 'wood' | 'metal' | 'masonry' | 'water' | 'flesh' | 'sand' | 'glass';
 export type BlastKind = 'grenade' | 'shell' | 'heavy' | 'bomb';
 export type Space = 'field' | 'forest' | 'urban' | 'interior';
 
@@ -212,7 +212,7 @@ function ricochet(seed: number): Float32Array {
 }
 
 function impact(kind: ImpactKind, seed: number): Float32Array {
-  const n = Math.floor((kind === 'metal' ? 0.45 : 0.3) * SR);
+  const n = Math.floor((kind === 'metal' ? 0.45 : kind === 'glass' ? 0.9 : 0.3) * SR);
   const out = new Float32Array(n);
   switch (kind) {
     case 'dirt':
@@ -241,6 +241,17 @@ function impact(kind: ImpactKind, seed: number): Float32Array {
     case 'flesh':
       mixInto(out, env(biquad(noise(n, seed), 'lowpass', 450), 0.025, 0.001), 1.6);
       break;
+    case 'glass': {
+      // the pane cracks, then shards tinkle down: short high pings scattered over most of a second
+      mixInto(out, env(biquad(noise(n, seed), 'highpass', 3000), 0.012, 0.0002), 1.4);
+      const r = rng(seed + 3);
+      for (let k = 0; k < 16; k++) {
+        const at = 0.03 + ((r() + 1) / 2) ** 1.6 * 0.7;
+        const f = 3200 + ((r() + 1) / 2) * 4800;
+        mixInto(out, tone(n, f, f * 0.98, 0.02 + ((r() + 1) / 2) * 0.03, 0.25 * Math.exp(-k * 0.08), at), 1);
+      }
+      break;
+    }
   }
   return normalize(out, 0.85);
 }
@@ -321,7 +332,7 @@ export function buildSoundBank(ctx: BaseAudioContext): SoundBank {
     gunFar[k] = [0, 1].map((v) => buf(distantShot(k, 300 + i * 10 + v)));
   });
   const impacts = {} as SoundBank['impact'];
-  (['dirt', 'wood', 'metal', 'masonry', 'water', 'flesh', 'sand'] as ImpactKind[]).forEach((k, i) => {
+  (['dirt', 'wood', 'metal', 'masonry', 'water', 'flesh', 'sand', 'glass'] as ImpactKind[]).forEach((k, i) => {
     impacts[k] = [0, 1, 2].map((v) => buf(impact(k, 500 + i * 10 + v)));
   });
   const blasts = {} as SoundBank['blast'];

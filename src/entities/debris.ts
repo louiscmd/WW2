@@ -133,7 +133,8 @@ export class DebrisSystem {
 // lies flat on its broad face on what it landed on, stays a while and then sinks away. Count is capped.
 // ---------------------------------------------------------------------------------------------------
 
-export type RubbleKind = 'tile' | 'brick' | 'plaster' | 'wood' | 'sheet';
+/** glass: window shards (short-lived); box: shop goods, parcels and crates blown off shelves (they stay). */
+export type RubbleKind = 'tile' | 'brick' | 'plaster' | 'wood' | 'sheet' | 'glass' | 'box';
 
 /** A building's roof as a surface pieces can land on and slide down (see world/buildingDamage.ts). */
 export interface RoofShape {
@@ -199,11 +200,13 @@ interface Rub {
   color: number;
   /** Shuffles taken down a stepped roof collider (see sub). */
   hops: number;
+  /** Thrown inside a building: a high floor is a real floor, not a stepped roof. */
+  indoor: boolean;
 }
 
-const KINDS: RubbleKind[] = ['tile', 'brick', 'plaster', 'wood', 'sheet'];
+const KINDS: RubbleKind[] = ['tile', 'brick', 'plaster', 'wood', 'sheet', 'glass', 'box'];
 /** Per-kind instance capacity: together the cap on rubble in the world. */
-const CAP: Record<RubbleKind, number> = { tile: 420, brick: 260, plaster: 300, wood: 160, sheet: 120 };
+const CAP: Record<RubbleKind, number> = { tile: 420, brick: 260, plaster: 300, wood: 160, sheet: 120, glass: 220, box: 160 };
 
 function geometryFor(k: RubbleKind): BufferGeometry {
   switch (k) {
@@ -221,6 +224,10 @@ function geometryFor(k: RubbleKind): BufferGeometry {
     case 'wood': return new BoxGeometry(0.1, 0.02, 0.55);
     // zinc roof sheet / tar-paper shard
     case 'sheet': return new BoxGeometry(0.42, 0.006, 0.3);
+    // a shard of window glass
+    case 'glass': return new BoxGeometry(0.1, 0.004, 0.13);
+    // a carton, parcel or small crate of shop goods
+    case 'box': return new BoxGeometry(0.3, 0.2, 0.24);
   }
 }
 
@@ -251,7 +258,7 @@ export class RubbleSystem {
       const bb = geo.boundingBox!;
       this.halfY.set(k, bb.max.y);
       this.halfXZ.set(k, Math.min(bb.max.x, bb.max.z));
-      const mat = new MeshStandardMaterial({ color: 0xffffff, roughness: k === 'sheet' ? 0.6 : 0.93, metalness: k === 'sheet' ? 0.3 : 0 });
+      const mat = new MeshStandardMaterial({ color: 0xffffff, roughness: k === 'glass' ? 0.1 : k === 'sheet' ? 0.6 : 0.93, metalness: k === 'glass' ? 0.5 : k === 'sheet' ? 0.3 : 0 });
       const mesh = new InstancedMesh(geo, mat, CAP[k]);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.setColorAt(0, _c.set(1, 1, 1));
@@ -306,7 +313,7 @@ export class RubbleSystem {
    * Throws one piece from (x, y, z) with velocity v. size scales the base geometry, color is its colour.
    * Returns false if the pool is full of pieces still in the air.
    */
-  spawn(kind: RubbleKind, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, color: number): boolean {
+  spawn(kind: RubbleKind, x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, color: number, indoor = false): boolean {
     const list = this.live.get(kind)!;
     let p: Rub;
     if (list.length < CAP[kind]) {
@@ -322,20 +329,22 @@ export class RubbleSystem {
       list.push(p);
     }
     // a clay tile or brick often breaks in two
-    const broken = kind === 'tile' || kind === 'brick' ? (Math.random() < 0.45 ? 0.45 + Math.random() * 0.35 : 1) : 0.55 + Math.random() * 0.9;
+    const broken = kind === 'tile' || kind === 'brick' ? (Math.random() < 0.45 ? 0.45 + Math.random() * 0.35 : 1) : kind === 'box' ? 0.75 + Math.random() * 0.5 : 0.55 + Math.random() * 0.9;
     p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz;
     p.q.setFromAxisAngle(_n.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(), Math.random() * 6.28);
     const w = kind === 'tile' || kind === 'sheet' ? 10 : 6;
     p.spin.set((Math.random() - 0.5) * w, (Math.random() - 0.5) * w, (Math.random() - 0.5) * w);
     p.sx = size * (kind === 'tile' || kind === 'brick' ? 1 : broken);
     p.sz = size * broken;
-    p.sy = kind === 'plaster' ? 0.7 + Math.random() * 0.9 : 1;
+    p.sy = kind === 'plaster' ? 0.7 + Math.random() * 0.9 : kind === 'box' ? size * (0.7 + Math.random() * 0.6) : 1;
     p.r = Math.max(0.025, this.halfXZ.get(kind)! * Math.min(p.sx, p.sz) * 0.6);
     p.age = 0; p.restAt = 0; p.resting = false; p.sliding = false; p.roof = null;
-    p.stay = 45 + Math.random() * 40;
+    // shards glitter a moment and are gone; goods and boards in a wrecked room stay for the battle
+    p.stay = kind === 'glass' ? 1.5 + Math.random() * 2.5 : kind === 'box' || (indoor && kind === 'wood') ? 900 : 45 + Math.random() * 40;
     // light flat pieces flutter
-    p.drag = kind === 'sheet' ? 0.5 : kind === 'tile' ? 0.06 : kind === 'wood' ? 0.08 : 0.03;
-    p.bounce = kind === 'brick' ? 0.3 : kind === 'sheet' ? 0.08 : 0.2;
+    p.drag = kind === 'sheet' ? 0.5 : kind === 'glass' ? 0.25 : kind === 'tile' ? 0.06 : kind === 'wood' ? 0.08 : 0.03;
+    p.bounce = kind === 'brick' ? 0.3 : kind === 'sheet' || kind === 'glass' ? 0.08 : kind === 'box' ? 0.15 : 0.2;
+    p.indoor = indoor;
     p.color = color;
     p.hops = 0;
     return true;
@@ -343,7 +352,7 @@ export class RubbleSystem {
 
   private blank(): Rub {
     return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, q: new Quaternion(), spin: new Vector3(), sx: 1, sy: 1, sz: 1, r: 0.05, age: 0, restAt: 0,
-      resting: false, stay: 60, drag: 0.05, bounce: 0.2, roof: null, sliding: false, color: 0xffffff, hops: 0 };
+      resting: false, stay: 60, drag: 0.05, bounce: 0.2, roof: null, sliding: false, color: 0xffffff, hops: 0, indoor: false };
   }
 
   private findRoof(x: number, z: number): RoofShape | null {
@@ -511,7 +520,7 @@ export class RubbleSystem {
       return;
     }
     p.y = floor + p.r;
-    if (impact > 3.5 && this.dustBudget >= 1 && kind !== 'sheet') {
+    if (impact > 3.5 && this.dustBudget >= 1 && kind !== 'sheet' && kind !== 'glass') {
       this.dustBudget -= 1;
       this.effects.rubbleImpact(_p.set(p.x, floor + 0.05, p.z), kind === 'wood' ? 0x6e604c : kind === 'plaster' ? 0xb3a994 : 0x8a6452,
         Math.min(1, impact / 12));
@@ -522,7 +531,7 @@ export class RubbleSystem {
     p.vz *= 0.5;
     p.spin.multiplyScalar(0.45);
     if (impact < 1.8 && p.vx * p.vx + p.vz * p.vz < 0.6) {
-      if (floor > this.heightAt(p.x, p.z) + 2.5) {
+      if (floor > this.heightAt(p.x, p.z) + 2.5 && !p.indoor) {
         // high on a building whose roof is only known as stepped colliders (no fitted slope): the steps sit
         // above and below the tiled surface, so nothing may lie there. It skitters on and drops off the
         // steps (walls turn it back); one that cannot get off within a few seconds crumbles away.

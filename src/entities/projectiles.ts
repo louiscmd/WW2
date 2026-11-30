@@ -23,6 +23,8 @@ interface Projectile extends ProjectileState {
   heard?: boolean;
   /** Self-destruct time of an anti-aircraft shell (s after firing), 0 for none. */
   fuse: number;
+  /** Went in through a window: the next wall it meets is the room's own (it bursts there, no new breach). */
+  inside?: boolean;
 }
 
 /** Sound of a bullet strike by surface. */
@@ -182,6 +184,26 @@ export class ProjectileSystem {
         if (p.m.kind === 'bomb') ctx.explode(stat.point, p.m.explosiveKg * 0.6, p.source);
         return;
       }
+      if (stat.collider && stat.collider.material === 'glass' && ctx.breakGlass) {
+        // a window pane: it shatters and the round flies on (a shell goes into the room and bursts there)
+        ctx.breakGlass(stat.collider, stat.point, dir);
+        p.inside = true;
+        if (isExplosive(p.m) && p.m.kind !== 'bomb') {
+          // the pane sets off the nose fuze: the shell bursts just inside the room (about 1 ms on, or on
+          // whatever stands nearer behind the glass)
+          const from = _exit.copy(stat.point).addScaledVector(dir, stat.thickness + 0.02);
+          const behind = ctx.world.col.raycast(from, dir, 0.8);
+          const at = from.clone().addScaledVector(dir, behind ? Math.max(0, behind.distance - 0.3) : 0.8);
+          p.alive = false;
+          ctx.explode(at, p.m.explosiveKg, p.source);
+          return;
+        }
+        if (!isExplosive(p.m) && p.m.diameterMm < 20) p.vel.multiplyScalar(0.96);
+        p.pos.copy(stat.point).addScaledVector(dir, stat.thickness + 0.02);
+        origin = p.pos.clone();
+        remaining = Math.max(0, remaining - stat.distance - stat.thickness);
+        continue;
+      }
       const thicknessCm = stat.thickness * 100;
       const pen = stat.terrain ? { penetrated: false, residualVelocity: 0 } : penetrateMaterial(p.m, speed, stat.material, thicknessCm);
       const big = p.m.diameterMm >= 20;
@@ -196,6 +218,15 @@ export class ProjectileSystem {
       } else if (p.m.kind !== 'bomb') {
         // a shell bursting on a surface blackens it
         ctx.effects.decals.scorch(stat.point, stat.normal, 0.5 + Math.cbrt(Math.max(p.m.explosiveKg, 0.01)) * 0.9, stat.collider, stat.terrain, dir);
+      }
+      if (big && p.m.kind !== 'bomb' && !stat.terrain && !(p.inside && isExplosive(p.m)) && ctx.shellOnWall) {
+        // a shell on a wall: an HE shell that blows a hole through it bursts inside the room
+        const burst = ctx.shellOnWall(stat, p.m, dir, pen.penetrated && !isExplosive(p.m));
+        if (burst && isExplosive(p.m)) {
+          p.alive = false;
+          ctx.explode(burst, p.m.explosiveKg, p.source);
+          return;
+        }
       }
       if (pen.penetrated && !isExplosive(p.m)) {
         p.vel.multiplyScalar(pen.residualVelocity / Math.max(speed, 1));

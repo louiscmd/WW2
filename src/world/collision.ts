@@ -20,6 +20,8 @@ export interface Collider {
   solid: boolean;
   /** Blocks AI line of sight. */
   opaque: boolean;
+  /** Taken out of the world (a shattered window, a wall box replaced by the pieces round a breach). */
+  removed?: boolean;
 }
 
 export interface RayHit {
@@ -130,6 +132,24 @@ export class CollisionWorld {
       }
     }
     return c;
+  }
+
+  /** Takes a box out of the world: nothing meets it any more (its entry in `colliders` stays, marked removed). */
+  removeBox(c: Collider): void {
+    if (c.removed) return;
+    c.removed = true;
+    c.solid = false;
+    c.opaque = false;
+    const r = Math.hypot(c.hx, c.hz);
+    const i0 = Math.floor((c.cx - r) / HASH), i1 = Math.floor((c.cx + r) / HASH);
+    const j0 = Math.floor((c.cz - r) / HASH), j1 = Math.floor((c.cz + r) / HASH);
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const list = this.hash.get(this.key(i, j));
+        const k = list ? list.indexOf(c.id) : -1;
+        if (k >= 0) list!.splice(k, 1);
+      }
+    }
   }
 
   private key(i: number, j: number): number {

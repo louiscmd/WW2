@@ -5,6 +5,7 @@ import type { Rng } from '../core/math';
 import type { Faction, Munition } from '../sim/ballistics';
 import type { GrenadeSpec } from '../sim/infantry';
 import type { World } from '../world/world';
+import type { Collider, RayHit } from '../world/collision';
 import type { Effects } from './effects';
 
 export type EntityKind = 'soldier' | 'tank' | 'aircraft' | 'emplacement' | 'vehicle';
@@ -76,4 +77,11 @@ export interface BattleContext {
   isPlayer(c: Combatant | null | undefined): boolean;
   /** Online: false when the victim is simulated on another machine (it applies its own damage). */
   ownsDamage?(c: Combatant): boolean;
+  /** A round struck a window pane (a COL_glass box): it shatters (world/breach.ts). */
+  breakGlass?(c: Collider, point: Vector3, dir: Vector3): void;
+  /**
+   * A shell struck a wall: an HE shell may blow a hole through it and burst inside (the burst point is
+   * returned, else null: it bursts on the face); an AP shot that penetrated leaves a small hole.
+   */
+  shellOnWall?(hit: RayHit, m: Munition, dir: Vector3, penetrated: boolean): Vector3 | null;
 }
