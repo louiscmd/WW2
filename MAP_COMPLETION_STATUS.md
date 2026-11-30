@@ -271,6 +271,9 @@ Includes the battle debris step below, plus:
   sidecar passenger seated), lean into turns, and make the handling more realistic.
 
 ## Later step: player experience (owner, 30 Nov; after the realism and physics work, which comes first)
+**Done 30 Nov (93b0882), without coins or items:** SHOP tab with "Coming soon"; loading screen (index.html, src/ui/loader.ts)
+at startup and before battles; "Last updated" stamp from the build (vite.config.ts, src/ui/buildInfo.ts); What's new
+posters (src/ui/news.ts: add an entry at the top with a new id; it pops up once). Still to do: coins and shop items.
 - **Coins and shop:** coins earned in battle (e.g. 10 per kill), a shop with a section per country (Poland, Germany,
   later the USA and the other nations) selling uniform and kit items for the player's own soldier. The player starts in
   the standard outfit the AI wears; bought items make him stand out (AI soldiers keep the standard kit). Build the
