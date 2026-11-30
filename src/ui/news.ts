@@ -1,0 +1,88 @@
+// "What's new" posters. To announce an update, add an entry at the TOP of NEWS with a new unique id:
+// the menu shows the newest one the player has not seen yet as a pop-up, once. Dismissing it marks every
+// current entry as seen, so a new player gets one poster, not a queue of old ones (they stay in the list).
+
+/** What the poster's main button does: start a battle (opens its briefing) or open a menu section. */
+export type NewsAction = { play: string } | { open: 'shop' | 'story' | 'infantry' | 'tanks' | 'aircraft' };
+
+export interface NewsItem {
+  /** Unique, never reused (stored as seen in the player's browser). */
+  id: string;
+  /** ISO date, e.g. '2026-11-30'. */
+  date: string;
+  title: string;
+  text: string;
+  /** CSS-drawn poster art: a big stencil word over a sunburst in the given colour. */
+  art?: { word: string; tone: 'red' | 'olive' | 'steel' | 'paper' };
+  action?: NewsAction;
+}
+
+export const NEWS: NewsItem[] = [
+  {
+    id: '2026-11-30-bzura-bridge', date: '2026-11-30', title: 'Cross the Bzura',
+    text: 'The Bzura bridge can now be crossed on foot, by truck and by tank, with earth ramps at both ends. Take the village on the far bank.',
+    art: { word: 'BZURA', tone: 'olive' }, action: { play: 'battle-bzura-crossing' },
+  },
+  {
+    id: '2026-11-30-breach', date: '2026-11-30', title: 'Walls give way',
+    text: 'Tank HE shells now blow holes in buildings and burst inside. Windows shatter, and the fallen drop and settle like real men.',
+    art: { word: 'BREACH', tone: 'red' }, action: { play: 'battle-warsaw' },
+  },
+  {
+    id: '2026-11-29-guns-stukas', date: '2026-11-29', title: 'Heavy guns and Stuka raids',
+    text: 'Crewed ckm wz. 30, ckm wz. 08 and MG 34 machine guns, Bofors and Flak 30 anti-aircraft guns. Ju 87 dive bombers now hit the infantry: man a gun and shoot them down.',
+    art: { word: 'FLAK', tone: 'steel' }, action: { play: 'battle-railway-town' },
+  },
+  {
+    id: '2026-11-29-random-ai', date: '2026-11-29', title: 'A different enemy every game',
+    text: 'The AI is randomised per battle, side and squad: skill, courage, flanking or waiting. Barrages and air raids fall at random times.',
+    art: { word: 'RANDOM', tone: 'paper' },
+  },
+];
+
+/** Newest entry (by date, then list order) whose id is not in `seen`, or null. */
+export function newestUnseen(news: readonly NewsItem[], seen: ReadonlySet<string>): NewsItem | null {
+  let best: NewsItem | null = null;
+  for (const n of news) if (!seen.has(n.id) && (!best || n.date > best.date)) best = n;
+  return best;
+}
+
+const KEY = 'ww2-news-seen';
+
+type Store = Pick<Storage, 'getItem' | 'setItem'>;
+const defaultStore = (): Store | null => {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/** Ids the player has seen; empty when storage is missing, blocked or corrupt. */
+export function loadSeen(store: Store | null = defaultStore()): Set<string> {
+  try {
+    const raw = store?.getItem(KEY);
+    const arr: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Remembers one or more ids as seen; silently does nothing when storage fails. */
+export function markSeen(ids: string | readonly string[], store: Store | null = defaultStore()): void {
+  try {
+    const seen = loadSeen(store);
+    for (const id of typeof ids === 'string' ? [ids] : ids) seen.add(id);
+    store?.setItem(KEY, JSON.stringify([...seen]));
+  } catch {
+    /* private mode or blocked storage: the poster may show again next time */
+  }
+}
+
+/** "30 Nov 2026" for a news date. */
+export function newsDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return y && m && d ? `${d} ${months[m - 1]} ${y}` : iso;
+}

@@ -14,6 +14,7 @@ import { Ui, allScenarios } from './ui/menus';
 import type { Room } from './online/room';
 import type { SupplyCrate } from './entities/crate';
 import { TacticalMap } from './ui/tacticalMap';
+import { loader, nextPaint } from './ui/loader';
 import { account, configured, initAccount } from './online/account';
 import { buildingAsset, loadBuildingModels, loadModels, loadTankModels, loadVehicleModels } from './world/models';
 import { key } from './core/settings';
@@ -97,8 +98,14 @@ class Game {
     this.applySettings();
     this.resize();
     this.ui.accountLine = () => (account.user ? `Online · ${account.username ?? ''}` : configured() ? 'Not signed in' : 'Local profile');
+    loader.progress(0.55, 'Loading soldiers');
+    // The loading screen stays until the soldier models for the menu are in (at most 6 s).
+    const bootDone = window.setTimeout(() => loader.hide(), 6000);
     void loadModels().then(() => {
       if (this.state === 'menu') this.ui.mainMenu();
+    }).finally(() => {
+      window.clearTimeout(bootDone);
+      if (this.state === 'menu') loader.hide();
     });
     this.ui.mainMenu();
     void initAccount();
@@ -141,14 +148,20 @@ class Game {
 
   startMission(sc: ScenarioDef, faction: Faction, room?: Room): void {
     this.room = room ?? null;
-    const loading = this.ui.loading(`LOADING ${sc.title.toUpperCase()}...`);
+    loader.show(sc.title);
     this.ui.clear();
     window.setTimeout(async () => {
+      loader.progress(0.1, 'Soldiers and weapons');
       await loadModels();
+      loader.progress(0.3, 'Vehicles');
       await loadVehicleModels();
+      loader.progress(0.45, 'Tanks and buildings');
       await Promise.all([loadTankModels(), loadBuildingModels()]);
+      loader.progress(0.7, 'Building the map');
+      await nextPaint();
       this.battle?.dispose();
       this.battle = new Battle(sc, this.renderer, room);
+      loader.progress(0.95, 'Deploying');
       this.faction = faction;
       this.renderer.toneMappingExposure = this.battle.world.atmosphere.exposure; // weather-adjusted
       this.player.reset();
@@ -158,7 +171,7 @@ class Game {
       } catch (e) {
         console.error('Audio failed to start; playing without sound.', e);
       }
-      loading.remove();
+      loader.hide();
       this.state = 'deploy';
       this.respawnAt = 0;
       this.ui.deploy(this.battle, 0, true, faction);

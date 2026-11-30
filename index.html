@@ -5,8 +5,77 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>World War II: Poland 1939</title>
     <meta name="description" content="Combined-arms WWII game set in Poland, September 1939: infantry, aircraft and tanks." />
+    <style>
+      /* Loading screen: inline so it paints before the game bundle loads. src/ui/loader.ts drives it. */
+      html, body { margin: 0; height: 100%; background: #0e0f0c; }
+      #boot {
+        position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        padding: 24px 16px; box-sizing: border-box; color: #ece4cc; font-family: 'Courier New', Courier, monospace; text-align: center;
+        background:
+          radial-gradient(ellipse at center, rgba(0,0,0,0) 35%, rgba(0,0,0,0.75) 100%),
+          repeating-linear-gradient(0deg, rgba(236,228,204,0.035) 0 1px, transparent 1px 48px),
+          repeating-linear-gradient(90deg, rgba(236,228,204,0.035) 0 1px, transparent 1px 48px),
+          linear-gradient(160deg, #2b2d1e 0%, #1a1b13 55%, #0e0f0c 100%);
+        transition: opacity 0.45s ease;
+      }
+      #boot.done { opacity: 0; pointer-events: none; }
+      #boot.gone { display: none; }
+      #boot .stamp {
+        font-family: Impact, 'Arial Black', sans-serif; letter-spacing: 0.25em; font-size: 13px; color: rgba(179,38,43,0.8);
+        border: 2px solid rgba(179,38,43,0.6); padding: 3px 12px; transform: rotate(-3deg); margin-bottom: 22px;
+      }
+      #boot h1 {
+        margin: 0; font-family: Impact, 'Arial Black', sans-serif; font-weight: 400; letter-spacing: 0.08em; line-height: 0.95;
+        font-size: clamp(30px, 6vw, 58px); text-shadow: 0 3px 0 rgba(0,0,0,0.6);
+      }
+      #boot h1 span { display: block; color: #b3262b; font-size: 1.25em; }
+      #boot .sub { margin-top: 14px; min-height: 1.2em; letter-spacing: 0.25em; font-size: 12px; text-transform: uppercase; color: rgba(236,228,204,0.6); }
+      #boot .bar { width: min(420px, 100%); height: 8px; margin-top: 34px; border: 1px solid rgba(236,228,204,0.35); padding: 2px; box-sizing: border-box; }
+      #boot .bar i { display: block; height: 100%; width: 8%; background: repeating-linear-gradient(135deg, #b3262b 0 8px, #9a1f24 8px 16px); transition: width 0.25s ease; }
+      #boot .step { margin-top: 10px; font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: rgba(236,228,204,0.55); }
+      #boot .tip { max-width: 560px; margin-top: 34px; font-size: 13px; line-height: 1.6; font-style: italic; color: #d8ccab; transition: opacity 0.4s; min-height: 3.2em; }
+      @media (max-height: 560px) {
+        #boot .stamp { margin-bottom: 10px; }
+        #boot h1 { font-size: clamp(26px, 9vh, 48px); }
+        #boot .bar { margin-top: 16px; }
+        #boot .tip { margin-top: 14px; min-height: 0; }
+      }
+      #boot .tip b { font-style: normal; letter-spacing: 0.15em; font-size: 11px; color: rgba(236,228,204,0.55); display: block; margin-bottom: 4px; }
+    </style>
   </head>
   <body>
+    <div id="boot" role="status" aria-live="polite">
+      <div class="stamp">WRZESIEŃ 1939</div>
+      <h1>WORLD WAR II<span>POLAND 1939</span></h1>
+      <div class="sub" id="boot-sub">Infantry · Air · Armour</div>
+      <div class="bar"><i id="boot-bar"></i></div>
+      <div class="step" id="boot-step">Loading</div>
+      <div class="tip"><b>FROM THE HISTORY</b><span id="boot-tip"></span></div>
+    </div>
+    <script>
+      (function () {
+        var tips = [
+          '1 September 1939, 4:45: the battleship Schleswig-Holstein opened fire on the Polish depot at Westerplatte.',
+          'About 200 men held Westerplatte for seven days before Major Sucharski surrendered on 7 September.',
+          'The Battle of the Bzura (9-22 September) was the largest Polish counter-attack of the campaign.',
+          'The 7TP was the Polish Army\'s main light tank; its 37 mm Bofors gun could defeat every German tank of 1939.',
+          'The PZL P.11c fighter was outclassed by the Bf 109, yet Polish pilots claimed over 100 German aircraft.',
+          'On 17 September 1939 the Soviet Union invaded Poland from the east.',
+          'Warsaw held out under siege and bombing until it capitulated on 28 September 1939.',
+          'The last major battle, at Kock, ended on 5 October 1939 when General Kleeberg\'s group laid down its arms.',
+          'The kb ppanc wz. 35 anti-tank rifle was kept secret until the war; crates were sealed until mobilisation.',
+          'The Polish Post Office in Gdańsk was defended by its staff for most of 1 September 1939.'
+        ];
+        var i = Math.floor(Math.random() * tips.length), el = document.getElementById('boot-tip');
+        function next() {
+          var boot = document.getElementById('boot');
+          if (boot && boot.className.indexOf('gone') >= 0) return;
+          el.textContent = tips[i++ % tips.length];
+        }
+        next();
+        setInterval(next, 6000);
+      })();
+    </script>
     <canvas id="game"></canvas>
     <canvas id="hud"></canvas>
     <div class="grain"></div>

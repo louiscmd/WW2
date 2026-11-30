@@ -31,6 +31,8 @@ import { keyName } from '../core/settings';
 import { TERRAINS } from '../sim/terrain';
 import { Battle, DeployChoice, SpawnState } from '../game/battle';
 import { ScenarioDef, SCENARIOS } from '../game/scenarios';
+import { buildStamp } from './buildInfo';
+import { loadSeen, markSeen, NEWS, type NewsItem, newestUnseen, newsDate } from './news';
 
 let battleList: ScenarioDef[] | null = null;
 /** Built-in battles plus the story maps in Battle Mode. */
@@ -46,7 +48,7 @@ export interface UiActions {
   settingsChanged(): void;
 }
 
-type Section = 'customization' | 'story' | 'play' | 'aircraft' | 'infantry' | 'tanks' | 'multiplayer' | 'missions' | 'vehicles' | 'settings' | 'profile';
+type Section = 'customization' | 'story' | 'play' | 'aircraft' | 'infantry' | 'tanks' | 'multiplayer' | 'missions' | 'vehicles' | 'settings' | 'profile' | 'shop' | 'news';
 
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -84,14 +86,6 @@ export class Ui {
     return this.screen !== null;
   }
 
-  loading(text: string): HTMLElement {
-    const el = document.createElement('div');
-    el.className = 'loading';
-    el.textContent = text;
-    document.body.appendChild(el);
-    return el;
-  }
-
   // ------------------------------------------------------------------------------------------
   /**
    * Main menu. Without a section: the landing page, with the player's soldier (or aircraft or tank)
@@ -104,23 +98,99 @@ export class Ui {
     }
     const items: [Section, string][] = [
       ['story', 'STORY MODE'], ['multiplayer', 'MULTIPLAYER'], ['infantry', 'INFANTRY'], ['aircraft', 'AIRCRAFT'], ['tanks', 'TANKS'],
-      ['customization', 'CUSTOMIZATION'], ['profile', 'PLAYER PROFILE'], ['settings', 'SETTINGS'],
+      ['customization', 'CUSTOMIZATION'], ['shop', 'SHOP'], ['profile', 'PLAYER PROFILE'], ['settings', 'SETTINGS'],
     ];
     const landing = !section;
     const won = profile.missionsWon, kills = profile.kills;
     const el = this.mount(`
       <div class="menu-wrap ${landing ? 'landing' : ''}">
-        <div>
+        <div class="menu-side">
           <div class="brand"><h1>WORLD WAR II<span>POLAND 1939</span></h1><p>Wrzesień 1939 · Infantry · Air · Armour</p></div>
           <nav class="main">${items.map(([k, l]) => `<button data-s="${k}" class="${k === section ? 'active' : ''}">${l}</button>`).join('')}</nav>
+          <div class="menu-foot"><button class="news-btn ${section === 'news' ? 'active' : ''}" data-s="news">What's new</button>
+            <div class="build-stamp">${esc(buildStamp())}</div></div>
         </div>
         ${landing ? `<div class="stage-area" id="stage"><div class="userbox"><div class="callsign">${esc(profile.callsign)}</div><div class="muted">${this.accountLine()} · ${kills} kills · ${won} missions won</div></div>
           <div class="stage-hint muted">Drag to rotate · wheel to zoom · change the look in Customization · <kbd>F10</kbd> fullscreen</div></div>` : '<section class="panel" id="panel"></section>'}
       </div>`, landing ? 'screen clear' : 'screen');
-    el.querySelectorAll<HTMLButtonElement>('nav.main button').forEach((b) => b.addEventListener('click', () => this.mainMenu(b.dataset.s as Section)));
+    el.querySelectorAll<HTMLButtonElement>('nav.main button, .news-btn').forEach((b) => b.addEventListener('click', () => this.mainMenu(b.dataset.s as Section)));
     this.showcase(landing ? 0.32 : 0);
     if (landing) this.stage.attach(el.querySelector<HTMLElement>('#stage')!);
     else this.section(el.querySelector<HTMLElement>('#panel')!, section);
+    if (landing) {
+      const n = newestUnseen(NEWS, loadSeen());
+      if (n) this.poster(n);
+    }
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // "What's new": posters, the pop-up and the list
+
+  private posterEl: HTMLElement | null = null;
+
+  private posterArt(n: NewsItem): string {
+    return n.art ? `<div class="poster-art tone-${n.art.tone}"><span>${esc(n.art.word)}</span></div>` : '';
+  }
+
+  private newsAction(n: NewsItem): void {
+    const a = n.action;
+    if (!a) return;
+    if ('play' in a) {
+      const sc = allScenarios().find((x) => x.id === a.play);
+      if (sc) this.briefing(sc);
+    } else this.mainMenu(a.open);
+  }
+
+  /** Pop-up poster for an update the player has not seen; stays across menu re-renders. */
+  private poster(n: NewsItem): void {
+    if (this.posterEl) return;
+    const el = document.createElement('div');
+    el.className = 'poster-back';
+    el.innerHTML = `<div class="poster" role="dialog" aria-label="What's new">
+        <div class="poster-kicker">What's new · ${esc(newsDate(n.date))}</div>${this.posterArt(n)}
+        <h2>${esc(n.title)}</h2><p>${esc(n.text)}</p>
+        <div class="row">${n.action ? `<button class="btn" data-a="go">${'play' in n.action ? 'Play' : 'Open'}</button>` : ''}<button class="btn secondary" data-a="close">Close</button></div>
+      </div>`;
+    const close = (): void => {
+      markSeen(NEWS.map((x) => x.id));
+      el.remove();
+      this.posterEl = null;
+    };
+    el.addEventListener('click', (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+      if (e.target === el || a === 'close') close();
+      else if (a === 'go') {
+        close();
+        this.newsAction(n);
+      }
+      if (a) audio.click();
+    });
+    this.root.appendChild(el);
+    this.posterEl = el;
+  }
+
+  private newsPanel(panel: HTMLElement): void {
+    panel.innerHTML = `<h2>What's new</h2><p class="muted">Recent updates to the front.</p>
+      <div class="news-list">${NEWS.map((n, i) => `<article class="news-item">${this.posterArt(n)}<div>
+        <div class="muted small">${esc(newsDate(n.date))}</div><h3>${esc(n.title)}</h3><p>${esc(n.text)}</p>
+        ${n.action ? `<button class="btn secondary" data-n="${i}">${'play' in n.action ? 'Play' : 'Open'}</button>` : ''}</div></article>`).join('')}</div>`;
+    panel.querySelectorAll<HTMLButtonElement>('[data-n]').forEach((b) => b.addEventListener('click', () => {
+      audio.click();
+      this.newsAction(NEWS[Number(b.dataset.n)]);
+    }));
+  }
+
+  private shopPanel(panel: HTMLElement): void {
+    const nations = [['Poland', 'Wojsko Polskie: rogatywka caps, wz. 31 helmets, greatcoats, kit'], ['Germany', 'Wehrmacht: field caps, M35 helmets, tunics, kit']];
+    panel.innerHTML = `<h2>Shop</h2>
+      <p class="shop-soon">Uniforms and kit for your own soldier. <b>Coming soon.</b></p>
+      <div class="cards">${nations.map(([n, d]) => `<div class="card disabled" aria-disabled="true"><div class="k">${n}</div><div class="s">${d}</div><div class="d"><span class="tag">Coming soon</span></div></div>`).join('')}</div>
+      <p class="muted small" style="margin-top:14px">More nations later.</p>
+      <div class="row"><button class="btn secondary" id="shop-back">Back</button></div>`;
+    panel.querySelector('#shop-back')!.addEventListener('click', () => {
+      audio.click();
+      this.mainMenu();
+    });
   }
 
   /** One line about the online account (filled in by the accounts module). */
@@ -297,6 +367,10 @@ export class Ui {
       this.settingsForm(panel);
     } else if (s === 'profile') {
       this.profilePanel(panel);
+    } else if (s === 'shop') {
+      this.shopPanel(panel);
+    } else if (s === 'news') {
+      this.newsPanel(panel);
     }
   }
 
