@@ -179,6 +179,10 @@ enterable building entered; AI watched attacking and defending each objective; o
   confinement), windows shatter and stay broken, furniture smashed, goods spilled; AP punches a small hole. Open: nav
   does not path through breaches; shadows show solid walls; no damage on far LOD; breaches/glass not synced online;
   shells hitting a spot with a stove or cross wall right behind burst outside; grenades in closed rooms are now deadlier.
+- **ccb7d88:** Panzer IV Ausf. C (tools/blender/tanks/pz4c.py, spec 'pz4c'); 7.5 cm HE opens ~2.6 m in brick; artillery
+  and bombs breach buildings through src/world/breach.ts. Not checked: men killed inside by Pz IV HE (test soldiers
+  snapped back), Railway Town shots, driving it by keyboard; breaches from artillery/bombs not synced online; a door
+  frame can hang in a breach.
 - **Still open from reaction physics:** roof tiles, debris and rubble, objects with weight, plaster chips (after 5 Dec).
 
 ## Left open when the 29 Nov workflow stopped at the weekly usage cap
