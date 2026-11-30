@@ -66,7 +66,8 @@ export interface BattleContext {
   time: number;
   combatants(): Iterable<Combatant>;
   fire(p: ProjectileSpawn): void;
-  explode(point: Vector3, explosiveKg: number, source: Combatant | null): void;
+  /** walls: a heavy burst (artillery, a bomb) also breaches the walls in reach (world/breach.ts blastWalls). */
+  explode(point: Vector3, explosiveKg: number, source: Combatant | null, opts?: { walls?: boolean }): void;
   throwGrenade(origin: Vector3, velocity: Vector3, spec: GrenadeSpec, source: Combatant): void;
   /** Nearest live grenade within radius (AI uses it to scatter), or null. */
   grenadeNear?(pos: Vector3, radius: number): Vector3 | null;

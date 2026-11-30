@@ -185,7 +185,7 @@ export function barrage(b: Battle, center: { x: number; z: number }, radius: num
         audio.shot('tankGun', from);
       }
       const p = new Vector3(s.x, b.world.col.heightAt(s.x, s.z) + 0.5, s.z);
-      b.later(flight, () => b.explode(p, s.ranging ? kg * 0.8 : kg * rand(rng, 0.85, 1.15), null));
+      b.later(flight, () => b.explode(p, s.ranging ? kg * 0.8 : kg * rand(rng, 0.85, 1.15), null, { walls: true }));
     });
   }
 }

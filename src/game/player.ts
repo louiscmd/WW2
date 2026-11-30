@@ -32,6 +32,7 @@ const DRIVER_SEAT: Record<string, { side: number; back: number; below: number }>
   pz1b: { side: -0.2, back: 1.05, below: 0.1 },
   pz2c: { side: -0.22, back: 1.1, below: 0.1 },
   pz3e: { side: -0.22, back: 1.2, below: 0.12 },
+  pz4c: { side: -0.166, back: 0.8, below: 0.26 }, // the model's cam_driver, just behind the Fahrersehklappe
 };
 
 export type TankCam = 'third' | 'gunner' | 'driver' | 'commander';

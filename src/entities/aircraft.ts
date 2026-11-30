@@ -573,7 +573,7 @@ export class Aircraft implements Combatant {
     }
     // Fuselage wreck stays where it hit, tipped over.
     this.model.rotateZ(this.rng.range(-0.6, 0.6));
-    if (bombsKg > 0) ctx.explode(pos, bombsKg * 0.7, this.lastAttacker);
+    if (bombsKg > 0) ctx.explode(pos, bombsKg * 0.7, this.lastAttacker, { walls: true });
     if (fuelFire) {
       ctx.effects.fireball(pos, Math.min(2.5, 0.8 + s.fuelKg / 600));
       ctx.effects.burn(() => (ctx.time - this.destroyedAt < 150 ? this.state.pos : null), 150, 'fire', 1.2);

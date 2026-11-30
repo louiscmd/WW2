@@ -96,6 +96,8 @@ export const MISSIONS: CampaignMission[] = [
       attacker: DE, playable: [PL], timeLimitS: 720, baseEvents: false, motorPool: [], convoys: [],
       tickets: { [PL]: 80, [DE]: 110 },
       infantry: { [PL]: 14, [DE]: 18 },
+      // a Panzer IV supports the attack on the town (its 7.5 cm HE breaches the houses the defenders hold)
+      extraTanks: { [DE]: ['pz4c'] },
       atmosphere: DAWN,
       briefing: {
         [PL]: 'Hold the west end of the town, the church square and the railway station until the last train has left. Use the houses: walls stop rifle bullets, windows do not.',
@@ -297,7 +299,7 @@ export const MISSIONS: CampaignMission[] = [
       infantry: { [PL]: 12, [DE]: 16 },
       atmosphere: OVERCAST,
       zones: [{ id: 'bridge', name: 'Bzura Bridge', x: B.bridge.x, z: B.bridge.z - 30, radius: 30, captureTime: 30 }],
-      extraTanks: { [DE]: ['pz1b', 'pz2c'] },
+      extraTanks: { [DE]: ['pz2c', 'pz4c'] },
       protect: [{ id: 'convoy', label: 'Get the column across: lose no more than 2 lorries', side: PL, maxLosses: 2 }],
       motorPool: [],
       convoys: [{ faction: PL, ids: ['pf621', 'pf621', 'pf621', 'pf621'], route: [{ x: 40, z: 250 }, { x: 20, z: 120 }, { x: 0, z: 40 }, { x: 0, z: -60 }, { x: -40, z: -600 }, { x: -60, z: -1100 }], cargo: 0, kmh: 24, tag: 'convoy' }],
@@ -351,7 +353,7 @@ export const MISSIONS: CampaignMission[] = [
         { id: 'de_barricade', name: 'Captured barricade', kind: 'fob', faction: DE, zone: 'barricade', x: A.barricade.x - 30, z: A.barricade.z + 30, crate: false },
         { id: 'de_square', name: 'Square (west side)', kind: 'position', faction: DE, zone: 'square', x: A.square.x - 60, z: A.square.z + 50, crate: false },
       ],
-      extraTanks: { [DE]: ['pz1b', 'pz2c', 'pz2c'] },
+      extraTanks: { [DE]: ['pz1b', 'pz2c', 'pz4c'] },
       baseEvents: false,
       extraEvents: [
         say('wa-1', 'nowicki', 'Tanks on the avenue! Anti-tank rifles to the barricade, aim for the sides!', 15),

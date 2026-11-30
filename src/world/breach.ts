@@ -30,23 +30,52 @@ import { audio } from '../core/audio';
 // ---------------------------------------------------------------------------------------------------
 
 /** Crater/hole diameter per cube root of the charge (m per kg^(1/3)) by wall material. */
-const BREACH_K: Partial<Record<SurfaceMaterial, number>> = { brick: 3.0, concrete: 1.7, wood: 4.4, sandbag: 1.4, earth: 2.0, steel: 0.6 };
+export const BREACH_K: Partial<Record<SurfaceMaterial, number>> = { brick: 3.0, concrete: 1.7, wood: 4.4, sandbag: 1.4, earth: 2.0, steel: 0.6 };
 
 /**
  * The hole an explosive shell blows in a wall of the given material and thickness (m): its diameter and
  * whether it goes through. The crater scales with the cube root of the charge (blast scaling); it goes
  * through when the crater reaches past about two thirds of the wall. Masonry needs a real charge to be
  * holed at all (a 2 cm shell only spalls brick). A 37 mm HE shell (25 g) holes a 2-brick wall about
- * 0.9 m across; a 47 mm (60 g) about 1.2 m. An AP shot (no charge) leaves a hole about twice its calibre.
+ * 0.9 m across; a 47 mm (60 g) about 1.2 m; a 7.5 cm Sprgr. 34 (0.66 kg) about 2.6 m; a 10.5 cm field howitzer
+ * shell (about 2 kg) about 3.8 m; heavier shells and bombs up to CRATER_MAX (performance cap). An AP shot (no
+ * charge) leaves a hole about twice its calibre.
  */
 export function breachSize(explosiveKg: number, diameterMm: number, material: SurfaceMaterial, thicknessM: number): { diameter: number; through: boolean } {
   if (explosiveKg <= 0) return { diameter: Math.max(0.05, diameterMm * 0.0022), through: false };
   const k = BREACH_K[material] ?? 3.0;
-  const crater = Math.min(4, k * Math.cbrt(explosiveKg));
+  const crater = Math.min(CRATER_MAX, k * Math.cbrt(explosiveKg));
   const masonry = material === 'brick' || material === 'concrete';
   const through = crater * 0.5 >= thicknessM * 0.65 && (!masonry || explosiveKg >= 0.012) && material !== 'steel';
   return { diameter: through ? crater : crater * 0.6, through };
 }
+
+/** Largest hole a single burst blows (m): a heavy shell or a bomb takes out most of a house front. */
+export const CRATER_MAX = 8;
+
+/**
+ * A burst that is not on the wall but standoff metres from it (a shell landing beside a house, a bomb in the
+ * street): the hole shrinks with the distance and is gone beyond about half the contact crater (plus a little).
+ * At contact it is breachSize.
+ */
+export function standoffBreach(explosiveKg: number, material: SurfaceMaterial, thicknessM: number, standoff: number): { diameter: number; through: boolean } {
+  if (explosiveKg <= 0) return { diameter: 0, through: false };
+  const contact = breachSize(explosiveKg, 0, material, thicknessM);
+  const d0 = Math.min(CRATER_MAX, (BREACH_K[material] ?? 3.0) * Math.cbrt(explosiveKg));
+  const reach = 0.45 * d0 + 0.3;
+  const f = 1 - Math.max(0, standoff) / reach;
+  if (f <= 0) return { diameter: 0, through: false };
+  const diameter = (contact.through ? d0 : d0 * 0.6) * f;
+  const masonry = material === 'brick' || material === 'concrete';
+  const through = diameter * 0.5 >= thicknessM * 0.65 && (!masonry || explosiveKg >= 0.012) && material !== 'steel';
+  return { diameter, through };
+}
+
+/**
+ * What is left of a wall pier or lintel beside a breach falls in when it is narrower than this (m): a big
+ * hole takes the whole panel between two windows with it, a small one leaves a thin pier standing.
+ */
+export const pierCollapse = (r: number): number => 0.1 + 0.25 * r;
 
 /** Ragged outline of a breach: radius at angle th (the shader draws the same outline). */
 export function raggedRadius(r: number, th: number, seed: number): number {
@@ -61,14 +90,19 @@ export interface WallPiece { u: number; y: number; hu: number; hy: number }
 /**
  * A wall box (half length hL along the wall, half height hY, local centre 0) with a square opening of half
  * size a centred at (lu, ly): the pieces that remain (left, right, below, above the opening). Pieces thinner
- * than 2 cm are dropped.
+ * than 2 cm are dropped; pieces narrower than minU (or lower than minY) collapse: they go into `dropped`.
  */
-export function wallPieces(hL: number, hY: number, lu: number, ly: number, a: number): WallPiece[] {
+export function wallPieces(hL: number, hY: number, lu: number, ly: number, a: number, minU = 0.02, minY = 0.02, dropped?: WallPiece[]): WallPiece[] {
   const out: WallPiece[] = [];
   const u0 = Math.max(-hL, lu - a), u1 = Math.min(hL, lu + a);
   const y0 = Math.max(-hY, ly - a), y1 = Math.min(hY, ly + a);
   const push = (ua: number, ub: number, ya: number, yb: number): void => {
     if (ub - ua < 0.02 || yb - ya < 0.02) return;
+    if (ub - ua < minU || yb - ya < minY) {
+      // a pier or a lintel too thin to stand beside the hole: it comes down with it
+      dropped?.push({ u: (ua + ub) / 2, y: (ya + yb) / 2, hu: (ub - ua) / 2, hy: (yb - ya) / 2 });
+      return;
+    }
     out.push({ u: (ua + ub) / 2, y: (ya + yb) / 2, hu: (ub - ua) / 2, hy: (yb - ya) / 2 });
   };
   if (u1 <= u0 || y1 <= y0) return [{ u: 0, y: 0, hu: hL, hy: hY }]; // the opening misses the box
@@ -136,6 +170,8 @@ export function roomClosure(col: CollisionWorld, p: Vector3): number {
 // ---------------------------------------------------------------------------------------------------
 const TEX_W = 512;
 const HOLE_MAX = 64, GLASS_MAX = 512, PROP_MAX = 128;
+/** Holes kept free for tank shells when artillery and bombs breach walls. */
+const HOLE_RESERVE = 16;
 const cutData = new Float32Array(TEX_W * 6 * 4);
 const cutTex = new DataTexture(cutData, TEX_W, 6, RGBAFormat, FloatType);
 cutTex.magFilter = NearestFilter;
@@ -212,10 +248,10 @@ const GOODS = [0xa58a5f, 0x8d6b45, 0xc2b08a, 0x6d7a5a, 0x9a4b3a, 0xd8d0b8, 0x4f5
 const _p = new Vector3();
 const _q = new Vector3();
 
-export interface BreachStats { windows: number; breaches: number; craters: number; propsWrecked: number; goodsSpilled: number }
+export interface BreachStats { windows: number; breaches: number; craters: number; propsWrecked: number; goodsSpilled: number; piersDown: number }
 
 export class BreachSystem {
-  readonly stats: BreachStats = { windows: 0, breaches: 0, craters: 0, propsWrecked: 0, goodsSpilled: 0 };
+  readonly stats: BreachStats = { windows: 0, breaches: 0, craters: 0, propsWrecked: 0, goodsSpilled: 0, piersDown: 0 };
   /** Breach holes made (centre, radius, wall normal), for checks. */
   readonly holes: { center: Vector3; radius: number; normal: Vector3; opening: number }[] = [];
   private readonly tubeMats = new Map<SurfaceMaterial, MeshStandardMaterial>();
@@ -381,8 +417,11 @@ export class BreachSystem {
         }
         const kx = this.axes(k);
         const ku = (center.x - k.cx) * kx.u.x + (center.z - k.cz) * kx.u.z;
-        const pieces = wallPieces(kx.hl, k.hy, ku, center.y - k.cy, a);
+        const minU = pierCollapse(r);
+        const fallen: WallPiece[] = [];
+        const pieces = wallPieces(kx.hl, k.hy, ku, center.y - k.cy, a, minU, minU * 0.6, fallen);
         this.col.removeBox(k);
+        for (const q of fallen) this.collapsePiece(k, kx, q);
         for (const q of pieces) {
           const wx = k.cx + kx.u.x * q.u, wz = k.cz + kx.u.z * q.u;
           this.col.addBox(wx, k.cy + q.y, wz, kx.thinX ? k.hx : q.hu, q.hy, kx.thinX ? q.hu : k.hz, k.yaw, k.material, true, true);
@@ -391,6 +430,86 @@ export class BreachSystem {
     }
     this.holes.push({ center, radius: r, normal: ax.n.clone(), opening });
     return center;
+  }
+
+  /**
+   * A pier or lintel left too thin beside a breach comes down: it is no longer drawn (a box in the cut list)
+   * and falls as bricks and plaster on both sides of the wall.
+   */
+  private collapsePiece(k: Collider, kx: { n: Vector3; u: Vector3; ht: number; thinX: boolean }, q: WallPiece): void {
+    const wx = k.cx + kx.u.x * q.u, wz = k.cz + kx.u.z * q.u, wy = k.cy + q.y;
+    const i = CUT_UNIFORMS.cutProps.value;
+    if (i < PROP_MAX) {
+      const t = kx.ht + 0.08; // the plaster faces stand a little proud of the collider
+      writeCut(4, i, [wx, wy, wz, k.cos], kx.thinX ? [t, q.hy + 0.01, q.hu + 0.01, k.sin] : [q.hu + 0.01, q.hy + 0.01, t, k.sin]);
+      CUT_UNIFORMS.cutProps.value = i + 1;
+    }
+    this.stats.piersDown++;
+    const n = Math.min(30, Math.round(8 + 6 * q.hu * q.hy * 4));
+    const wood = k.material === 'wood';
+    for (let j = 0; j < n; j++) {
+      const s = (Math.random() * 2 - 1) * q.hu, h = (Math.random() * 2 - 1) * q.hy, side = Math.random() < 0.5 ? 1 : -1;
+      const sp = 0.5 + Math.random() * 2.5;
+      const kind = wood ? 'wood' : Math.random() < 0.6 ? 'brick' : 'plaster';
+      this.rubble.spawn(kind, wx + kx.u.x * s, wy + h, wz + kx.u.z * s,
+        kx.n.x * side * sp + (Math.random() - 0.5), Math.random() * 1.5, kx.n.z * side * sp + (Math.random() - 0.5),
+        0.6 + Math.random() * 0.7, kind === 'brick' ? (k.material === 'concrete' ? 0x8f8d86 : 0x8e5442) : kind === 'plaster' ? 0xc8bca4 : 0x6e5a42);
+    }
+  }
+
+  /**
+   * A heavy burst (an artillery shell or a bomb) near buildings: every wall in reach that it can see takes a
+   * hole sized by the charge and the standoff (standoffBreach), cut through the colliders as a shell breach
+   * is. At most maxWalls walls per burst, and a reserve of holes is kept for tank shells (performance cap).
+   * Returns the number of walls breached.
+   */
+  blastWalls(p: Vector3, explosiveKg: number, maxWalls = 3): number {
+    if (explosiveKg < 0.3) return 0;
+    const d0 = Math.min(CRATER_MAX, 3.0 * Math.cbrt(explosiveKg));
+    const reach = 0.45 * d0 + 0.3 + 0.75;
+    const cand: [Collider, number, Vector3][] = [];
+    this.col.forEachNear(p.x - reach, p.x + reach, p.z - reach, p.z + reach, (c) => {
+      if (c.removed || !c.solid || !c.opaque || !WALLS.has(c.material)) return;
+      const ax = this.axes(c);
+      if (ax.ht > 0.75 || ax.hl < 0.3 || c.hy < 0.5) return;
+      // the nearest point of the box
+      const dx = p.x - c.cx, dz = p.z - c.cz;
+      const lx = dx * c.cos - dz * c.sin, lz = dx * c.sin + dz * c.cos;
+      const fx = Math.max(-c.hx, Math.min(c.hx, lx)), fz = Math.max(-c.hz, Math.min(c.hz, lz));
+      const q = new Vector3(c.cx + fx * c.cos + fz * c.sin, Math.max(c.cy - c.hy, Math.min(c.cy + c.hy, p.y)), c.cz - fx * c.sin + fz * c.cos);
+      const d = q.distanceTo(p);
+      if (d < reach) cand.push([c, d, q]);
+    });
+    cand.sort((a, b) => a[1] - b[1]);
+    let n = 0;
+    for (const [c, d, q] of cand) {
+      if (n >= maxWalls || CUT_UNIFORMS.cutHoles.value >= HOLE_MAX - HOLE_RESERVE) break;
+      if (c.removed) continue; // already cut by a hole through the same wall
+      const ax = this.axes(c);
+      const size = standoffBreach(explosiveKg, c.material, ax.ht * 2, d);
+      if (size.diameter < 0.3) continue;
+      // only a wall the burst sees (not the back wall of the house behind the front one)
+      if (d > 0.3) {
+        const dir = q.clone().sub(p).normalize();
+        const h = this.col.raycast(p, dir, d + 0.05, { opaqueOnly: true });
+        if (h && h.collider !== c && h.distance < d - 0.3) continue;
+      }
+      const out = ax.n.clone().multiplyScalar(Math.sign(ax.n.x * (p.x - c.cx) + ax.n.z * (p.z - c.cz)) || 1);
+      const r = size.diameter / 2;
+      if (!size.through) {
+        this.stats.craters++;
+        this.spall(q, out, c.material, r, 0.5);
+        continue;
+      }
+      const center = this.addHole(c, q, r, true);
+      if (!center) break;
+      this.stats.breaches++;
+      n++;
+      const into = out.clone().negate();
+      this.spall(center.clone().addScaledVector(into, ax.ht), into, c.material, r, 1);
+      this.spall(center.clone().addScaledVector(out, ax.ht), out, c.material, r, 0.4);
+    }
+    return n;
   }
 
   /** The hole's ragged reveal: the inside of the wall (brick, concrete or split boards) around the opening. */

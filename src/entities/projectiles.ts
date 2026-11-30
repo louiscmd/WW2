@@ -249,7 +249,7 @@ export class ProjectileSystem {
         return;
       }
       p.alive = false;
-      if (isExplosive(p.m)) ctx.explode(stat.point.clone().addScaledVector(stat.normal, 0.3), p.m.explosiveKg, p.source);
+      if (isExplosive(p.m)) ctx.explode(stat.point.clone().addScaledVector(stat.normal, 0.3), p.m.explosiveKg, p.source, p.m.kind === 'bomb' ? { walls: true } : undefined);
       return;
     }
   }

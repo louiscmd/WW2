@@ -181,7 +181,7 @@ export const SCENARIOS: ScenarioDef[] = [
       { id: 'pl_staging', name: 'North bank staging area', kind: 'staging', faction: Faction.Poland, x: BZURA.polishBase.x, z: BZURA.polishBase.z, crate: true, vehicles: ['7tp', 'vickers_e', 'tks'] },
       { id: 'pl_wood', name: 'Willows by the meadow ditch (forward)', kind: 'fob', faction: Faction.Poland, x: -150, z: -150, crate: true, classes: [0, 2, 5, 1] },
       { id: 'pl_bridge', name: 'Bridgehead', kind: 'position', faction: Faction.Poland, zone: 'bridge', x: 20, z: 60, crate: false, vehicles: ['7tp', 'tks'] },
-      { id: 'de_village', name: 'Village HQ', kind: 'base', faction: Faction.Germany, x: BZURA.germanBase.x, z: BZURA.germanBase.z, crate: true, vehicles: ['pz2c', 'pz1b', 'pz3e'] },
+      { id: 'de_village', name: 'Village HQ', kind: 'base', faction: Faction.Germany, x: BZURA.germanBase.x, z: BZURA.germanBase.z, crate: true, vehicles: ['pz2c', 'pz1b', 'pz3e', 'pz4c'] },
       { id: 'de_manor', name: 'Manor', kind: 'position', faction: Faction.Germany, zone: 'village', x: BZURA.manor.x + 30, z: BZURA.manor.z - 20, crate: true, classes: [0, 1, 2, 5] },
     ],
     historical:

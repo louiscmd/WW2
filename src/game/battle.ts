@@ -286,10 +286,13 @@ export class Battle implements BattleContext {
     return !this.net || this.net.owns(c);
   }
 
-  explode(point: Vector3, explosiveKg: number, source: Combatant | null): void {
+  explode(point: Vector3, explosiveKg: number, source: Combatant | null, opts?: { walls?: boolean }): void {
     if (this.simDepth === 0) this.net?.onBoom(point, explosiveKg);
     this.effects.explosion(point, explosiveKg);
     audio.explosion(point, explosiveKg);
+    // an artillery shell or a bomb by a house blows holes in the walls it reaches (a tank shell breaches the
+    // wall it strikes on the way in: shellOnWall)
+    if (opts?.walls) this.breach.blastWalls(point, explosiveKg);
     // roof tiles, bricks and plaster knocked off nearby houses
     knockBuildingDebris(this.world, this.debris.rubble, this.effects, point, explosiveKg);
     // windows within reach shatter; a burst in a room is confined by it (far deadlier to the men in it)
@@ -836,7 +839,7 @@ export class Battle implements BattleContext {
       const deBase = this.scenario.zones[1];
       const plTanks = ['7tp', '7tp', 'vickers_e', 'tks'];
       plTanks.forEach((id, i) => this.spawnTank(Faction.Poland, id, new Vector3(plBase.x - 30 + i * 20, 0, plBase.z + 40), Math.PI, true));
-      const deTanks = ['pz2c', 'pz2c', 'pz1b', 'pz3e'];
+      const deTanks = ['pz2c', 'pz4c', 'pz1b', 'pz3e'];
       deTanks.forEach((id, i) => {
         const t = this.spawnTank(Faction.Germany, id, new Vector3(deBase.x - 60 + i * 40, 0, deBase.z - 80 + (i % 2) * 30), 0, true);
         const c = this.tankAI.get(t)!;
@@ -1656,7 +1659,7 @@ export class Battle implements BattleContext {
       if (alive < 3 && this.tankRespawn[f] <= 0 && this.mission.tickets[f] > 4 && !this.mission.result) {
         this.tankRespawn[f] = 45;
         const p = this.spawnPoint(f, undefined, true);
-        const ids = f === Faction.Poland ? ['7tp', 'vickers_e', 'tks'] : ['pz2c', 'pz1b', 'pz3e', 'pz2c'];
+        const ids = f === Faction.Poland ? ['7tp', 'vickers_e', 'tks'] : ['pz2c', 'pz1b', 'pz3e', 'pz2c', 'pz4c'];
         const zone = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
         this.spawnTank(f, this.rng.pick(ids), p, this.faceToward(p, zone), true);
       }

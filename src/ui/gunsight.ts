@@ -3,7 +3,7 @@
 //
 // What the sights are based on (from memory of period manuals and photographs; no reference was downloaded):
 // - German Turmzielfernrohre (T.Z.F. 2 in the Pz.Kpfw. I, T.Z.F. 4 in the Pz.Kpfw. II, T.Z.F. 5a in the
-//   Pz.Kpfw. III): 2.5x, roughly 25-28 degree true field. The graticule is a large aiming triangle whose apex is the
+//   Pz.Kpfw. III, T.Z.F. 5b in the Pz.Kpfw. IV): 2.5x, roughly 25-28 degree true field. The graticule is a large aiming triangle whose apex is the
 //   point of aim, with three smaller triangles either side; apexes 4 Strich apart (1 Strich = 1/6400 of a circle,
 //   about 1 m at 1000 m), used for lead and for judging target width. Range is set on a ring (drum) engraved
 //   with one scale per ammunition type (Pzgr. / Sprgr. and M.G.) read against a fixed index at the top of the field.
@@ -30,6 +30,7 @@ const SIGHTS: Record<string, SightSpec> = {
   pz1b: { label: 'T.Z.F. 2', nation: 'de', magnification: 2.5, fieldDeg: 28, gunMaxM: 0, mgMaxM: 800 },
   pz2c: { label: 'T.Z.F. 4', nation: 'de', magnification: 2.5, fieldDeg: 25, gunMaxM: 1200, mgMaxM: 800 },
   pz3e: { label: 'T.Z.F. 5a', nation: 'de', magnification: 2.5, fieldDeg: 25, gunMaxM: 1400, mgMaxM: 800 },
+  pz4c: { label: 'T.Z.F. 5b', nation: 'de', magnification: 2.5, fieldDeg: 25, gunMaxM: 2000, mgMaxM: 800 },
   '7tp': { label: 'CELOWNIK LUNETOWY', nation: 'pl', magnification: 2.5, fieldDeg: 22, gunMaxM: 1400, mgMaxM: 1000 },
   vickers_e: { label: 'CELOWNIK LUNETOWY', nation: 'pl', magnification: 2, fieldDeg: 24, gunMaxM: 1200, mgMaxM: 1000 },
   tks: { label: 'CELOWNIK LUNETOWY', nation: 'pl', magnification: 2.5, fieldDeg: 22, gunMaxM: 0, mgMaxM: 1000 },

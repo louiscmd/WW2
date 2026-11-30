@@ -113,6 +113,20 @@ export const TANKS: readonly TankSpec[] = [
     armor: { hullFront: 30, hullSide: 30, hullRear: 21, turretFront: 30, turretSide: 30, turretRear: 30, top: 12 }, frontSlopeDeg: 9,
     crew: ['commander', 'gunner', 'loader', 'driver', 'radio'], color: 0x4b4f4d,
   },
+  {
+    // Pz.Kpfw. IV Ausf. C (about 211 Ausf. A-C served in Poland): the support tank of the Panzer battalions,
+    // 7.5 cm KwK 37 L/24 short gun firing a heavy HE shell (0.66 kg filler) against guns, bunkers and houses.
+    // 300 PS Maybach HL 120, 30 mm front, 15 mm sides, five crew; one coaxial MG 34 (the Ausf. B/C had no hull
+    // MG: a pistol and vision port in its place). 80 rounds of 75 mm, mostly HE.
+    id: 'pz4c', name: 'Panzer IV Ausf. C', side: DE, note: 'Support tank with a short 7.5 cm gun: its HE shell blows big holes in buildings.',
+    massT: 18.5, powerKw: 221, maxRoadKmh: 40, maxReverseKmh: 10, turretTraverseDegS: 14, hullTraverseDegS: 26,
+    gunElevMin: -10, gunElevMax: 20, length: 5.92, width: 2.83, height: 2.68, turret: [1.8, 1.98, 0.92], turretForward: 0.65,
+    barrelLength: 1.8, gunName: '7.5 cm KwK 37 L/24', muzzleVelocity: 420,
+    ammo: [{ munition: '75_kwk37_he', count: 50 }, { munition: '75_kwk37_ap', count: 30 }], reloadS: 5.0, clipSize: 1, clipFireRpm: 0,
+    mg: 'mg34', mgAmmo: 2700,
+    armor: { hullFront: 30, hullSide: 15, hullRear: 15, turretFront: 30, turretSide: 15, turretRear: 15, top: 10 }, frontSlopeDeg: 9,
+    crew: ['commander', 'gunner', 'loader', 'driver', 'radio'], color: 0x4b4f4d,
+  },
 ];
 
 export function findTank(id: string): TankSpec {
