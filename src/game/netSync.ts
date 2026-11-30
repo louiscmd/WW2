@@ -36,19 +36,42 @@ type Nade = [number, number, number, number, number, number, string, string];
 type Boom = [number, number, number, number];
 type SoldierState = [string, number, number, number, number, number, number, number, number, string, number, number, number];
 type VehState = [string, string, number, number, number, number, number, number, number, number, number, number, number];
-type TankState = [string, string, number, number, number, number, number, number, number, number, number, number];
+type TankState = [string, string, number, number, number, number, number, number, number, number, number, number, number?];
 interface PlayerState { id: string; n: string; s: SoldierState; l: number; r: [string, number] | null }
 interface Events { shots: Shot[]; nades: Nade[]; booms?: Boom[]; say?: [string, string][]; kf?: string[]; died?: { by: string; how: string } }
 /** Where a player is, whatever he is in (on foot, in a car, a tank or an aircraft), for the friend nameplates:
- *  [name, side, x, y, z, alive, kind]. Sent even when there is no soldier (tank and air missions). */
-type Beacon = [string, number, number, number, number, number, FriendKind];
+ *  [name, side, x, y, z, alive, kind, ride]. Sent even when there is no soldier (tank and air missions). `ride` is the
+ *  network id of the vehicle or tank he sits in ('' on foot): every machine pins the name to its own copy of that
+ *  vehicle, so it sits on the vehicle you see instead of trailing behind it at the beacon rate. */
+type Beacon = [string, number, number, number, number, number, FriendKind, string?];
 interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null }
-interface Me { pl: PlayerState | null; veh: VehState[]; ev: Events; fb?: Beacon | null }
+interface Me { pl: PlayerState | null; veh: VehState[]; tk?: TankState[]; ev: Events; fb?: Beacon | null }
 
 export type FriendKind = 'foot' | 'car' | 'tank' | 'air';
 /** A real player elsewhere in the room, as the HUD and the tactical map show him. */
-export interface FriendMark { id: string; name: string; faction: Faction; pos: Vector3; kind: FriendKind; alive: boolean }
-interface FriendTrack extends FriendMark { tgt: Vector3 }
+export interface FriendMark {
+  id: string; name: string; faction: Faction; pos: Vector3; kind: FriendKind; alive: boolean;
+  /** Height of the top of his head (on foot) or of his vehicle above `pos`: the nameplate goes just above it. */
+  top: number;
+  /** This machine's copy of the vehicle or tank he sits in (null on foot or while it is not known here). */
+  ride: WheeledVehicle | Tank | null;
+}
+interface FriendTrack extends FriendMark { tgt: Vector3; rideNid: string }
+
+/** Nameplate heights above the position when nothing better is known. */
+const DEFAULT_TOP: Record<FriendKind, number> = { foot: 2.15, car: 2.6, tank: 3, air: 4.5 };
+const STANCE_TOP = { stand: 2.15, crouch: 1.65, prone: 0.9 } as const;
+
+/** Top of a vehicle or tank with its crew (a rider's head sticks out above a motorcycle), plus a little air. */
+function rideTop(c: WheeledVehicle | Tank): number {
+  if (c.kind === 'vehicle') {
+    const v = c as WheeledVehicle;
+    const head = Math.max(...v.spec.seats.map((s) => s.pos[1])) + 0.9;
+    return Math.max(v.spec.height, head) + 0.45;
+  }
+  if (c.kind === 'tank') return (c as Tank).spec.height + 0.6;
+  return 4.5;
+}
 
 interface Target { x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vz: number; t: number }
 interface Puppet<T> { e: T; tgt: Target; seen: number }
@@ -178,7 +201,7 @@ export class NetSync {
     if (this.acc < TICK) return;
     this.acc = 0;
     if (this.host) this.room.send('snap', this.snapshot());
-    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), ev: this.ev, fb: this.beacon() } satisfies Me);
+    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), tk: this.ownTanks(), ev: this.ev, fb: this.beacon() } satisfies Me);
     this.ev = { shots: [], nades: [], booms: [], say: [], kf: [] };
     // forget players who left
     const t = performance.now();
@@ -207,13 +230,27 @@ export class NetSync {
     const p = b.playerPosition();
     if (!p) return null;
     const kind: FriendKind = b.playerSoldier && !b.playerSoldier.inVehicle ? 'foot' : b.playerVehicle ? 'car' : b.playerTank ? 'tank' : b.playerAircraft ? 'air' : 'foot';
-    return [this.room.myName, b.playerFaction, round(p.x, 10), round(p.y, 10), round(p.z, 10), b.playerAlive ? 1 : 0, kind];
+    const ride = kind === 'car' ? this.nidOf(b.playerVehicle) : kind === 'tank' ? this.nidOf(b.playerTank) : '';
+    return [this.room.myName, b.playerFaction, round(p.x, 10), round(p.y, 10), round(p.z, 10), b.playerAlive ? 1 : 0, kind, ride];
+  }
+
+  /** This machine's copy of a vehicle or tank by its network id (a puppet, or one of our own). */
+  private rideByNid(nid: string): WheeledVehicle | Tank | null {
+    if (!nid) return null;
+    if (nid.startsWith('v:')) return this.vehicleByNid(nid);
+    if (nid.startsWith('t:')) return this.tanks.get(nid)?.e ?? this.b.tanks.find((t) => this.owns(t) && this.nidOf(t) === nid) ?? null;
+    return null;
   }
 
   /** Real players on the given side (never AI, never this machine's own player), alive ones only. */
   friends(side: Faction): FriendMark[] {
     const out: FriendMark[] = [];
-    for (const f of this.friendTracks.values()) if (f.alive && f.faction === side) out.push(f);
+    for (const f of this.friendTracks.values()) {
+      if (!f.alive || f.faction !== side) continue;
+      // our own vehicles move after the network step: read the vehicle where it is now
+      if (f.ride) f.pos.copy(f.ride.pos);
+      out.push(f);
+    }
     return out;
   }
 
@@ -223,18 +260,40 @@ export class NetSync {
       this.friendTracks.delete(from);
       return;
     }
-    const [name, side, x, y, z, alive, kind] = fb;
+    const [name, side, x, y, z, alive, kind, rideNid = ''] = fb;
     let f = this.friendTracks.get(from);
     if (!f) {
-      f = { id: from, name, faction: side as Faction, pos: new Vector3(x, y, z), tgt: new Vector3(x, y, z), kind, alive: !!alive };
+      f = { id: from, name, faction: side as Faction, pos: new Vector3(x, y, z), tgt: new Vector3(x, y, z), kind, alive: !!alive, top: DEFAULT_TOP[kind] ?? 2.15, ride: null, rideNid };
       this.friendTracks.set(from, f);
     }
     f.name = name;
     f.faction = side as Faction;
     f.kind = kind;
     f.alive = !!alive;
+    f.rideNid = rideNid;
     f.tgt.set(x, y, z);
     if (f.pos.distanceTo(f.tgt) > 40) f.pos.copy(f.tgt);
+    this.placeFriend(f, 0); // anchor at once; the beacon fallback is smoothed per frame
+  }
+
+  /** Puts a friend's nameplate anchor on what this machine shows of him: his body on foot, his vehicle or tank
+   *  when he rides; the beacon position (smoothed) only when neither is known here. */
+  private placeFriend(f: FriendTrack, k: number): void {
+    const ride = f.kind === 'car' || f.kind === 'tank' ? this.rideByNid(f.rideNid) : null;
+    f.ride = ride && ride.alive ? ride : null;
+    if (f.ride) {
+      f.pos.copy(f.ride.pos);
+      f.top = rideTop(f.ride);
+      return;
+    }
+    const body = f.kind === 'foot' ? this.soldiers.get(`p:${f.id}`)?.e : undefined;
+    if (body && body.alive && !body.inVehicle) {
+      f.pos.copy(body.pos);
+      f.top = STANCE_TOP[body.stance] ?? STANCE_TOP.stand;
+      return;
+    }
+    f.pos.lerp(f.tgt, k);
+    f.top = DEFAULT_TOP[f.kind] ?? 2.15;
   }
 
   private vehState(v: WheeledVehicle): VehState {
@@ -246,6 +305,13 @@ export class NetSync {
       round(v.drive.speed), round(v.drive.wheel, 1000), v.alive ? 1 : 0, mask];
   }
 
+  /** Tanks simulated here: the host's AI armour, and on any machine the tank its player deployed in (tank battles),
+   *  which the other players must see too. */
+  private ownTanks(): TankState[] {
+    return this.b.tanks.filter((t) => this.owns(t)).map((t) => [this.nidOf(t), t.spec.id, t.faction, round(t.pos.x), round(t.pos.y), round(t.pos.z),
+      round(t.yaw, 1000), round(t.pitch, 1000), round(t.roll, 1000), round(t.turretYaw, 1000), round(t.gunPitch, 1000), t.alive ? 1 : 0, t.playerControlled ? 1 : 0]);
+  }
+
   private ownVehicles(): VehState[] {
     return this.b.vehicles.filter((v) => this.owns(v)).map((v) => this.vehState(v));
   }
@@ -253,8 +319,7 @@ export class NetSync {
   private snapshot(): Snap {
     const b = this.b;
     const ai = b.soldiers.filter((s) => !s.isPlayer && this.owns(s)).map((s) => this.soldierState(s));
-    const tk: TankState[] = b.tanks.filter((t) => this.owns(t)).map((t) => [this.nidOf(t), t.spec.id, t.faction, round(t.pos.x), round(t.pos.y), round(t.pos.z),
-      round(t.yaw, 1000), round(t.pitch, 1000), round(t.roll, 1000), round(t.turretYaw, 1000), round(t.gunPitch, 1000), t.alive ? 1 : 0]);
+    const tk = this.ownTanks();
     const m = b.mission;
     const ms = {
       tk: [m.tickets[PL], m.tickets[Faction.Germany]], el: round(m.elapsed, 10), tl: round(m.timeLeft, 10), res: m.result,
@@ -279,7 +344,7 @@ export class NetSync {
       for (const [id, p] of this.soldiers) if (id.startsWith('s:') && !seen.has(id)) this.removePuppetSoldier(id, p);
       if (s.pl) this.applyPlayer(s.pl);
       this.applyVehicles(m.from, s.veh);
-      this.applyTanks(s.tk);
+      this.applyTanks(m.from, s.tk);
       this.applyEvents(s.ev);
       this.scores = s.sc ?? {};
       this.applyBeacon(m.from, s.fb);
@@ -290,6 +355,7 @@ export class NetSync {
       if (d.pl) this.applyPlayer(d.pl);
       this.applyBeacon(m.from, d.fb);
       this.applyVehicles(m.from, d.veh);
+      if (d.tk) this.applyTanks(m.from, d.tk);
       this.applyEvents(d.ev);
       if (this.host && d.ev.died && d.pl) {
         const victim = this.soldiers.get(`p:${d.pl.id}`)?.e;
@@ -359,7 +425,11 @@ export class NetSync {
         seats.delete(nid);
         if (v.seats[seat] === true) v.seats[seat] = null;
       }
-      if (s.inVehicle && s.alive) {
+      if (p.s[8] & 4) {
+        // inside something that is not a wheeled vehicle (a tank): no body standing where he climbed in
+        s.inVehicle = true;
+        s.model.root.visible = false;
+      } else if (s.inVehicle && s.alive) {
         s.inVehicle = false;
         s.model.root.visible = true;
       }
@@ -457,10 +527,10 @@ export class NetSync {
     }
   }
 
-  private applyTanks(list: TankState[]): void {
+  private applyTanks(owner: string, list: TankState[]): void {
     const seen = new Set<string>();
     for (const st of list) {
-      const [nid, id, f, x, y, z, yaw, pitch, roll, ty, gp, alive] = st;
+      const [nid, id, f, x, y, z, yaw, pitch, roll, ty, gp, alive, manned = 0] = st;
       seen.add(nid);
       let p = this.tanks.get(nid);
       if (!p) {
@@ -477,9 +547,13 @@ export class NetSync {
       p.e.turretYaw = ty;
       p.e.gunPitch = gp;
       if (!alive && p.e.alive) p.e.alive = false;
+      // a tank another player drives cannot be climbed into here (our own seat in a puppet stays ours)
+      if (this.b.playerTank !== p.e) p.e.playerControlled = !!manned;
     }
+    // only this sender's tanks can be gone (every player sends his own, the host its AI armour)
     for (const [nid, p] of this.tanks) {
-      if (seen.has(nid)) continue;
+      if (!nid.startsWith(`t:${owner}:`) || seen.has(nid)) continue;
+      if (this.b.playerTank === p.e) this.b.tryExitVehicle();
       this.b.removeTank(p.e);
       this.tanks.delete(nid);
     }
@@ -543,12 +617,6 @@ export class NetSync {
       v.yaw += wrap(t.yaw - v.yaw) * k;
       v.pitch += (t.pitch - v.pitch) * k;
     }
-    for (const f of this.friendTracks.values()) {
-      // on foot the puppet body is the truth (the nameplate sits over the man you see)
-      const body = f.kind === 'foot' ? this.soldiers.get(`p:${f.id}`)?.e : undefined;
-      if (body && body.alive && !body.inVehicle) f.pos.copy(body.pos);
-      else f.pos.lerp(f.tgt, k);
-    }
     for (const p of this.tanks.values()) {
       const v = p.e, t = p.tgt;
       v.pos.x += (t.x - v.pos.x) * k;
@@ -557,6 +625,8 @@ export class NetSync {
       v.yaw += wrap(t.yaw - v.yaw) * k;
       v.pitch += (t.pitch - v.pitch) * k;
     }
+    // after the puppets have moved: the nameplates sit on them
+    for (const f of this.friendTracks.values()) this.placeFriend(f, k);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -585,6 +655,12 @@ export class NetSync {
       if (this.b.playerVehicle === vp.e) this.b.leaveVehicle();
       this.b.removeVehicle(vp.e);
       this.vehicles.delete(vid);
+    }
+    for (const [tid, tp] of this.tanks) {
+      if (!tid.startsWith(`t:${id}:`)) continue;
+      if (this.b.playerTank === tp.e) this.b.tryExitVehicle();
+      this.b.removeTank(tp.e);
+      this.tanks.delete(tid);
     }
     if (!this.host && this.room.host?.id === undefined && this.hostLeftAt < 0) {
       this.hostLeftAt = this.now;

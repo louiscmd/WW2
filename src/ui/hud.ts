@@ -60,6 +60,9 @@ export class Hud {
   private readonly marks: DamageMark[] = [];
   private lastMarkTime = -99;
   private lastDrawTime = -1;
+  /** Screen boxes of the world labels drawn this frame (friend nameplates, objective markers): a label that
+   *  would land on one already placed is moved clear of it, so two labels never print over each other. */
+  private readonly labelBoxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -104,6 +107,53 @@ export class Hud {
     g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   }
 
+  private measure(t: string, size: number, bold = false): number {
+    this.g.font = `${bold ? 'bold ' : ''}${size}px ${FONT}`;
+    return this.g.measureText(t).width;
+  }
+
+  /** Reserves a screen box for a world label whose wanted box is (x0, y0, w, h). If it overlaps a label
+   *  already placed this frame it is moved just above or just below the blocking one, whichever is the
+   *  smaller move that stays on screen (`dirs` limits the choice; an up-only label stacks upward). Returns
+   *  the vertical shift. */
+  private placeLabel(x0: number, y0: number, w: number, h: number, dirs: readonly (1 | -1)[] = [1, -1]): number {
+    const clash = (y: number) => this.labelBoxes.find((b) => x0 < b.x1 && x0 + w > b.x0 && y < b.y1 && y + h > b.y0);
+    let best = 0;
+    if (clash(y0)) {
+      let bestCost = Infinity;
+      for (const dir of dirs) {
+        let y = y0;
+        for (let i = 0; i < 10; i++) {
+          const hit = clash(y);
+          if (!hit) break;
+          y = dir > 0 ? hit.y1 + 2 : hit.y0 - 2 - h;
+        }
+        const off = y < 56 || y + h > this.h - 30 || clash(y);
+        const cost = Math.abs(y - y0) + (off ? 1e5 : 0);
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = y - y0;
+        }
+      }
+    }
+    this.labelBoxes.push({ x0, y0: y0 + best, x1: x0 + w, y1: y0 + best + h });
+    return best;
+  }
+
+  /** Thin line from a label moved off its point back to that point, so it still shows what it names. */
+  private leader(x: number, y: number, tx: number, ty: number, color: string): void {
+    const g = this.g;
+    g.save();
+    g.strokeStyle = color;
+    g.globalAlpha *= 0.7;
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.lineTo(tx, ty);
+    g.stroke();
+    g.restore();
+  }
+
   private project(p: Vector3, cam: PerspectiveCamera): { x: number; y: number; behind: boolean } {
     const v = p.clone().project(cam);
     const behind = v.z > 1;
@@ -138,8 +188,11 @@ export class Hud {
     }
     if (!sight) {
       this.text(`${Math.round(heading).toString().padStart(3, '0')}`, W / 2, 46, 12, INK, 'center');
-      this.objectives(b, cam);
+      // Friend nameplates are placed first (they mark a moving person); an objective label that would
+      // land on one is moved clear of it.
+      this.labelBoxes.length = 0;
       this.friendNames(b, cam);
+      this.objectives(b, cam);
     }
     this.killFeed(b);
     // The radio log would run across the optic field.
@@ -725,8 +778,25 @@ export class Hud {
         if (alpha <= 0.01) continue;
       }
       g.globalAlpha = alpha;
-      this.text(`◆ ${z.def.name}`, s.x, s.y, 13, z.contested ? RED : INK, 'center', true);
-      this.text(`${verb} ${dist} m`, s.x, s.y + 15, 11, DIM, 'center');
+      const name = `◆ ${z.def.name}`;
+      const sub = `${verb} ${dist} m`;
+      const bw = Math.max(this.measure(name, 13, true), this.measure(sub, 11)) + 6;
+      // Behind a friend's nameplate (or another zone's label) the block moves just above or below it,
+      // with a thin line and a small diamond back to the zone's point.
+      const dy = this.placeLabel(s.x - bw / 2, s.y - 9, bw, 31);
+      const col = z.contested ? RED : INK;
+      if (dy !== 0) {
+        this.leader(s.x, s.y, s.x, dy > 0 ? s.y + dy - 9 : s.y + dy + 22, DIM);
+        g.fillStyle = col;
+        g.beginPath();
+        g.moveTo(s.x, s.y - 4);
+        g.lineTo(s.x + 4, s.y);
+        g.lineTo(s.x, s.y + 4);
+        g.lineTo(s.x - 4, s.y);
+        g.fill();
+      }
+      this.text(name, s.x, s.y + dy, 13, col, 'center', true);
+      this.text(sub, s.x, s.y + dy + 15, 11, DIM, 'center');
       g.globalAlpha = 1;
     }
     // Friendly markers (realism option)
@@ -760,14 +830,15 @@ export class Hud {
     const from = b.playerPosition() ?? cam.position;
     const ps = b.playerSoldier;
     const aiming = !!ps && ps.alive && !ps.inVehicle && ps.aiming;
-    const lift: Record<string, number> = { foot: 2.15, car: 3.2, tank: 4, air: 4.5 };
     const head = new Vector3();
     const local = new Vector3();
     const M = 34; // edge inset for pinned markers
     const top = 64, bottom = H - 40; // keep clear of the compass and the bottom edge
     cam.updateMatrixWorld();
     for (const f of friends) {
-      head.copy(f.pos).setY(f.pos.y + (lift[f.kind] ?? 2.15));
+      // riding with us (same lorry, sidecar, tank): no name over our own seat
+      if (f.ride && (f.ride === b.playerVehicle || f.ride === b.playerTank)) continue;
+      head.copy(f.pos).setY(f.pos.y + f.top);
       const dist = Math.round(head.distanceTo(from));
       const label = `${f.name} · ${dist >= 10000 ? `${(dist / 1000).toFixed(1)} km` : `${dist} m`}`;
       const s = this.project(head, cam);
@@ -789,7 +860,12 @@ export class Hud {
         g.lineTo(s.x + 4, s.y - 4);
         g.lineTo(s.x, s.y + 1);
         g.fill();
-        this.text(label, s.x, s.y - 6 - size * 0.6, size, FRIEND, 'center', true);
+        // The box covers the name and the pointer; two friends side by side stack their names upward.
+        const lw = this.measure(label, size, true) + 6;
+        const ly = s.y - 6 - size * 0.6;
+        const dy = this.placeLabel(s.x - lw / 2, ly - size / 2 - 2, lw, s.y + 2 - (ly - size / 2 - 2), [-1]);
+        if (dy !== 0) this.leader(s.x, s.y - 4, s.x, ly + dy + size / 2, FRIEND);
+        this.text(label, s.x, ly + dy, size, FRIEND, 'center', true);
         g.globalAlpha = 1;
         continue;
       }
@@ -823,7 +899,12 @@ export class Hud {
       const ty = clamp(y - Math.sin(ang) * 16, top, bottom);
       const align: CanvasTextAlign = x > W - M - 1 ? 'right' : x < M + 1 ? 'left' : 'center';
       g.globalAlpha = 0.9;
-      this.text(label, tx, ty + (y > bottom - 1 ? -6 : y < top + 1 ? 6 : 0), 11, FRIEND, align, true);
+      const ey = ty + (y > bottom - 1 ? -6 : y < top + 1 ? 6 : 0);
+      const ew = this.measure(label, 11, true) + 4;
+      const ex = align === 'right' ? tx - ew : align === 'left' ? tx : tx - ew / 2;
+      // pinned names along the same edge stack away from it instead of printing over each other
+      const edy = this.placeLabel(ex, ey - 8, ew, 16, [ey > (top + bottom) / 2 ? -1 : 1]);
+      this.text(label, tx, ey + edy, 11, FRIEND, align, true);
       g.globalAlpha = 1;
     }
   }
