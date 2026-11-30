@@ -167,6 +167,12 @@ enterable building entered; AI watched attacking and defending each objective; o
   looks too pale against a low sun (new roughness values); AA crews see little in mist (by design); AA fuse not sent
   in multiplayer (remote shells vanish instead of bursting); multiplayer gun sync and sounds not tested; old AAGun kept
   for the air map only.
+- **726f5bb:** Bzura bridge crossable: deep-water checks use the surface underfoot (soldiers, vehicles, tanks, nav);
+  earth ramps at both ends.
+- **5ece314:** gun crew balance (range-scaled laying error walked in per burst, chest aim, spotting delay, assistant
+  takes over, re-manning up to 150 m) and metal shine (rougher finishes, capped sky reflections). Still open: prone
+  MG 34 crews lose men to head hits (pose/hitbox in soldier.ts); PzB 38 keeps a slight warm sheen toward a low sun;
+  environment map still contains the sun disc (world.ts).
 - **Still open from reaction physics:** dynamic debris (after the 5 Dec reset).
 
 ## Left open when the 29 Nov workflow stopped at the weekly usage cap
