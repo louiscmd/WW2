@@ -253,6 +253,16 @@ Includes the battle debris step below, plus:
 - **Plaster chips (lowest priority, only with spare budget):** shots knock plaster off walls to show brick, not just
   holes.
 
+## Later step: player experience (owner, 30 Nov; after the realism and physics work, which comes first)
+- **Coins and shop:** coins earned in battle (e.g. 10 per kill), a shop with a section per country (Poland, Germany,
+  later the USA and the other nations) selling uniform and kit items for the player's own soldier. The player starts in
+  the standard outfit the AI wears; bought items make him stand out (AI soldiers keep the standard kit). Build the
+  system first (earning, prices, owned items saved with the profile, equipping in Customization); the many Blender items
+  come step by step later.
+- **Loading screen:** a proper designed loading screen while the game loads.
+- **"Last updated" stamp:** the date and time of the latest update in a corner of the menu (from the build).
+- **"What's new" pop-ups:** a poster in the menu for big updates (e.g. a new map) with a Play button that starts it.
+
 ## Later step: named soldiers, squads and command (owner, 29 Nov; NOT part of the running workflow)
 
 - Every AI soldier has a name and rank shown in the game (names already exist in the kill feed), organised in real
