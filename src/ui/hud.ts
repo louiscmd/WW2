@@ -12,7 +12,13 @@ import type { Combatant } from '../entities/types';
 import type { KillEvent } from '../game/battle';
 import { factionName } from '../sim/ballistics';
 import { findGrenade, rankName } from '../sim/infantry';
+
 import { drawGunsight } from './gunsight';
+
+/** Short HUD names of the grenades. */
+const GRENADE_LABEL: Record<string, string> = {
+  stg24: 'Stg. 24', wz24: 'wz. 24', wz33: 'wz. 33', geballte_ladung: 'Geballte Ladung', wiazka_wz33: 'Wiązka wz. 33',
+};
 
 const FONT = '"Courier New", Courier, monospace';
 const INK = 'rgba(236, 228, 204, 0.95)';
@@ -569,7 +575,7 @@ export class Hud {
     const slots: { label: string; count: string; icon: (x: number, y: number) => void; has: boolean }[] = [
       { label: short(s.weapons[0].spec.name), count: `${s.weapons[0].ammo}/${s.weapons[0].reserve}`, icon: (x, y) => this.iconGun(x, y, s.weapons[0].spec.category), has: true },
       { label: s.weapons[1] ? short(s.weapons[1].spec.name) : '—', count: s.weapons[1] ? `${s.weapons[1].ammo}/${s.weapons[1].reserve}` : '', icon: (x, y) => this.iconGun(x, y, s.weapons[1]?.spec.category ?? 'pistol'), has: s.weapons.length > 1 },
-      { label: s.grenadeId === 'stg24' ? 'Stg. 24' : s.grenadeId === 'wz24' ? 'wz. 24' : 'wz. 33', count: `×${s.grenades}`, icon: (x, y) => this.iconGrenade(x, y, s.grenadeId === 'stg24'), has: s.grenades > 0 },
+      { label: GRENADE_LABEL[s.grenadeId] ?? 'wz. 33', count: `×${s.grenades}`, icon: (x, y) => this.iconGrenade(x, y, s.grenadeId === 'stg24' || s.grenadeId === 'geballte_ladung'), has: s.grenades > 0 },
       { label: 'Bandage', count: `×${s.bandages}`, icon: (x, y) => this.iconBandage(x, y), has: s.bandages > 0 },
       s.repairKits > 0
         ? { label: 'Repair kit', count: `×${s.repairKits}`, icon: (x, y) => this.iconKit(x, y, false), has: true }

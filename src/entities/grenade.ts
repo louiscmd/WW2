@@ -54,7 +54,11 @@ export function loadBundleModels(): Promise<void> {
 /** Radius of the bundle lying on its side (centre height above the ground or deck). */
 const restLift = (spec: GrenadeSpec): number => (spec.id === 'geballte_ladung' ? 0.105 : spec.id === 'wiazka_wz33' ? 0.085 : 0.04);
 
-function bundleMesh(spec: AntiTankGrenadeSpec): Group {
+/** True once the bundle's Blender model has loaded (before that, bundleMesh gives a simple stand-in). */
+export const bundleModelReady = (id: string): boolean => bundleScenes.has(id);
+
+/** A bundle model: the Blender model when loaded, otherwise a simple stand-in. Origin at the heads, stick along +X. */
+export function bundleMesh(spec: AntiTankGrenadeSpec): Group {
   const g = new Group();
   const src = bundleScenes.get(spec.id);
   if (src) {

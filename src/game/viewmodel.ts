@@ -11,6 +11,9 @@ import { FACES, pickIndex, UNIFORMS } from '../sim/uniforms';
 import { soldierAsset, WeaponModel, weaponModel } from '../world/models';
 import { RiggedSoldier } from '../entities/riggedSoldier';
 import type { Soldier } from '../entities/soldier';
+import { findGrenade } from '../sim/infantry';
+import { isAntiTankGrenade } from '../sim/atGrenade';
+import { bundleMesh, bundleModelReady } from '../entities/grenade';
 
 /**
  * Eye to rear sight when aiming down the sights (metres). The MG 34 butt is long; the MP 38 is aimed
@@ -141,7 +144,15 @@ export class ViewModel {
       add(new BoxGeometry(0.08, 0.08, 0.3), sleeve, 0.06, -0.11, 0.22, 0.3);
     }
     if (slot === 3) {
-      if (s.grenadeId === 'stg24') {
+      const g = findGrenade(s.grenadeId);
+      if (isAntiTankGrenade(g)) {
+        // Anti-tank bundle: held by the handle (German) or the wire binding (Polish), heads up.
+        const m = bundleMesh(g);
+        m.rotation.set(0.25, 0, Math.PI / 2);
+        m.position.set(0.0, g.id === 'geballte_ladung' ? 0.13 : 0.1, -0.2);
+        m.traverse((o) => { o.frustumCulled = false; });
+        this.item.add(m);
+      } else if (s.grenadeId === 'stg24') {
         add(new CylinderGeometry(0.035, 0.035, 0.08, 10), mat(0x4c5246), 0.01, 0.13, -0.03);
         add(new CylinderGeometry(0.014, 0.014, 0.26, 8), mat(0x7a5a38), 0.01, 0.0, -0.01);
       } else {
@@ -324,7 +335,7 @@ export class ViewModel {
       this.specId = key;
       this.build(w.spec, s.faction, uni, skinC);
     }
-    const itemKey = `${s.slot}:${s.grenadeId}:${s.repairKits > 0}:${s.faction}`;
+    const itemKey = `${s.slot}:${s.grenadeId}:${bundleModelReady(s.grenadeId)}:${s.repairKits > 0}:${s.faction}`;
     if (!s.weaponInHand && itemKey !== this.itemKey) {
       this.itemKey = itemKey;
       this.buildItem(s.slot, s);
@@ -419,7 +430,8 @@ export class ViewModel {
       // Items are held lower and closer than a rifle; binoculars come up to the eyes when used.
       const glass = s.slot === 6 && s.aiming;
       x = glass ? 0 : 0.14 + this.swayX;
-      y += glass ? 0.1 : -0.02;
+      // at the usual hand height, not the weapon's carry height (the anti-tank rifles are carried low)
+      y += (glass ? 0.1 : -0.02) - lerp(hip.y, ads.y, ease) - 0.165;
       z = glass ? -0.1 : -0.28;
     }
     if (s.sprinting) {

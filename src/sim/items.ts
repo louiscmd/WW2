@@ -178,6 +178,20 @@ export function carriedKg(c: Carrier): number {
   return kg;
 }
 
+/**
+ * Brings a kit down to the carrying limit by leaving reserve rounds behind, heaviest rounds first
+ * (the German anti-tank rifleman's PzB 38 cartridges: the rest rode with his No. 2).
+ */
+export function trimToLimit(c: Carrier): void {
+  const order = [...c.weapons].sort((a, b) => {
+    const pa = pack(a.munition.id), pb = pack(b.munition.id);
+    return pb.kg / pb.rounds - pa.kg / pa.rounds;
+  });
+  for (const w of order) {
+    while (w.reserve > 0 && carriedKg(c) > CARRY.maxKg + 1e-6) w.reserve--;
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Taking and returning
 // ---------------------------------------------------------------------------------------------

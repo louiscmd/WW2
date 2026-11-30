@@ -4,7 +4,7 @@ import {
   BoxGeometry, BufferGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SkinnedMesh, Sphere, SphereGeometry, Vector3,
 } from 'three';
 import { antiTankIssue, isAntiTankGrenade } from '../sim/atGrenade';
-import { AMMO_PACK, CARRY, carriedKg, compatible, interchangeable, isSidearm, maxReserve, type Stack } from '../sim/items';
+import { AMMO_PACK, CARRY, carriedKg, compatible, interchangeable, isSidearm, maxReserve, type Stack, trimToLimit } from '../sim/items';
 import { audio, ShotKind } from '../core/audio';
 import { settings, SoldierLook } from '../core/settings';
 import { FACES, HEADGEAR, pickIndex, UNIFORMS } from '../sim/uniforms';
@@ -401,6 +401,7 @@ export class Soldier implements Combatant {
     if (at) {
       this.grenadeId = at.id;
       this.grenades = at.count;
+      trimToLimit(this);
     }
     this.binoculars = opts.binoculars;
     this.look = look ?? randomLook();

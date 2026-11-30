@@ -4,7 +4,7 @@ import { findGrenade, findWeapon, InfantryClass } from '../src/sim/infantry';
 import { findTank, newTankDamage } from '../src/sim/armor';
 import { WeaponState } from '../src/entities/weapon';
 import { antiTankIssue, applyChargeToTank, AT_GRENADES, breachMm, isAntiTankGrenade } from '../src/sim/atGrenade';
-import { cannotTake, CARRY, carriedKg, type Carrier, crateStock, takeOne } from '../src/sim/items';
+import { cannotTake, CARRY, carriedKg, type Carrier, crateStock, takeOne, trimToLimit } from '../src/sim/items';
 
 const rng = (seed = 1) => {
   let s = seed;
@@ -37,8 +37,11 @@ describe('anti-tank bundles', () => {
         cls: InfantryClass.AntiTank, faction: f, weapons: [new WeaponState(findWeapon(rifle)), new WeaponState(findWeapon(pistol))],
         weaponIndex: 0, slot: 1, grenadeId: id, grenades: antiTankIssue(f, InfantryClass.AntiTank)!.count, bandages: 3, medKits: 0, repairKits: 0, binoculars: false,
       };
-      // The German PzB 38 (16 kg) with one 3 kg bundle ends a few hundred grams over.
-      expect(carriedKg(c)).toBeLessThanOrEqual(CARRY.maxKg + 0.5);
+      // The German PzB 38 (16 kg) with one 3 kg bundle would be a few hundred grams over: he leaves some rounds.
+      const before = c.weapons[0].reserve;
+      trimToLimit(c);
+      expect(carriedKg(c)).toBeLessThanOrEqual(CARRY.maxKg + 1e-6);
+      expect(c.weapons[0].reserve).toBeGreaterThan(before * 0.6);
     }
   });
 

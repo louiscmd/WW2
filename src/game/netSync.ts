@@ -32,6 +32,7 @@ import { Soldier } from '../entities/soldier';
 import { Tank } from '../entities/tank';
 import { WheeledVehicle } from '../entities/vehicle';
 import { WeaponState } from '../entities/weapon';
+import { TankAI } from '../ai/vehicleAI';
 import type { Combatant, ProjectileSpawn } from '../entities/types';
 import type { GrenadeSpec } from '../sim/infantry';
 import type { Room, RoomMessage } from '../online/room';
@@ -121,6 +122,8 @@ export class NetSync {
   private readonly friendTracks = new Map<string, FriendTrack>();
   /** Our tanks another player drives now: tank network id -> his room id. */
   private readonly lent = new Map<string, string>();
+  /** Objectives of our AI tanks while lent out (their crews take them over again when they come home). */
+  private readonly lentAI = new Map<string, TankAI['objective']>();
   /** Other machines' tanks our player drives now (network ids). */
   private readonly borrowed = new Set<string>();
   /** Client: battle time when the host left (-1 while the host is here). */
@@ -431,6 +434,8 @@ export class NetSync {
     if (!p) {
       const t = this.b.tanks.find((x) => this.owns(x) && this.nidOf(x) === nid);
       if (!t || !t.alive || !st[11] || this.b.playerTank === t) return; // our player sits in it: our state says so
+      const ai = this.b.tankAI.get(t);
+      if (ai) this.lentAI.set(nid, ai.objective);
       this.b.tankAI.delete(t);
       t.remote = true;
       t.throttle = 0;
@@ -462,6 +467,9 @@ export class NetSync {
       if (!st[11] && p.e.alive) this.wreck(p.e);
     }
     this.lent.delete(nid);
+    const hadAI = this.lentAI.has(nid);
+    const objective = this.lentAI.get(nid) ?? null;
+    this.lentAI.delete(nid);
     if (!p) return;
     this.tanks.delete(nid);
     const t = p.e;
@@ -481,6 +489,13 @@ export class NetSync {
     t.mgTrigger = false;
     t.drive.speed = 0;
     t.drive.yawRate = 0;
+    // an AI tank goes back to its crew, heading where it was going (or for the current objective)
+    if (hadAI && t.alive && !this.b.tankAI.has(t)) {
+      const c = new TankAI(t);
+      const zone = this.b.mission.activeCapture?.zone?.def;
+      c.objective = objective ?? (zone ? { x: zone.x + (Math.random() - 0.5) * 40, z: zone.z + (Math.random() - 0.5) * 40 } : null);
+      this.b.tankAI.set(t, c);
+    }
   }
 
   /** Our player climbed into someone else's tank, but its owner says it is taken (his own player, or another borrower). */
