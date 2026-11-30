@@ -1,9 +1,9 @@
 // Infantry soldier: movement, weapons, injuries, hit zones and a low-poly procedurally animated model.
 // The same class is driven by the player controller or by SoldierAI.
 import {
-  BoxGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SphereGeometry, Vector3,
+  BoxGeometry, BufferGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Object3D, SkinnedMesh, Sphere, SphereGeometry, Vector3,
 } from 'three';
-import { AMMO_PACK, type Stack } from '../sim/items';
+import { AMMO_PACK, CARRY, carriedKg, compatible, interchangeable, isSidearm, maxReserve, type Stack } from '../sim/items';
 import { audio, ShotKind } from '../core/audio';
 import { settings, SoldierLook } from '../core/settings';
 import { FACES, HEADGEAR, pickIndex, UNIFORMS } from '../sim/uniforms';
@@ -353,6 +353,17 @@ export class Soldier implements Combatant {
   deathTime = 0;
   /** How the killing hit pushed the body (direction, impulse, zone); drives the ragdoll. */
   deathHit: DeathHit | null = null;
+  /**
+   * The weapon lying beside the body (the one in his hands when he fell, dropped by the ragdoll), or
+   * another one left there in exchange; null once taken.
+   */
+  droppedWeapon: WeaponState | null = null;
+  /** Everything of use was taken off the body (only an empty placeholder weapon remains). */
+  stripped = false;
+  /** The body has come to rest and costs nothing per frame: no simulation, matrix updates or bone uploads. */
+  private frozen: { nodes: Object3D[]; skins: SkinnedMesh[] } | null = null;
+  /** The frozen body baked to one static geometry (see bodyBatch.ts): undefined until tried. */
+  private baked: BufferGeometry | null | undefined = undefined;
   lastHitTime = -99;
   lastDamageDir = new Vector3();
   /** Recent hits taken (newest last, at most 8): when, from which direction, how much health it cost. The HUD reads it. */
@@ -746,6 +757,11 @@ export class Soldier implements Combatant {
   // Update
   // -------------------------------------------------------------------------------------------
   update(dt: number, ctx: BattleContext): void {
+    if (this.frozen && !this.alive) {
+      // a body at rest: nothing to simulate
+      this.deathTime += dt;
+      return;
+    }
     for (const w of this.weapons) w.update(dt);
     this.grenadeCooldown = Math.max(0, this.grenadeCooldown - dt);
     this.stanceBlend += ((this.stance === 'stand' ? 0 : 1) - this.stanceBlend) * Math.min(1, dt * 9);
@@ -773,14 +789,17 @@ export class Soldier implements Combatant {
         m.root.rotation.y = this.yaw;
         m.startRagdoll(this.deathHit ?? this.fallbackDeathHit(ctx), this.vel, ctx.world.col);
       }
+      if (this.frozen) return;
       m.stepRagdoll(dt, this.isPlayer ? 0 : this.lod);
       // the soldier's position follows the body (death camera, clean-up), the model root does not move
       if (m.ragdoll && !this.remote) {
         const pv = m.ragdoll.pelvis(new Vector3());
         this.pos.set(pv.x, Math.min(this.pos.y, pv.y), pv.z);
       }
+      if (m.ragdoll?.resting && this.deathTime > 1) this.freezeBody();
       return;
     }
+    if (this.frozen) this.thawBody(); // back from the dead (online respawn of a puppet)
     if (!this.inVehicle) {
       this.model.root.position.copy(this.pos);
       this.model.root.rotation.y = this.yaw;
@@ -921,6 +940,205 @@ export class Soldier implements Combatant {
     this.injury.health = 0;
     this.deathTime = 0;
     this.aiming = false;
+    this.droppedWeapon = this.weapon ?? null;
     ctx.reportKill(this, killer, how);
   }
+
+  // -------------------------------------------------------------------------------------------
+  // The fallen: bodies stay for the whole battle; their weapons and ammunition can be taken
+  // -------------------------------------------------------------------------------------------
+  /**
+   * Freezes a body that has come to rest: its matrices are computed one last time and then left
+   * alone, the skeleton stops re-uploading its bone texture every frame, and the meshes get a
+   * bounding sphere so a body out of view is culled (living soldiers draw unculled because the
+   * animation moves them outside their bind-pose bounds).
+   */
+  private freezeBody(): void {
+    if (this.frozen) return;
+    const root = this.model.root;
+    root.updateMatrixWorld(true);
+    const centre = new Vector3(), scale = new Vector3();
+    if (this.model instanceof RiggedSoldier && this.model.ragdoll) this.model.ragdoll.pelvis(centre);
+    else centre.copy(this.pos).setY(this.pos.y + 0.3);
+    const nodes: Object3D[] = [], skins: SkinnedMesh[] = [];
+    const seen = new Set<object>();
+    root.traverse((o) => {
+      if (o.matrixAutoUpdate) {
+        nodes.push(o);
+        o.matrixAutoUpdate = false;
+        o.matrixWorldAutoUpdate = false;
+      }
+      const sm = o as SkinnedMesh;
+      if (!sm.isSkinnedMesh) return;
+      skins.push(sm);
+      if (!seen.has(sm.skeleton)) {
+        seen.add(sm.skeleton);
+        sm.skeleton.update(); // the final pose; from now on the bone texture stays as it is
+        (sm.skeleton as unknown as { update: () => void }).update = noop;
+      }
+      sm.getWorldScale(scale);
+      const local = sm.worldToLocal(centre.clone());
+      sm.boundingSphere = new Sphere(local, 1.6 / Math.max(1e-3, Math.min(scale.x, scale.y, scale.z)));
+      sm.frustumCulled = true;
+    });
+    this.frozen = { nodes, skins };
+  }
+
+  /**
+   * The frozen body as one static, vertex-coloured geometry in world space at the far level of detail
+   * (baked once; null if the body is not frozen or the model cannot be baked).
+   */
+  bakedBody(): BufferGeometry | null {
+    if (!this.frozen || !(this.model instanceof RiggedSoldier)) return null;
+    if (this.baked === undefined) this.baked = this.model.bakeFar();
+    return this.baked;
+  }
+
+  /** Shows the body as its figure (true), or hides it while a baked copy is drawn instead (the weapon stays). */
+  showFigure(on: boolean): void {
+    if (this.model instanceof RiggedSoldier) this.model.figure.visible = on;
+  }
+
+  /** Frees the baked copy of the body (the soldier is leaving the battle). */
+  dropBaked(): void {
+    this.baked?.dispose();
+    this.baked = undefined;
+  }
+
+  /** Undoes freezeBody (a puppet that respawns online). */
+  private thawBody(): void {
+    const f = this.frozen;
+    if (!f) return;
+    this.frozen = null;
+    this.showFigure(true);
+    this.baked?.dispose();
+    this.baked = undefined;
+    for (const o of f.nodes) {
+      o.matrixAutoUpdate = true;
+      o.matrixWorldAutoUpdate = true;
+    }
+    for (const sm of f.skins) {
+      Reflect.deleteProperty(sm.skeleton, 'update');
+      sm.frustumCulled = false;
+    }
+  }
+
+  get bodyFrozen(): boolean {
+    return this.frozen !== null;
+  }
+
+  /** Where the dropped weapon lies (its grip), or the body itself when the model has no loose weapon. */
+  droppedWeaponPos(out = new Vector3()): Vector3 {
+    const g = this.model.gun;
+    if (this.model instanceof RiggedSoldier && this.model.ragdoll && g.visible) {
+      g.getWorldPosition(out);
+      return out.setY(Math.max(out.y, this.pos.y - 0.3) + 0.05);
+    }
+    return out.copy(this.pos).setY(this.pos.y + 0.2);
+  }
+
+  /** Weapons on a fallen soldier that another could take (the dropped one first). */
+  lootWeapons(): WeaponState[] {
+    if (this.alive || this.stripped) return [];
+    const out = this.droppedWeapon && this.weapons.includes(this.droppedWeapon) ? [this.droppedWeapon] : [];
+    for (const w of this.weapons) if (w !== this.droppedWeapon && w.spec.category !== 'aircraftGun') out.push(w);
+    return out;
+  }
+
+  /**
+   * Spare rounds from a fallen soldier's pouches (and the loaded magazine of the same weapon) that
+   * fit this soldier's weapons, pouches and carrying limit. `take` moves them; otherwise it only
+   * counts. `onBody` is what would fit the weapons if there were room.
+   */
+  ammoFrom(body: Soldier, take: boolean): { rounds: number; onBody: number; munition: string } {
+    let rounds = 0, onBody = 0, munition = '';
+    if (body.alive || body.stripped || body === this) return { rounds, onBody, munition };
+    let kgLeft = CARRY.maxKg - carriedKg(this);
+    for (const w of this.weapons) {
+      if (w.spec.reserve <= 0) continue;
+      let room = maxReserve(w.spec) - w.reserve;
+      // empty pouches take whatever fits; otherwise only the same cartridge (no mixing ball and AP; Polish
+      // and German 7.92 ball are one cartridge, see interchangeable)
+      let mun = w.reserve === 0 ? '' : w.munition.id;
+      for (const bw of body.weapons) {
+        if (!compatible(w.spec, bw.munition.id)) continue;
+        if (mun && !interchangeable(bw.munition.id, mun)) continue;
+        const sameGun = bw.spec.id === w.spec.id;
+        const avail = bw.reserve + (sameGun && !bw.reloading ? bw.ammo : 0);
+        if (avail <= 0) continue;
+        onBody += avail;
+        const p = AMMO_PACK[bw.munition.id];
+        const perRound = p ? p.kg / p.rounds : 0.025;
+        const n = Math.max(0, Math.min(room, avail, Math.floor(kgLeft / perRound + 1e-6)));
+        if (n <= 0) continue;
+        if (!munition) munition = bw.munition.id;
+        if (!mun) mun = bw.munition.id;
+        if (take) {
+          if (w.reserve === 0) w.munition = bw.munition;
+          const fromPouch = Math.min(n, bw.reserve);
+          bw.reserve -= fromPouch;
+          bw.ammo -= n - fromPouch;
+          w.reserve += n;
+        }
+        room -= n;
+        kgLeft -= n * perRound;
+        rounds += n;
+      }
+    }
+    return { rounds, onBody, munition };
+  }
+
+  /**
+   * Takes a fallen soldier's weapon as he left it (the rounds in it and the spares for it in his
+   * pouches) and leaves the one it replaces (long arm for long arm, pistol for pistol) in its place.
+   */
+  takeWeaponFrom(body: Soldier, bw: WeaponState): boolean {
+    const bi = body.weapons.indexOf(bw);
+    if (bi < 0 || body.alive || body.stripped || this.weapons.some((w) => w.spec.id === bw.spec.id)) return false;
+    const side = isSidearm(bw.spec);
+    const oi = this.weapons.findIndex((w) => isSidearm(w.spec) === side);
+    const old = oi >= 0 ? this.weapons[oi] : null;
+    // own spare rounds go along when they fit the new weapon (the same cartridge, or 7.92 ball of either
+    // army: see interchangeable); the pouch is then counted as the larger share's load
+    if (old && old.reserve > 0 && compatible(bw.spec, old.munition.id) && (bw.reserve === 0 || interchangeable(bw.munition.id, old.munition.id))) {
+      const n = Math.min(old.reserve, maxReserve(bw.spec) - bw.reserve);
+      if (n > 0) {
+        if (bw.reserve === 0 || n > bw.reserve) bw.munition = old.munition;
+        bw.reserve += n;
+        old.reserve -= n;
+      }
+    }
+    bw.reloadTimer = 0;
+    bw.cooldown = 0;
+    if (old) {
+      old.reloadTimer = 0;
+      this.weapons[oi] = bw;
+      body.weapons[bi] = old;
+    } else {
+      this.weapons.push(bw);
+      body.weapons.splice(bi, 1);
+      if (!body.weapons.length) {
+        // nothing left: an empty placeholder keeps `weapon` valid for the body (network state, notices)
+        const ph = new WeaponState(bw.spec);
+        ph.ammo = 0;
+        ph.reserve = 0;
+        body.weapons.push(ph);
+        body.stripped = true;
+      }
+      body.weaponIndex = 0;
+    }
+    this.weapons.sort((a, b) => Number(isSidearm(a.spec)) - Number(isSidearm(b.spec)));
+    this.weaponIndex = this.weapons.indexOf(bw);
+    this.slot = this.weaponIndex + 1;
+    this.inventoryChanged();
+    // what lies beside the body now
+    if (body.droppedWeapon === bw) {
+      body.droppedWeapon = old;
+      if (old) body.model.setWeapon(old.spec.id, old.spec.lengthM);
+      else body.model.gun.visible = false;
+    }
+    return true;
+  }
 }
+
+function noop(): void {}

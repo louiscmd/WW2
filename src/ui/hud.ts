@@ -21,6 +21,8 @@ const PL_COL = '#d9d4c7';
 const DE_COL = '#9aa59a';
 const RED = '#c8433a';
 const GOLD = '#f0d38a';
+/** Real players on our side (online): names and edge markers. */
+const FRIEND = '#8fc8ff';
 
 /** One enemy the player put out of action, shown at the bottom centre. */
 interface KillNotice {
@@ -137,6 +139,7 @@ export class Hud {
     if (!sight) {
       this.text(`${Math.round(heading).toString().padStart(3, '0')}`, W / 2, 46, 12, INK, 'center');
       this.objectives(b, cam);
+      this.friendNames(b, cam);
     }
     this.killFeed(b);
     // The radio log would run across the optic field.
@@ -741,6 +744,87 @@ export class Hud {
         g.lineTo(s.x, s.y);
         g.fill();
       }
+    }
+  }
+
+  /** Online: the callsign of every real player on our side, over his head at any range (name and
+   *  distance), or pinned to the screen edge with an arrow when he is off-screen or behind us. Never
+   *  for the enemy and never for AI soldiers. */
+  private friendNames(b: Battle, cam: PerspectiveCamera): void {
+    const net = b.net;
+    if (!net) return;
+    const friends = net.friends(b.playerFaction);
+    if (!friends.length) return;
+    const g = this.g;
+    const W = this.w, H = this.h;
+    const from = b.playerPosition() ?? cam.position;
+    const ps = b.playerSoldier;
+    const aiming = !!ps && ps.alive && !ps.inVehicle && ps.aiming;
+    const lift: Record<string, number> = { foot: 2.15, car: 3.2, tank: 4, air: 4.5 };
+    const head = new Vector3();
+    const local = new Vector3();
+    const M = 34; // edge inset for pinned markers
+    const top = 64, bottom = H - 40; // keep clear of the compass and the bottom edge
+    cam.updateMatrixWorld();
+    for (const f of friends) {
+      head.copy(f.pos).setY(f.pos.y + (lift[f.kind] ?? 2.15));
+      const dist = Math.round(head.distanceTo(from));
+      const label = `${f.name} · ${dist >= 10000 ? `${(dist / 1000).toFixed(1)} km` : `${dist} m`}`;
+      const s = this.project(head, cam);
+      const onScreen = !s.behind && s.x >= M && s.x <= W - M && s.y >= top && s.y <= bottom;
+      if (onScreen) {
+        // very close: the name would cover him; fade it out under 4 m, fully shown from 12 m
+        let alpha = clamp((dist - 4) / 8, 0, 1);
+        if (aiming) {
+          const dx = Math.max(0, Math.abs(s.x - W / 2) - 60);
+          const dy = Math.max(0, Math.abs(s.y - H / 2) - 12);
+          alpha *= clamp((Math.hypot(dx, dy) - 30) / 30, 0, 1);
+        }
+        if (alpha <= 0.02) continue;
+        const size = Math.round(clamp(16 - Math.log2(1 + dist / 50) * 1.6, 11, 16));
+        g.globalAlpha = alpha;
+        g.fillStyle = FRIEND;
+        g.beginPath();
+        g.moveTo(s.x - 4, s.y - 4);
+        g.lineTo(s.x + 4, s.y - 4);
+        g.lineTo(s.x, s.y + 1);
+        g.fill();
+        this.text(label, s.x, s.y - 6 - size * 0.6, size, FRIEND, 'center', true);
+        g.globalAlpha = 1;
+        continue;
+      }
+      // Off-screen or behind: direction in the camera's frame (x right, y up), pinned to the edge.
+      local.copy(head).applyMatrix4(cam.matrixWorldInverse);
+      let dx = local.x, dy = -local.y;
+      if (Math.hypot(dx, dy) < 1e-3) dy = 1; // straight behind: point down
+      const cx = W / 2, cy = (top + bottom) / 2;
+      const hw = W / 2 - M, hh = (bottom - top) / 2;
+      const k = Math.min(hw / Math.max(1e-6, Math.abs(dx)), hh / Math.max(1e-6, Math.abs(dy)));
+      const x = cx + dx * k, y = cy + dy * k;
+      const ang = Math.atan2(dy, dx);
+      g.save();
+      g.globalAlpha = 0.9;
+      g.translate(x, y);
+      g.rotate(ang);
+      g.fillStyle = FRIEND;
+      g.strokeStyle = 'rgba(0,0,0,0.6)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(10, 0);
+      g.lineTo(-4, -7);
+      g.lineTo(-1, 0);
+      g.lineTo(-4, 7);
+      g.closePath();
+      g.fill();
+      g.stroke();
+      g.restore();
+      // the name sits inside the screen, next to the arrow
+      const tx = clamp(x - Math.cos(ang) * 16, 8, W - 8);
+      const ty = clamp(y - Math.sin(ang) * 16, top, bottom);
+      const align: CanvasTextAlign = x > W - M - 1 ? 'right' : x < M + 1 ? 'left' : 'center';
+      g.globalAlpha = 0.9;
+      this.text(label, tx, ty + (y > bottom - 1 ? -6 : y < top + 1 ? 6 : 0), 11, FRIEND, align, true);
+      g.globalAlpha = 1;
     }
   }
 

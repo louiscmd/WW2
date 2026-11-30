@@ -11,11 +11,11 @@ import type { Soldier } from '../entities/soldier';
 import type { SupplyCrate } from '../entities/crate';
 import type { Combatant } from '../entities/types';
 import { InteractOption, pickInteraction } from './interact';
-import { cannotTake } from '../sim/items';
+import { cannotTake, isSidearm } from '../sim/items';
 import type { Battle } from './battle';
 import { ViewModel } from './viewmodel';
 import type { Tank } from '../entities/tank';
-import { Faction, zeroElevation } from '../sim/ballistics';
+import { Faction, findMunition, zeroElevation } from '../sim/ballistics';
 import { sightFor, SightSpec, sightVerticalFov } from '../ui/gunsight';
 
 /** Driver's eye: side (fraction of hull width, + right), metres back from the nose, metres below the hull roof.
@@ -383,6 +383,42 @@ export class PlayerController {
           else safeSound(() => audio.click());
         },
       });
+    }
+    // The fallen, friend or foe: the weapon beside the body (own one left in its place) or the
+    // ammunition in his pouches that fits what the player carries.
+    for (const body of b.bodiesNear(s.pos, 3)) {
+      if (body === s) continue;
+      const weapons = body.lootWeapons();
+      weapons.forEach((w) => {
+        const dropped = w === body.droppedWeapon;
+        if (s.weapons.some((o) => o.spec.id === w.spec.id)) return;
+        const old = s.weapons.find((o) => isSidearm(o.spec) === isSidearm(w.spec));
+        const why = cannotTake(s, { kind: 'weapon', id: w.spec.id, count: 1, full: 0 });
+        const rounds = w.ammo + w.reserve;
+        opts.push({
+          label: `Take ${w.spec.name} (${rounds} rds)${old ? `, leave your ${old.spec.name}` : ''}`,
+          // the dropped weapon where it lies; others are still on the body
+          pos: dropped ? body.droppedWeaponPos() : body.pos.clone().setY(body.pos.y + 0.2),
+          range: 2.2, enabled: !why, reason: why ?? undefined, priority: dropped ? 1.2 : 0.6,
+          run: () => {
+            const r = b.takeFromBody(s, body, w);
+            if (r) this.note(b, r);
+            else safeSound(() => audio.click());
+          },
+        });
+      });
+      const ammo = s.ammoFrom(body, false);
+      if (ammo.rounds > 0 || ammo.onBody > 0) {
+        opts.push({
+          label: ammo.rounds > 0 ? `Take ammunition (${ammo.rounds} × ${findMunition(ammo.munition).name})` : 'Take ammunition',
+          pos: body.pos.clone().setY(body.pos.y + 0.2), range: 2.2, enabled: ammo.rounds > 0, reason: 'Ammunition pouches full', priority: 1,
+          run: () => {
+            const r = b.takeFromBody(s, body, null);
+            if (r) this.note(b, r);
+            else safeSound(() => audio.click());
+          },
+        });
+      }
     }
     const look = s.lookDir();
     this.interaction = pickInteraction(s.pos, look, opts);

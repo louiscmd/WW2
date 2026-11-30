@@ -58,6 +58,12 @@ export function bindingConflicts(): { group: string; key: string; actions: Actio
   return out;
 }
 
+/** Fixed keys that cannot be rebound (shown in the key binding list). */
+export const FIXED_KEYS: { key: string; label: string }[] = [
+  { key: 'F10', label: 'Fullscreen on / off' },
+  { key: 'Esc', label: 'Pause / release the mouse' },
+];
+
 /** Display name for a key code ("KeyF" -> "F", "ControlLeft" -> "Ctrl"). */
 export function codeName(c: string): string {
   if (c.startsWith('Key')) return c.slice(3);
@@ -86,8 +92,6 @@ export interface Settings {
   aiDensity: Density;
   showFps: boolean;
   crouchToggle: boolean;
-  /** Play in fullscreen with the keyboard locked (stops Ctrl+W closing the tab in Chrome and Edge). */
-  fullscreen: boolean;
   bindings: Record<Action, string>;
 }
 
@@ -140,7 +144,7 @@ const DEFAULT_LOOK = (): SoldierLook => ({ uniform: 0, headgear: 0, equipment: {
 
 const DEFAULT_SETTINGS: Settings = {
   sensitivity: 0.12, invertY: false, fov: 75, volume: 0.8, realism: 'realistic', realismOptions: { ...REALISM_PRESETS.realistic },
-  quality: 'high', aiDensity: 'medium', showFps: false, crouchToggle: true, fullscreen: true, bindings: { ...DEFAULT_BINDINGS },
+  quality: 'high', aiDensity: 'medium', showFps: false, crouchToggle: true, bindings: { ...DEFAULT_BINDINGS },
 };
 const DEFAULT_PROFILE: Profile = {
   callsign: 'Kapral', kills: 0, deaths: 0, aircraftKills: 0, tankKills: 0, missionsWon: 0, missionsPlayed: 0, playtimeS: 0, aircraftFlown: [], vehiclesUsed: [],
@@ -176,6 +180,8 @@ settings.bindings = { ...DEFAULT_BINDINGS, ...(settings.bindings ?? {}) };
 settings.realismOptions = { ...REALISM_PRESETS[settings.realism ?? 'realistic'], ...(settings.realismOptions ?? {}) };
 if (!['low', 'medium', 'high', 'ultra'].includes(settings.quality)) settings.quality = 'high';
 if (!settings.aiDensity) settings.aiDensity = 'medium';
+// Older saves had an automatic-fullscreen option; fullscreen is now only F10.
+delete (settings as unknown as Record<string, unknown>).fullscreen;
 
 export const profile: Profile = load('ww2.profile', DEFAULT_PROFILE);
 export const customization: Customization = load('ww2.custom', DEFAULT_CUSTOM);

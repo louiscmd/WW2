@@ -117,6 +117,16 @@ export function itemInfo(kind: ItemKind, id: string): ItemInfo {
 }
 
 /** Same calibre and cartridge family (anti-tank rifle rounds do not fit a rifle and vice versa). */
+/**
+ * Cartridges that can share a pouch: the same id, or Polish and German 7.92x57 mm ball (the same Mauser
+ * cartridge, loaded in the same 5-round chargers; a soldier would not keep them apart). Armour-piercing and
+ * other special loads stay apart.
+ */
+export function interchangeable(a: string, b: string): boolean {
+  return a === b || (BALL_792.has(a) && BALL_792.has(b));
+}
+const BALL_792 = new Set(['792_s_pl', '792_ss']);
+
 export function compatible(spec: WeaponSpec, munition: string): boolean {
   const a = findMunition(spec.munition), b = findMunition(munition);
   const at = (id: string): boolean => id === '792_ds' || id === '792_p318';

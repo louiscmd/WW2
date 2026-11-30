@@ -25,6 +25,8 @@ import { compassHeadingDeg } from '../core/math';
 import { ProjectileSystem } from '../entities/projectiles';
 import { RiggedSoldier } from '../entities/riggedSoldier';
 import { Soldier } from '../entities/soldier';
+import { BodyBatches } from '../entities/bodyBatch';
+import type { WeaponState } from '../entities/weapon';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
 import { buildBzura, buildCountryside, buildKock, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps/index';
@@ -84,6 +86,19 @@ const SQUAD_CLASSES = [
   InfantryClass.Medic, InfantryClass.Rifleman, InfantryClass.AntiTank, InfantryClass.Rifleman, InfantryClass.Sniper,
 ];
 
+/** Bodies kept on the field; beyond this the oldest far from the player goes (a guard, rarely reached). */
+const MAX_BODIES = 500;
+/** Bodies beyond this distance from the camera are not drawn (a few pixels at most). */
+const BODY_DRAW_DISTANCE = 150;
+/** Bodies at rest nearer than this are drawn as their real figure; beyond it as part of a baked tile (see bodyBatch.ts). */
+const BODY_FIGURE_DISTANCE = 14;
+/** At most this many bodies are drawn as figures at once (the nearest; a heap of the fallen stays cheap). */
+const BODY_FIGURES_MAX = 8;
+/** The weapon beside a baked body is drawn up to this far. */
+const BODY_WEAPON_DISTANCE = 25;
+/** Bodies baked per level-of-detail pass (spreads the work after a big fight). */
+const BAKES_PER_PASS = 6;
+
 const POLISH_NAMES = ['Kowalski', 'Nowak', 'Wisniewski', 'Wojcik', 'Kaminski', 'Lewandowski', 'Zielinski', 'Szymanski', 'Wozniak', 'Dabrowski', 'Kozlowski', 'Mazur', 'Krawczyk', 'Grabowski'];
 const GERMAN_NAMES = ['Mueller', 'Schmidt', 'Schneider', 'Fischer', 'Weber', 'Meyer', 'Wagner', 'Becker', 'Schulz', 'Hoffmann', 'Koch', 'Richter', 'Klein', 'Wolf'];
 
@@ -105,6 +120,9 @@ export class Battle implements BattleContext {
   readonly squads: Squad[] = [];
   private squadCount: Record<number, number> = { [Faction.Poland]: 0, [Faction.Germany]: 0 };
   private lodTimer = 0;
+  /** The fallen at rest, baked and drawn by 48 m tiles (see bodyBatch.ts). */
+  readonly bodies: BodyBatches;
+  private readonly nearBodies: { s: Soldier; d: number }[] = [];
   private squadTimer = 0;
   readonly tankAI = new Map<Tank, TankAI>();
   readonly planeAI = new Map<Aircraft, AircraftAI>();
@@ -186,6 +204,7 @@ export class Battle implements BattleContext {
     this.effects = new Effects(this.world.scene);
     this.grenades = new GrenadeSystem(this.world.scene);
     this.debris = new DebrisSystem(this.world.scene, this.effects, this.world.heightAt, this.world.terrain.waterLevel);
+    this.bodies = new BodyBatches(this.world.scene);
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
       : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
@@ -215,7 +234,8 @@ export class Battle implements BattleContext {
   // BattleContext
   // ------------------------------------------------------------------------------------------
   *combatants(): Iterable<Combatant> {
-    for (const s of this.soldiers) if (!s.inVehicle) yield s;
+    // the long dead are bodies, not combatants (every user skips them; this keeps the scans short)
+    for (const s of this.soldiers) if (!s.inVehicle && (s.alive || s.deathTime < 2)) yield s;
     for (const t of this.tanks) yield t;
     for (const a of this.aircraft) yield a;
     for (const g of this.aaGuns) yield g;
@@ -643,15 +663,52 @@ export class Battle implements BattleContext {
         ai.lod = d < 150 ? 0 : d < 400 ? 1 : 2;
         s.lod = ai.lod;
         // Only soldiers close to the player cast shadows (beyond ~60 m they are a few pixels).
-        s.castShadows(d < 60);
+        if (s.alive) s.castShadows(d < 60);
       }
       // Mesh detail by distance from the camera (every soldier, players and puppets included).
       const cam = audio.listenerPos;
+      let bakes = BAKES_PER_PASS;
+      // the nearest few bodies at rest are drawn as their real figures, the rest from the baked tiles
+      const near = this.nearBodies;
+      near.length = 0;
       for (const s of this.soldiers) {
-        if (s.isPlayer || !(s.model instanceof RiggedSoldier)) continue;
+        if (s.alive || s.inVehicle || !s.bodyFrozen || s === this.playerSoldier) continue;
         const d = Math.hypot(s.pos.x - cam.x, s.pos.z - cam.z);
-        s.model.setDetail(d < 25 ? 0 : d < 80 ? 1 : 2);
+        if (d < BODY_FIGURE_DISTANCE) near.push({ s, d });
       }
+      if (near.length > BODY_FIGURES_MAX) near.sort((a, b) => a.d - b.d).length = BODY_FIGURES_MAX;
+      for (const s of this.soldiers) {
+        if (s.isPlayer && s.alive) continue;
+        const d = Math.hypot(s.pos.x - cam.x, s.pos.z - cam.z);
+        if (!s.alive && !s.inVehicle && s !== this.playerSoldier) {
+          // The fallen: a body at rest is drawn as part of its tile's baked mesh unless it is one of the
+          // nearest few (its figure hidden, the weapon beside it kept while near); far bodies are not drawn
+          // at all, and only the figures close by cast shadows (a baked body casts none).
+          let batched = false;
+          if (s.bodyFrozen && !near.some((n) => n.s === s)) {
+            if (this.bodies.has(s)) batched = true;
+            else if (bakes > 0) {
+              bakes--;
+              const g = s.bakedBody();
+              if (g) {
+                this.bodies.add(s, g, s.pos.x, s.pos.z);
+                batched = true;
+              }
+            }
+          } else if (this.bodies.has(s)) this.bodies.remove(s);
+          s.showFigure(!batched);
+          s.model.root.visible = d < (batched ? BODY_WEAPON_DISTANCE : BODY_DRAW_DISTANCE);
+          s.castShadows(!batched && d < BODY_FIGURE_DISTANCE * 1.5);
+        } else if (this.bodies.has(s)) {
+          // back on his feet (an online puppet that respawned) or the player's own body
+          this.bodies.remove(s);
+          s.showFigure(true);
+          s.model.root.visible = true;
+        }
+        if (s.model instanceof RiggedSoldier && !s.isPlayer) s.model.setDetail(d < 25 ? 0 : d < 80 ? 1 : 2);
+      }
+      this.bodies.update(cam, BODY_DRAW_DISTANCE);
+      this.scavenge();
     }
   }
 
@@ -1493,23 +1550,36 @@ export class Battle implements BattleContext {
     }
   }
 
+  /**
+   * The fallen stay where they fell for the whole battle (a body at rest is frozen and costs no
+   * simulation, see Soldier.freezeBody); their AI is let go after a while. Only past MAX_BODIES, a
+   * guard for marathon sessions, does the oldest body far from the player go.
+   */
   private cleanup(): void {
-    for (let i = this.soldiers.length - 1; i >= 0; i--) {
-      const s = this.soldiers[i];
-      if (!s.alive && s.deathTime > 45 && !s.isPlayer && !s.remote) {
-        this.world.scene.remove(s.model.root);
-        // free the body's bone texture (geometry and materials are shared with the living)
-        const seen = new Set<object>();
-        s.model.root.traverse((o) => {
-          const sk = (o as unknown as { skeleton?: { dispose(): void } }).skeleton;
-          if (sk && !seen.has(sk)) {
-            seen.add(sk);
-            sk.dispose();
-          }
-        });
+    let bodies = 0;
+    for (const s of this.soldiers) {
+      if (s.alive) continue;
+      bodies++;
+      if (s.deathTime > 45 && this.soldierAI.has(s)) {
         this.soldierAI.get(s)?.update(0, this);
         this.soldierAI.delete(s);
-        this.soldiers.splice(i, 1);
+      }
+    }
+    if (bodies > MAX_BODIES) {
+      const pp = this.playerPosition();
+      let oldest = -1;
+      for (let i = 0; i < this.soldiers.length; i++) {
+        const s = this.soldiers[i];
+        if (s.alive || s.isPlayer || s.remote || !s.bodyFrozen) continue;
+        if (pp && Math.hypot(s.pos.x - pp.x, s.pos.z - pp.z) < 150) continue;
+        if (oldest < 0 || s.deathTime > this.soldiers[oldest].deathTime) oldest = i;
+      }
+      if (oldest >= 0) {
+        const s = this.soldiers[oldest];
+        this.soldierAI.get(s)?.update(0, this);
+        this.soldierAI.delete(s);
+        // removeSoldier also frees the body's bone texture (geometry and materials are shared)
+        this.removeSoldier(s);
       }
     }
     for (let i = this.aircraft.length - 1; i >= 0; i--) {
@@ -1570,6 +1640,54 @@ export class Battle implements BattleContext {
     return null;
   }
 
+  /** Fallen soldiers (not in a vehicle) within `r` metres of a point. */
+  bodiesNear(p: Vector3, r: number): Soldier[] {
+    const out: Soldier[] = [];
+    for (const b of this.soldiers) {
+      if (b.alive || b.inVehicle || b.stripped) continue;
+      if (Math.abs(b.pos.x - p.x) > r || Math.abs(b.pos.z - p.z) > r) continue;
+      if (Math.hypot(b.pos.x - p.x, b.pos.z - p.z) <= r) out.push(b);
+    }
+    return out;
+  }
+
+  /**
+   * AI soldiers short of ammunition take it from the fallen they pass (or lie beside): a short
+   * pause, then the pouches of a body within reach that carry rounds for their weapons.
+   */
+  private scavenge(): void {
+    if (this.netClient) return;
+    for (const [s] of this.soldierAI) {
+      if (!s.alive || s.inVehicle || s.remote || s.busy > 0) continue;
+      const w = s.weapons[0];
+      if (!w || w.spec.reserve <= 0 || w.reserve >= w.spec.reserve * 0.35) continue;
+      for (const body of this.bodiesNear(s.pos, 3.5)) {
+        const got = s.ammoFrom(body, true);
+        if (got.rounds <= 0) continue;
+        s.busy = 1.6;
+        s.busyLabel = 'Taking ammunition';
+        break;
+      }
+    }
+  }
+
+  /**
+   * The player takes from a fallen soldier: his weapon (own one left in its place) or, with
+   * `weapon` null, the ammunition that fits. Returns a note for the HUD, or null when done.
+   */
+  takeFromBody(s: Soldier, body: Soldier, weapon: WeaponState | null): string | null {
+    if (body.alive || s.busy > 0) return 'Busy';
+    if (weapon) {
+      if (!s.takeWeaponFrom(body, weapon)) return 'Cannot take';
+      return null;
+    }
+    const got = s.ammoFrom(body, true);
+    if (got.rounds <= 0) return got.onBody > 0 ? 'Ammunition pouches full' : 'No ammunition that fits';
+    s.busy = 1.2;
+    s.busyLabel = 'Taking ammunition';
+    return null;
+  }
+
   // ------------------------------------------------------------------------------------------
   // Online: puppets of entities simulated elsewhere
   // ------------------------------------------------------------------------------------------
@@ -1586,6 +1704,8 @@ export class Battle implements BattleContext {
     if (i < 0) return;
     this.world.scene.remove(s.model.root);
     this.soldiers.splice(i, 1);
+    this.bodies.remove(s);
+    s.dropBaked();
     const seen = new Set<object>();
     s.model.root.traverse((o) => {
       const sk = (o as unknown as { skeleton?: { dispose(): void } }).skeleton;
@@ -1635,6 +1755,7 @@ export class Battle implements BattleContext {
     this.stopEngine();
     audio.setOccluder(null);
     audio.setInterior(0);
+    this.bodies.dispose();
     this.world.dispose();
   }
 }

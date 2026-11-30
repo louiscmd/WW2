@@ -1,7 +1,7 @@
 // DOM menus: main menu (with all sections), briefing, deploy (faction/class/vehicle), pause and end screens.
 import { audio } from '../core/audio';
 import {
-  Action, ACTION_GROUPS, ACTION_LABELS, applyRealismPreset, bindingConflicts, codeName, customization, DEFAULT_BINDINGS, key, profile, REALISM_PRESETS,
+  Action, ACTION_GROUPS, ACTION_LABELS, applyRealismPreset, bindingConflicts, codeName, customization, DEFAULT_BINDINGS, FIXED_KEYS, key, profile, REALISM_PRESETS,
   saveCustomization, saveProfile, saveSettings, settings,
 } from '../core/settings';
 import { PreviewStage } from './preview';
@@ -115,7 +115,7 @@ export class Ui {
           <nav class="main">${items.map(([k, l]) => `<button data-s="${k}" class="${k === section ? 'active' : ''}">${l}</button>`).join('')}</nav>
         </div>
         ${landing ? `<div class="stage-area" id="stage"><div class="userbox"><div class="callsign">${esc(profile.callsign)}</div><div class="muted">${this.accountLine()} · ${kills} kills · ${won} missions won</div></div>
-          <div class="stage-hint muted">Drag to rotate · wheel to zoom · change the look in Customization</div></div>` : '<section class="panel" id="panel"></section>'}
+          <div class="stage-hint muted">Drag to rotate · wheel to zoom · change the look in Customization · <kbd>F10</kbd> fullscreen</div></div>` : '<section class="panel" id="panel"></section>'}
       </div>`, landing ? 'screen clear' : 'screen');
     el.querySelectorAll<HTMLButtonElement>('nav.main button').forEach((b) => b.addEventListener('click', () => this.mainMenu(b.dataset.s as Section)));
     this.showcase(landing ? 0.32 : 0);
@@ -532,9 +532,8 @@ export class Ui {
           <label for="inv">Invert mouse Y</label><input id="inv" type="checkbox" ${settings.invertY ? 'checked' : ''}>
           <label for="fov">Field of view</label><input id="fov" type="range" min="60" max="100" step="1" value="${settings.fov}">
           <label for="crt">Crouch</label><select id="crt">${opt('toggle', 'Toggle (press once)')}${opt('hold', 'Hold')}</select>
-          <label for="fs">Fullscreen while playing</label><input id="fs" type="checkbox" ${settings.fullscreen ? 'checked' : ''}>
         </div>
-        <p class="muted small">Fullscreen also locks the keyboard in Chrome and Edge, so Ctrl+W (crouch + forward) cannot close the tab. In a window, browsers reserve Ctrl+W: rebind crouch or use C.</p>
+        <p class="muted small"><kbd>F10</kbd> - fullscreen on / off (menu and battle). The game starts in the browser window. Fullscreen also locks the keyboard in Chrome and Edge, so Ctrl+W (crouch + forward) cannot close the tab; hold Esc or press F10 to leave it. In a window, browsers reserve Ctrl+W: rebind crouch or use C.</p>
         <h3>Graphics and sound</h3>
         <div class="form">
           <label for="q">Graphics quality</label><select id="q">${opt('low', 'Low')}${opt('medium', 'Medium')}${opt('high', 'High')}${opt('ultra', 'Ultra')}</select>
@@ -582,7 +581,6 @@ export class Ui {
     bind('inv', (e) => (settings.invertY = e.checked));
     bind('fov', (e) => (settings.fov = Number(e.value)));
     bind('crt', (e) => (settings.crouchToggle = e.value === 'toggle'));
-    bind('fs', (e) => (settings.fullscreen = e.checked));
     bind('vol', (e) => (settings.volume = Number(e.value)));
     bind('q', (e) => (settings.quality = e.value as typeof settings.quality));
     bind('fps', (e) => (settings.showFps = e.checked));
@@ -616,6 +614,7 @@ export class Ui {
         ${conflicts.length ? `<p class="warn small">Conflicts: ${conflicts.map((c) => `${c.group}: ${esc(codeName(c.key))} is used by ${c.actions.map((a) => esc(ACTION_LABELS[a])).join(' and ')}`).join('; ')}</p>` : ''}
         <div class="keys-grid">${ACTION_GROUPS.map((g) => `<div><h3>${g.name}</h3><table class="stats binds">${g.actions.map((a) => `
           <tr><th>${esc(ACTION_LABELS[a])}</th><td><button class="keycap ${bad.has(a) ? 'conflict' : ''} ${waiting === a ? 'waiting' : ''}" data-act="${a}">${waiting === a ? 'Press a key…' : esc(codeName(key(a)))}</button></td></tr>`).join('')}</table></div>`).join('')}</div>
+        <div><h3>Fixed keys</h3><table class="stats binds">${FIXED_KEYS.map((f) => `<tr><th>${esc(f.label)}</th><td><span class="keycap">${esc(f.key)}</span></td></tr>`).join('')}</table></div>
         <div class="row"><button class="btn secondary" id="kreset">Reset all to defaults</button></div>`;
       box.querySelectorAll<HTMLButtonElement>('[data-act]').forEach((b) => b.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -629,7 +628,7 @@ export class Ui {
       });
     };
     const capture = (code: string, ev: Event): void => {
-      if (!waiting || !box.isConnected) return;
+      if (!waiting || !box.isConnected || code === 'F10') return;
       ev.preventDefault();
       ev.stopPropagation();
       if (code !== 'Escape') {
@@ -1184,6 +1183,7 @@ export class Ui {
           <div><h4>Tank</h4>${k('forward')}/${k('back')} throttle · ${k('left')}/${k('right')} steer<br>Mouse aims the turret<br><kbd>LMB</kbd> main gun · ${k('mg')} MG<br><kbd>RMB</kbd> gunner sight<br>${k('slot1')}/${k('slot2')} AP / HE · ${k('camera')} camera<br>${k('interact')} dismount · ${k('map')} map</div>
           <div><h4>Aircraft</h4>${k('back')}/${k('forward')} pitch up/down · ${k('left')}/${k('right')} roll<br>${k('yawLeft')}/${k('yawRight')} rudder · mouse = stick<br>${k('throttleUp')}/${k('throttleDown')} throttle · ${k('engine')} engine<br><kbd>LMB</kbd>/${k('mg')} guns · ${k('bomb')} bomb<br>${k('gear')} gear · ${k('flaps')} flaps · ${k('brakes')} brakes<br>${k('camera')} camera · <kbd>RMB</kbd> look around</div>
         </div>
+        <p class="muted small"><kbd>F10</kbd> fullscreen on / off · <kbd>Esc</kbd> pause</p>
       </div>`, 'screen');
     el.querySelector('#r')!.addEventListener('click', () => this.act.resume());
     el.querySelector('#d')!.addEventListener('click', () => this.act.redeploy());

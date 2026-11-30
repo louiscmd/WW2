@@ -6,7 +6,7 @@
 //   weapon follows the chest and the aim pitch.
 // - Country: uniform, legwear, leather, helmet and kit meshes are chosen and tinted per soldier.
 import {
-  AnimationAction, AnimationClip, AnimationMixer, Bone, Group, LoopOnce, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
+  AnimationAction, AnimationClip, AnimationMixer, Bone, BufferGeometry, Group, LoopOnce, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion,
   Skeleton, SkinnedMesh, Vector3,
 } from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -18,6 +18,7 @@ import { PALETTE } from '../world/assets';
 import type { CollisionWorld } from '../world/collision';
 import { soldierAsset, weaponModel, WeaponModel } from '../world/models';
 import { DeathHit, Ragdoll } from './ragdoll';
+import { bakeFigure } from './bodyBatch';
 
 /** Metres travelled per second by each clip at its natural rate (printed by the Blender script). */
 const NATURAL: Record<string, number> = { walk: 1.009, run: 2.343, sprint: 3.288, crouch_walk: 0.774, prone_crawl: 0.443 };
@@ -336,6 +337,27 @@ export class RiggedSoldier {
     this.detail.forEach((list, i) => {
       for (const m of list) m.visible = i === level;
     });
+  }
+
+  /** The skinned figure and its bones (and the marks on them); the weapon is apart, in `gun`. */
+  get figure(): Object3D {
+    return this.root.children[0];
+  }
+
+  /**
+   * The figure in its current pose at the far level of detail, baked to one static world-space geometry
+   * (for bodies at rest, see bodyBatch.ts). The level of detail shown is left as it was.
+   */
+  bakeFar(): BufferGeometry | null {
+    if (this.fp) return null;
+    const prev = this.level;
+    this.setDetail(2);
+    const shown = this.figure.visible;
+    this.figure.visible = true;
+    const g = bakeFigure(this.figure);
+    this.figure.visible = shown;
+    this.setDetail(prev);
+    return g;
   }
 
   setWeapon(id: string, _len: number): void {

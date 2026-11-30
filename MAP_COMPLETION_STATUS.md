@@ -167,6 +167,23 @@ Re-checked in the game on 29 Nov (verification pass and its fix pass):
 - Still open: 4 (frame cost); 8: pl_station_damaged and the intact pl_manor are used on no map (Bzura uses the damaged
   manor, Railway Town the intact station), and Warsaw uses few building types (the Warsaw redesign step).
 
+## Next step: D-Day, Omaha Beach (owner, 29 Nov; starts after the weekly usage reset on 5 Dec)
+
+Americans against Germans on 6 June 1944, with ships. Built in parts, each pushed when done:
+1. **Engine: more than two sides** (USA as a side: AI, spawns, HUD, scoring, multiplayer).
+2. **US soldiers in Blender** (1944 HBT/wool uniform, M1 helmet with net, assault jacket and webbing, life belt) and
+   **German 1944 soldiers** (M43 uniform, M42 helmet), through the existing soldier pipeline.
+3. **Weapons:** M1 Garand, M1 carbine, Thompson, BAR, M1919, bazooka, grenades; MG 42, Kar98k, MP 40, StG 44 where
+   historically present, Panzerfaust.
+4. **The map:** a sector of Omaha Beach (e.g. Dog Green / Easy Red): the sea and surf, the tidal flat with beach
+   obstacles (Czech hedgehogs, Element C, log ramps with mines), the shingle bank, the sea wall, the bluffs with
+   draws (exits), German resistance nests (Widerstandsnester) with bunkers, casemates, trenches, MG and mortar pits,
+   the villages behind (Vierville / Colleville), hedgerows inland.
+5. **Ships and landing craft:** LCVPs (Higgins boats) carrying the American spawns to the shore with ramps dropping,
+   LCTs, destroyers and battleships offshore firing on the bluffs, DD Sherman tanks.
+6. **Vehicles:** Sherman (incl. DD), halftrack, jeep; German side: guns in casemates, possibly a Pz IV.
+Then the friends' nicknames (small step).
+
 ## Next small step (right after the current workflow and its push): friends' nicknames in multiplayer
 
 Nickname above every teammate in an online battle, visible at any distance (scaled, with the distance; pinned to the

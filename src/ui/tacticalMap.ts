@@ -429,6 +429,24 @@ export class TacticalMap {
         }
       }
     }
+    // Online: friends (real players on our side) with their callsigns
+    if (b.net) {
+      for (const fr of b.net.friends(f)) {
+        const x = this.sx(fr.pos.x), y = this.sy(fr.pos.z);
+        g.fillStyle = '#2f7fd0';
+        g.strokeStyle = INKC;
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.moveTo(x, y - 8);
+        g.lineTo(x + 8, y);
+        g.lineTo(x, y + 8);
+        g.lineTo(x - 8, y);
+        g.closePath();
+        g.fill();
+        g.stroke();
+        this.label(fr.name, x, y - 16, 12, '#1d5a9e', true);
+      }
+    }
     // Player
     const me = b.playerSoldier && !b.playerSoldier.inVehicle ? b.playerSoldier : b.playerTank ?? b.playerAircraft;
     if (me && me.alive) {

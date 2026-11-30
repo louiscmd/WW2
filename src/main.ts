@@ -62,8 +62,33 @@ class Game {
       settingsChanged: () => this.applySettings(),
     });
     window.addEventListener('resize', () => this.resize());
+    // The game runs in the normal browser window (tabs and address bar stay visible). F10 toggles
+    // fullscreen in the menu and in battle. Capture phase, registered first: no binding or the key
+    // rebinding screen can swallow it, and the browser's own F10 (menu bar focus) is suppressed.
+    window.addEventListener('keydown', (e) => {
+      if (e.code !== 'F10') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) this.toggleFullscreen();
+    }, true);
+    window.addEventListener('keyup', (e) => {
+      if (e.code !== 'F10') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+    document.addEventListener('fullscreenchange', () => {
+      if (!document.fullscreenElement) this.unlockKeyboard();
+      this.resize();
+    });
     document.addEventListener('pointerlockchange', () => {
-      if (!this.input.locked && this.state === 'playing') this.pause();
+      if (this.input.locked || this.state !== 'playing') return;
+      // Entering or leaving fullscreen can drop the pointer lock for a moment: take it back
+      // instead of pausing. Esc (or the mouse leaving the window) still pauses.
+      if (performance.now() - this.fsToggledAt < 1500) {
+        this.input.lock();
+        return;
+      }
+      this.pause();
     });
     // If the pointer could not be re-captured (e.g. a screen closed with Esc), a click resumes.
     this.canvas.addEventListener('click', () => {
@@ -97,8 +122,13 @@ class Game {
     this.resize();
   }
 
+  private sizeW = 0;
+  private sizeH = 0;
+
   private resize(): void {
     const w = window.innerWidth, h = window.innerHeight;
+    this.sizeW = w;
+    this.sizeH = h;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -143,20 +173,34 @@ class Game {
     this.ui.clear();
     this.state = 'playing';
     this.input.enabled = true;
-    this.enterFullscreen();
     this.input.lock();
   }
 
+  private fsToggledAt = -1e9;
+
   /**
-   * Fullscreen with the keyboard locked (Chrome, Edge): browser shortcuts such as Ctrl+W go to the
-   * game instead of closing the tab. Must run inside a click.
+   * F10: fullscreen on / off. Never automatic: the game starts in the browser window. In fullscreen
+   * the keyboard is locked where supported (Chrome, Edge), so Ctrl+W goes to the game instead of
+   * closing the tab; hold Esc or press F10 to leave.
    */
-  private enterFullscreen(): void {
-    if (!settings.fullscreen || document.fullscreenElement || !document.documentElement.requestFullscreen) return;
-    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => {
-      const kb = (navigator as unknown as { keyboard?: { lock?: () => Promise<void> } }).keyboard;
-      return kb?.lock?.();
-    }).catch(() => undefined);
+  toggleFullscreen(): void {
+    this.fsToggledAt = performance.now();
+    const wasLocked = this.input.locked;
+    if (document.fullscreenElement) {
+      this.unlockKeyboard();
+      document.exitFullscreen?.().catch(() => undefined);
+    } else if (document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+        const kb = (navigator as unknown as { keyboard?: { lock?: () => Promise<void> } }).keyboard;
+        return kb?.lock?.();
+      }).catch(() => undefined);
+    }
+    // Still inside the key press: keep the mouse captured across the switch.
+    if (wasLocked && this.state === 'playing') this.input.lock();
+  }
+
+  private unlockKeyboard(): void {
+    (navigator as unknown as { keyboard?: { unlock?: () => void } }).keyboard?.unlock?.();
   }
 
   pause(): void {
@@ -268,6 +312,8 @@ class Game {
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
+    // Window or fullscreen size changed without a resize event (some browsers on fullscreen switch).
+    if (window.innerWidth !== this.sizeW || window.innerHeight !== this.sizeH) this.resize();
     this.fpsAcc += dt;
     this.fpsN++;
     if (this.fpsAcc > 0.5) {

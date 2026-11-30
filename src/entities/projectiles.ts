@@ -1,6 +1,8 @@
 // Projectile flight and impact resolution. Every bullet and shell is simulated with drag and gravity;
 // hits are resolved against the static world (with material penetration) and against entities.
-import { Color, Vector3 } from 'three';
+import { Color, Object3D, Vector3 } from 'three';
+import { boxFaceNormal, DecalCell, type ImpactMaterial } from '../world/decals';
+import type { Soldier } from './soldier';
 import { audio } from '../core/audio';
 import type { ImpactKind } from '../core/soundbank';
 import { pointSegmentDistance } from '../core/math';
@@ -34,7 +36,33 @@ function impactSound(material: string, terrainSurface: string | null): ImpactKin
 const TRACER_PL = new Color(1.0, 0.45, 0.25);
 const TRACER_DE = new Color(1.0, 0.75, 0.35);
 const TRACER_SHELL = new Color(1.0, 0.85, 0.55);
-const HARD = new Set(['concrete', 'steel', 'brick']);
+const _exit = new Vector3();
+const _exitN = new Vector3();
+const _from = new Vector3();
+
+/** Visual marks of a hit on a soldier or a vehicle: a stain on the uniform, a dent or scorch on armour. */
+function markEntity(c: Combatant, point: Vector3, dir: Vector3, m: Munition, ctx: BattleContext): void {
+  const decals = ctx.effects.decals;
+  _from.copy(point).addScaledVector(dir, -0.6);
+  if (c.kind === 'soldier') {
+    const s = c as unknown as Soldier;
+    if (s.inVehicle) return;
+    // a darker stain on the uniform where the round went in; it is parented to the bone, so it stays
+    // with the body and its ragdoll
+    const wound = decals.attachMark(s.model.root, _from, dir, 1.4, DecalCell.bloodCloth, 0.08 + Math.random() * 0.05, { skip: s.model.gun, soldier: true });
+    decals.trackWounded(s, ctx.world.col, wound);
+    return;
+  }
+  const root = (c as unknown as { model?: Object3D }).model;
+  if (!root || (c.kind !== 'tank' && c.kind !== 'vehicle')) return;
+  const big = m.diameterMm >= 20;
+  if (isExplosive(m)) {
+    decals.attachMark(root, _from, dir, 3, DecalCell.scorch, 0.5 + Math.cbrt(Math.max(m.explosiveKg, 0.01)) * 0.7);
+    return;
+  }
+  // a dark dent in metal (splinters in a wooden bed, a crack in glass, a tear in canvas); cannon rounds gouge wider
+  decals.attachMark(root, _from, dir, 3, Math.random() < 0.6 ? DecalCell.steelA : DecalCell.steelB, (big ? 0.18 : 0.085) * (0.85 + Math.random() * 0.35), { byPart: true });
+}
 
 export class ProjectileSystem {
   private readonly list: Projectile[] = [];
@@ -117,13 +145,15 @@ export class ProjectileSystem {
         const velocity = p.vel.clone();
         if (ctx.ownsDamage && !ctx.ownsDamage(best.c)) {
           // simulated elsewhere: show the hit, the owner applies the damage
-          if (best.c.kind === 'soldier') ctx.effects.blood(hit.point);
+          if (best.c.kind === 'soldier') ctx.effects.blood(hit.point, dir);
+          markEntity(best.c, hit.point, dir, p.m, ctx);
           if (!isExplosive(p.m)) audio.impactOn(hit.point, best.c.kind === 'soldier' ? 'flesh' : 'metal');
           p.alive = false;
           if (isExplosive(p.m)) ctx.explode(hit.point.clone().addScaledVector(dir, -0.2), p.m.explosiveKg, p.source);
           return;
         }
         const resp = best.c.onProjectile(hit, p.m, velocity, p.source, ctx);
+        markEntity(best.c, hit.point, dir, p.m, ctx);
         if (!isExplosive(p.m)) audio.impactOn(hit.point, best.c.kind === 'soldier' ? 'flesh' : 'metal');
         if (resp.feedback) ctx.reportHit(p.source, best.c, resp.feedback);
         if (resp.stop) {
@@ -150,16 +180,27 @@ export class ProjectileSystem {
       }
       const thicknessCm = stat.thickness * 100;
       const pen = stat.terrain ? { penetrated: false, residualVelocity: 0 } : penetrateMaterial(p.m, speed, stat.material, thicknessCm);
-      const dustColor = stat.terrain ? 0x7a6a50 : stat.material === 'wood' ? 0x6d5236 : stat.material === 'brick' ? 0x8a4a35 : 0x9b9789;
+      const big = p.m.diameterMm >= 20;
+      let mat: ImpactMaterial = stat.material;
       if (!isExplosive(p.m)) {
-        ctx.effects.dust(stat.point, dustColor, p.m.diameterMm >= 20 ? 2 : 0.6);
-        if (HARD.has(stat.material)) ctx.effects.sparks(stat.point);
-        audio.impactOn(stat.point, impactSound(stat.material, stat.terrain ? ctx.world.terrain.surface(stat.point.x, stat.point.z, stat.point.y) : null));
+        const ground = stat.terrain ? ctx.world.terrain.surface(stat.point.x, stat.point.z, stat.point.y) : null;
+        if (ground) mat = ground === 'sand' ? 'sand' : ground === 'concrete' ? 'concrete' : 'earth';
+        // particles and a hole matching the surface: brick, concrete, wood, steel, glass, earth, sandbags
+        ctx.effects.bulletImpact(stat.point, stat.normal, mat, dir, big);
+        ctx.effects.decals.bulletHole(stat.point, stat.normal, mat, big, stat.collider, stat.terrain, dir);
+        audio.impactOn(stat.point, impactSound(stat.material, ground));
+      } else if (p.m.kind !== 'bomb') {
+        // a shell bursting on a surface blackens it
+        ctx.effects.decals.scorch(stat.point, stat.normal, 0.5 + Math.cbrt(Math.max(p.m.explosiveKg, 0.01)) * 0.9, stat.collider, stat.terrain, dir);
       }
       if (pen.penetrated && !isExplosive(p.m)) {
         p.vel.multiplyScalar(pen.residualVelocity / Math.max(speed, 1));
+        const exit = _exit.copy(stat.point).addScaledVector(dir, stat.thickness);
+        if (stat.collider) {
+          ctx.effects.decals.exitHole(stat.collider, exit, mat, big, dir);
+          ctx.effects.bulletImpact(exit, boxFaceNormal(stat.collider, exit, _exitN), mat, dir, false);
+        }
         p.pos.copy(stat.point).addScaledVector(dir, stat.thickness + 0.02);
-        ctx.effects.dust(p.pos, dustColor, 0.4);
         origin = p.pos.clone();
         remaining = Math.max(0, remaining - stat.distance - stat.thickness);
         continue;

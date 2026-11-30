@@ -6,6 +6,7 @@ import {
   Mesh, MeshBasicMaterial, NormalBlending, PlaneGeometry, PointLight, Quaternion, Scene, ShaderMaterial, UniformsLib, UniformsUtils, Vector3,
 } from 'three';
 import { quality } from '../core/quality';
+import { Decals, type ImpactMaterial } from '../world/decals';
 
 export interface TracerSegment {
   a: Vector3;
@@ -176,6 +177,9 @@ export class Effects {
   private readonly tmpS = new Vector3();
   private readonly tmpP = new Vector3();
   private readonly fwd = new Vector3(0, 0, 1);
+  private readonly tmpV = new Vector3();
+  /** Bullet holes, dents, scorch and blood marks. */
+  readonly decals: Decals;
 
   constructor(scene: Scene) {
     this.normal = new ParticleLayer(scene, 2000, false);
@@ -188,6 +192,7 @@ export class Effects {
     scene.add(this.tracers);
     this.flash = new PointLight(0xffb060, 0, 30, 2);
     scene.add(this.flash);
+    this.decals = new Decals(scene);
   }
 
   get particleCount(): number {
@@ -215,8 +220,87 @@ export class Effects {
     for (let i = 0; i < n; i++) this.spawn(pos, this.rv(8, 4), 0.2 + Math.random() * 0.2, 0.12, 0.04, 0xffc070, 1, 9, true);
   }
 
-  blood(pos: Vector3): void {
-    for (let i = 0; i < 4; i++) this.spawn(pos, this.rv(1.2, 0.8), 0.5, 0.15, 0.5, 0x5a0d0a, 0.85, 4);
+  /**
+   * A bullet striking a soldier: a small, quick, dark-red mist at the wound and a few fine droplets that
+   * fall away (restrained: no fountains). dir: the bullet's direction; the mist carries a little along it.
+   */
+  blood(pos: Vector3, dir?: Vector3): void {
+    const v = this.tmpV;
+    for (let i = 0; i < 3; i++) {
+      v.copy(this.rv(0.6, 0.3));
+      if (dir) v.addScaledVector(dir, 0.5 + Math.random() * 0.5);
+      this.spawn(pos, v, 0.3 + Math.random() * 0.15, 0.06, 0.3 + Math.random() * 0.12, 0x6a1410, 0.4, 0.6);
+    }
+    for (let i = 0; i < 3; i++) {
+      v.copy(this.rv(1.4, 0.8));
+      if (dir) v.addScaledVector(dir, 1.2);
+      this.spawn(pos, v, 0.35 + Math.random() * 0.2, 0.025, 0.02, 0x4a0806, 0.9, 9.8);
+    }
+  }
+
+  /**
+   * Particles of a bullet strike by material: n the surface normal, dir the bullet's direction, big a
+   * cannon round (20 mm and up). Brick throws red dust and chips, concrete grey dust, wood splinters,
+   * steel a brief spark, glass glittering shards, earth a puff and clods, sandbags a spurt of sand.
+   */
+  bulletImpact(p: Vector3, n: Vector3, mat: ImpactMaterial, dir: Vector3, big = false): void {
+    const s = big ? 2.4 : 1;
+    const v = this.tmpV;
+    // spray: off the surface, a little back along the bullet's path
+    const out = (speed: number, spread: number, up = 0): Vector3 => {
+      v.copy(n).multiplyScalar(speed * (0.6 + Math.random() * 0.6));
+      v.addScaledVector(dir, -speed * 0.15);
+      v.x += (Math.random() - 0.5) * spread;
+      v.y += (Math.random() - 0.5) * spread + up;
+      v.z += (Math.random() - 0.5) * spread;
+      return v;
+    };
+    const puff = (k: number, color: number, alpha: number, size1: number, life: number): void => {
+      for (let i = 0; i < k; i++) this.spawn(p, out(1.2 * s, 0.8 * s, 0.3), life + Math.random() * 0.5, 0.08 * s, size1 * s, color, alpha, -0.3);
+    };
+    const chips = (k: number, color: number, size: number, speed = 4): void => {
+      for (let i = 0; i < k; i++) this.spawn(p, out(speed * s, 2.5 * s, 1), 0.5 + Math.random() * 0.4, size * s, size * 0.8 * s, color, 0.95, 9.8);
+    };
+    switch (mat) {
+      case 'brick':
+        puff(2, 0x8a5a45, 0.5, 0.9, 0.9);
+        puff(2, 0xb8ae9c, 0.4, 1.1, 1.2);
+        chips(4, 0x7a3e2c, 0.035);
+        break;
+      case 'concrete':
+        puff(3, 0xa09d94, 0.5, 1.0, 1.1);
+        chips(4, 0x7d7a72, 0.03);
+        if (Math.random() < 0.3) this.sparks(p, 2);
+        break;
+      case 'wood':
+        puff(1, 0x7a6040, 0.35, 0.6, 0.7);
+        chips(6, 0xa98258, 0.03, 3.5);
+        break;
+      case 'steel':
+        for (let i = 0; i < 4; i++) this.spawn(p, out(6, 5, 1), 0.08 + Math.random() * 0.14, 0.06, 0.02, 0xffd08a, 1, 9, true);
+        this.spawn(p, out(0.4, 0.3), 0.6, 0.05 * s, 0.35 * s, 0x3a3835, 0.3, -0.2);
+        break;
+      case 'glass':
+        chips(7, 0xcfe0e8, 0.022, 3);
+        for (let i = 0; i < 2; i++) this.spawn(p, out(2, 2), 0.15, 0.05, 0.02, 0xe8f4ff, 0.8, 9.8, true);
+        puff(1, 0xc8ccc8, 0.2, 0.4, 0.5);
+        break;
+      case 'sand':
+        puff(3, 0xc2ab7d, 0.5, 1.0, 1.0);
+        chips(3, 0xb29a6c, 0.03, 3);
+        break;
+      case 'sandbag':
+        puff(2, 0xb59e72, 0.5, 0.9, 1.0);
+        chips(4, 0xc2ab7d, 0.025, 2.5);
+        break;
+      case 'foliage':
+        chips(4, 0x4a5a2a, 0.035, 2.5);
+        break;
+      default: // earth
+        puff(3, 0x6e5a40, 0.55, 1.1, 1.0);
+        chips(4, 0x4a3a28, 0.035, 3.5);
+        break;
+    }
   }
 
   splash(pos: Vector3, scale = 1): void {
@@ -311,6 +395,7 @@ export class Effects {
 
   update(dt: number): void {
     this.time += dt;
+    this.decals.update(dt);
     this.normal.update(dt);
     this.glow.update(dt);
     for (let i = this.emitters.length - 1; i >= 0; i--) {

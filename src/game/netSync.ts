@@ -39,8 +39,16 @@ type VehState = [string, string, number, number, number, number, number, number,
 type TankState = [string, string, number, number, number, number, number, number, number, number, number, number];
 interface PlayerState { id: string; n: string; s: SoldierState; l: number; r: [string, number] | null }
 interface Events { shots: Shot[]; nades: Nade[]; booms?: Boom[]; say?: [string, string][]; kf?: string[]; died?: { by: string; how: string } }
-interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number> }
-interface Me { pl: PlayerState | null; veh: VehState[]; ev: Events }
+/** Where a player is, whatever he is in (on foot, in a car, a tank or an aircraft), for the friend nameplates:
+ *  [name, side, x, y, z, alive, kind]. Sent even when there is no soldier (tank and air missions). */
+type Beacon = [string, number, number, number, number, number, FriendKind];
+interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null }
+interface Me { pl: PlayerState | null; veh: VehState[]; ev: Events; fb?: Beacon | null }
+
+export type FriendKind = 'foot' | 'car' | 'tank' | 'air';
+/** A real player elsewhere in the room, as the HUD and the tactical map show him. */
+export interface FriendMark { id: string; name: string; faction: Faction; pos: Vector3; kind: FriendKind; alive: boolean }
+interface FriendTrack extends FriendMark { tgt: Vector3 }
 
 interface Target { x: number; y: number; z: number; yaw: number; pitch: number; vx: number; vz: number; t: number }
 interface Puppet<T> { e: T; tgt: Target; seen: number }
@@ -67,6 +75,8 @@ export class NetSync {
   private readonly off: (() => void)[] = [];
   /** Last time anything was heard from each peer (ms). */
   readonly heard = new Map<string, number>();
+  /** Other real players by room id: name, side and position (see Beacon). */
+  private readonly friendTracks = new Map<string, FriendTrack>();
   /** Client: battle time when the host left (-1 while the host is here). */
   private hostLeftAt = -1;
 
@@ -168,7 +178,7 @@ export class NetSync {
     if (this.acc < TICK) return;
     this.acc = 0;
     if (this.host) this.room.send('snap', this.snapshot());
-    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), ev: this.ev } satisfies Me);
+    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), ev: this.ev, fb: this.beacon() } satisfies Me);
     this.ev = { shots: [], nades: [], booms: [], say: [], kf: [] };
     // forget players who left
     const t = performance.now();
@@ -190,6 +200,41 @@ export class NetSync {
     if (!s) return null;
     const v = this.b.playerVehicle;
     return { id: this.room.me, n: this.room.myName, s: this.soldierState(s), l: this.life, r: v && this.b.playerSeat >= 0 ? [this.nidOf(v), this.b.playerSeat] : null };
+  }
+
+  private beacon(): Beacon | null {
+    const b = this.b;
+    const p = b.playerPosition();
+    if (!p) return null;
+    const kind: FriendKind = b.playerSoldier && !b.playerSoldier.inVehicle ? 'foot' : b.playerVehicle ? 'car' : b.playerTank ? 'tank' : b.playerAircraft ? 'air' : 'foot';
+    return [this.room.myName, b.playerFaction, round(p.x, 10), round(p.y, 10), round(p.z, 10), b.playerAlive ? 1 : 0, kind];
+  }
+
+  /** Real players on the given side (never AI, never this machine's own player), alive ones only. */
+  friends(side: Faction): FriendMark[] {
+    const out: FriendMark[] = [];
+    for (const f of this.friendTracks.values()) if (f.alive && f.faction === side) out.push(f);
+    return out;
+  }
+
+  private applyBeacon(from: string, fb: Beacon | null | undefined): void {
+    if (from === this.room.me) return;
+    if (!fb) {
+      this.friendTracks.delete(from);
+      return;
+    }
+    const [name, side, x, y, z, alive, kind] = fb;
+    let f = this.friendTracks.get(from);
+    if (!f) {
+      f = { id: from, name, faction: side as Faction, pos: new Vector3(x, y, z), tgt: new Vector3(x, y, z), kind, alive: !!alive };
+      this.friendTracks.set(from, f);
+    }
+    f.name = name;
+    f.faction = side as Faction;
+    f.kind = kind;
+    f.alive = !!alive;
+    f.tgt.set(x, y, z);
+    if (f.pos.distanceTo(f.tgt) > 40) f.pos.copy(f.tgt);
   }
 
   private vehState(v: WheeledVehicle): VehState {
@@ -215,7 +260,7 @@ export class NetSync {
       tk: [m.tickets[PL], m.tickets[Faction.Germany]], el: round(m.elapsed, 10), tl: round(m.timeLeft, 10), res: m.result,
       ob: m.objectives.map((o) => [o.zone?.owner ?? 0, round(o.zone?.control ?? 0), o.zone?.locked ? 1 : 0, round(o.progress), o.done ? 1 : 0, o.failed ? 1 : 0, o.zone?.contested ? 1 : 0]),
     };
-    return { ai, pl: this.playerState(), veh: this.ownVehicles(), tk, ms, ev: this.ev, sc: this.scores };
+    return { ai, pl: this.playerState(), veh: this.ownVehicles(), tk, ms, ev: this.ev, sc: this.scores, fb: this.beacon() };
   }
 
   // ------------------------------------------------------------------------------------------
@@ -237,11 +282,13 @@ export class NetSync {
       this.applyTanks(s.tk);
       this.applyEvents(s.ev);
       this.scores = s.sc ?? {};
+      this.applyBeacon(m.from, s.fb);
       const mine = this.scores[`p:${this.room.me}`];
       if (mine !== undefined) this.b.stats.kills = mine;
     } else if (m.t === 'me') {
       const d = m.d as Me;
       if (d.pl) this.applyPlayer(d.pl);
+      this.applyBeacon(m.from, d.fb);
       this.applyVehicles(m.from, d.veh);
       this.applyEvents(d.ev);
       if (this.host && d.ev.died && d.pl) {
@@ -496,6 +543,12 @@ export class NetSync {
       v.yaw += wrap(t.yaw - v.yaw) * k;
       v.pitch += (t.pitch - v.pitch) * k;
     }
+    for (const f of this.friendTracks.values()) {
+      // on foot the puppet body is the truth (the nameplate sits over the man you see)
+      const body = f.kind === 'foot' ? this.soldiers.get(`p:${f.id}`)?.e : undefined;
+      if (body && body.alive && !body.inVehicle) f.pos.copy(body.pos);
+      else f.pos.lerp(f.tgt, k);
+    }
     for (const p of this.tanks.values()) {
       const v = p.e, t = p.tgt;
       v.pos.x += (t.x - v.pos.x) * k;
@@ -514,6 +567,7 @@ export class NetSync {
 
   private dropPeer(id: string): void {
     this.heard.delete(id);
+    this.friendTracks.delete(id);
     const nid = `p:${id}`;
     for (const [v, seats] of this.riders) {
       const seat = seats.get(nid);

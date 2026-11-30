@@ -11,6 +11,8 @@ import { buildingAsset, kitMaterial } from './models';
 import { CollisionWorld } from './collision';
 import { InstancedBuildings, lodMaterial } from './lod';
 import type { TreeData, TreeKind } from './vegetation';
+import { SurfaceIndex, surfaceOf } from './surfaceIndex';
+import type { ImpactMaterial } from './decals';
 
 export interface CoverPoint {
   x: number;
@@ -658,9 +660,17 @@ export class Builder {
       this.scene.add(far);
       this.lodFar.clear();
     }
+    const index = SurfaceIndex.of(this.scene);
     for (const [id, placements] of this.lodNear) {
       const a = buildingAsset(id);
       if (!a) continue;
+      // the authored (near) model is what bullets meet up close: its surfaces go into the index
+      for (const pl of placements) {
+        for (const part of a.parts) {
+          const g = part.geometry, n = g.index ? g.index.count : g.getAttribute('position').count;
+          index.add(g, 0, Math.floor(n / 3), surfaceOf(part.material, PALETTE.glass), new Matrix4().multiplyMatrices(pl.world, part.matrix));
+        }
+      }
       const inst = new InstancedBuildings(a.parts, placements);
       inst.root.userData.lodInstances = inst;
       this.scene.add(inst.root);
@@ -675,6 +685,9 @@ export class Builder {
   private merge(buckets: Map<MeshStandardMaterial, BufferGeometry[]>, parent: Object3D, lod: boolean | null): void {
     const shared = this.batchMats;
     const regrouped = new Map<MeshStandardMaterial, BufferGeometry[]>();
+    // what each geometry is drawn as (glass, wood...), for the surface index (ordinary content only)
+    const surfaces = new Map<BufferGeometry, ImpactMaterial | null>();
+    if (lod === null) for (const [material, geoms] of buckets) for (const g of geoms) surfaces.set(g, surfaceOf(material, PALETTE.glass));
     const keep = lod === null ? ['position', 'normal', 'uv'] : ['position', 'normal', 'uv', 'lodCenter'];
     for (const [material, geoms] of buckets) {
       const plain = !material.map && !material.normalMap && !material.roughnessMap && !material.alphaMap && !material.transparent
@@ -712,6 +725,19 @@ export class Builder {
       for (let i = 0; i < geoms.length; i += 4000) {
         const merged = mergeGeometries(geoms.slice(i, i + 4000), false);
         if (!merged) continue;
+        if (lod === null) {
+          // the drawn triangles, for bullet marks (see surfaceIndex.ts); the merged arrays are referenced
+          const index = SurfaceIndex.of(this.scene);
+          if (merged.index) index.add(merged, 0, merged.index.count / 3, surfaceOf(material, PALETTE.glass));
+          else {
+            let v = 0;
+            for (const g of geoms.slice(i, i + 4000)) {
+              const n = g.getAttribute('position').count;
+              index.add(merged, v / 3, Math.floor(n / 3), surfaces.get(g) ?? null);
+              v += n;
+            }
+          }
+        }
         const mesh = new Mesh(merged, lod === null ? material : lodMaterial(material, lod));
         mesh.castShadow = true;
         mesh.receiveShadow = true;
