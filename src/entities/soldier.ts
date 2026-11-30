@@ -653,9 +653,10 @@ export class Soldier implements Combatant {
     const prev = this.pos.clone();
     this.pos.addScaledVector(this.vel, dt);
     col.resolveCylinder(this.pos, this.stance === 'prone' ? 0.42 : 0.34, this.stance === 'prone' ? 0.55 : this.stance === 'crouch' ? 1.2 : 1.75, this.stance === 'prone' ? 0.3 : 0.5);
-    // Deep water and map edges block.
+    // Deep water and map edges block. What counts is what the feet stand on: a bridge deck over a deep river is
+    // walkable (the riverbed under it is not).
     const t = ctx.world.terrain;
-    if (col.heightAt(this.pos.x, this.pos.z) < t.waterLevel - 1.1 || this.pos.x < t.minX + 5 || this.pos.x > t.maxX - 5 || this.pos.z < t.minZ + 5 || this.pos.z > t.maxZ - 5) {
+    if (col.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.55) < t.waterLevel - 1.1 || this.pos.x < t.minX + 5 || this.pos.x > t.maxX - 5 || this.pos.z < t.minZ + 5 || this.pos.z > t.maxZ - 5) {
       this.pos.x = prev.x;
       this.pos.z = prev.z;
     }

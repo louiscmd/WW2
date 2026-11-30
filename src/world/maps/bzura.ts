@@ -403,7 +403,34 @@ export function buildBzura(w: World): MapLayout {
 
   // Bridge over the Bzura
   const br = Z.bridge;
+  // Earth approach ramps (abutments) up to the deck at both ends, so men and vehicles walk and drive straight on:
+  // the north bank lies 0.9 m below the deck, more than a step. Full height at the deck end, sloping down to the
+  // bank over 14 m (north) and 8 m (south), with sides that fall away over 4 m.
+  const DECK_TOP = 2.1, HALF = 26;
+  const c = w.col, t = c.terrain;
+  for (const [dir, len] of [[-1, 14], [1, 8]] as const) {
+    const bank = c.heightAt(br.x, br.z + dir * (HALF + len)); // read before the ramp raises it
+    for (let j = 0; j < c.rows; j++) {
+      const z = t.minZ + j * c.cell;
+      const k = (z - br.z) * dir - HALF; // distance out from the deck end
+      if (k < -2 || k > len + 4) continue;
+      // crest level with the deck (and 2 m under its end), then an even slope down to the bank
+      const top = DECK_TOP - (DECK_TOP - bank) * Math.min(1, Math.max(0, k) / len);
+      for (let i = 0; i < c.cols; i++) {
+        const dx = Math.abs(t.minX + i * c.cell - br.x);
+        if (dx > 8) continue;
+        const idx = j * c.cols + i;
+        const old = c.heights[idx];
+        // 3.5 m wide road crest, sides falling away over 4.5 m; beyond the slope's foot blend back over 4 m
+        let h = dx <= 3.5 ? top : top - (top - old) * Math.min(1, (dx - 3.5) / 4.5);
+        if (k > len) h = h - (h - old) * ((k - len) / 4);
+        if (h > old) c.heights[idx] = h;
+      }
+    }
+  }
   b.box(br.x, 1.6, br.z, 6, 0.5, 52, 0, PALETTE.woodDark, 'wood');
+  // timber kerbs where the deck meets the ramps
+  for (const dir of [-1, 1]) b.box(br.x, DECK_TOP - 0.05, br.z + dir * (HALF - 0.15), 6, 0.06, 0.3, 0, PALETTE.wood, null);
   for (const side of [-3.1, 3.1]) b.box(br.x + side, 2.1, br.z, 0.2, 1, 52, 0, PALETTE.wood, 'wood', { opaque: false });
   for (let zz = -20; zz <= 20; zz += 10) for (const side of [-2.5, 2.5]) b.box(br.x + side, -3, br.z + zz, 0.5, 4.6, 0.5, 0, PALETTE.woodDark, 'wood');
   // Defensive positions: German side faces north

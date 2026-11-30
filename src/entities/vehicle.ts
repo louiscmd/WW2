@@ -456,7 +456,7 @@ export class WheeledVehicle implements Combatant {
       this.pos.x = clamp(this.pos.x, t.minX + 8, t.maxX - 8);
       this.pos.z = clamp(this.pos.z, t.minZ + 8, t.maxZ - 8);
       // Deep water drowns the engine.
-      if (col.heightAt(this.pos.x, this.pos.z) < t.waterLevel - 0.7) {
+      if (col.groundAt(this.pos.x, this.pos.z, this.pos.y + 1.2) < t.waterLevel - 0.7) { // a bridge deck is not water
         d.engine = 0;
         this.drive.speed *= 0.9;
       }

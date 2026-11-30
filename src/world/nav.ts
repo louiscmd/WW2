@@ -93,7 +93,9 @@ export class NavGrid {
         const x = this.minX + (i + 0.5) * cell, z = this.minZ + (j + 0.5) * cell;
         const h = col.heightAt(x, z);
         if (h < col.terrain.waterLevel + 0.15) {
-          this.blocked[j * this.cols + i] = 1;
+          // water, unless a deck (bridge, jetty) lies just above it to walk on
+          const deck = col.groundAt(x, z, col.terrain.waterLevel + 2.5, 0);
+          if (deck < col.terrain.waterLevel + 0.5) this.blocked[j * this.cols + i] = 1;
           continue;
         }
         const nrm = col.normalAt(x, z);

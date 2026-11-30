@@ -783,7 +783,7 @@ export class Tank implements Combatant {
     // Low obstacles (sandbag piles, fences, timber, rubble, the stump of a wall) are pushed over or climbed, as real
     // tanks did; walls and buildings still stop it.
     const blocked = this.footprintBlocked(col, nx, nz, newYaw)
-      || col.heightAt(nx, nz) < ctx.world.terrain.waterLevel - 0.8
+      || col.groundAt(nx, nz, this.pos.y + 1.2) < ctx.world.terrain.waterLevel - 0.8 // deep water, not a bridge deck
       || this.blockedByVehicle(nx, nz, ctx);
     if (blocked) {
       this.drive.speed *= -0.2;
