@@ -7,7 +7,7 @@
 import { Vector3 } from 'three';
 import { clamp, DEG, pointSegmentDistance, wrapRad } from '../core/math';
 import { InfantryClass } from '../sim/infantry';
-import { clampAim, EmplacedSpec, inArc } from '../sim/emplaced';
+import { clampAim, EmplacedSpec, firstLayDeg, inArc, settledLayDeg, walkIn } from '../sim/emplaced';
 import { solveIntercept } from '../sim/antiair';
 import { EmplacedGun, gunOf } from '../entities/emplacedGun';
 import type { Soldier } from '../entities/soldier';
@@ -15,7 +15,7 @@ import type { BattleContext, Combatant } from '../entities/types';
 import type { World } from '../world/world';
 import type { NavPoint } from '../world/nav';
 import { aiRand } from './personality';
-import { aimAngles, isThreat } from './soldierAI';
+import { aimAngles, conspicuous, Exposure, exposurePoint, isThreat, sightPicture, spotTime, torsoPoint } from './soldierAI';
 
 /** What target choice needs to know about the gun (a plain object in the tests). */
 export interface GunView {
@@ -65,7 +65,7 @@ const yawTo = (from: Vector3, to: Vector3): number => Math.atan2(-(to.x - from.x
 
 /** The point the gunner aims at on a target (a man's chest, a vehicle's centre). */
 export function aimPointOf(c: Combatant, out = new Vector3()): Vector3 {
-  return c.kind === 'soldier' ? out.copy(c.center).setY(c.center.y + 0.4) : out.copy(c.center);
+  return torsoPoint(c, out);
 }
 
 /**
@@ -81,7 +81,6 @@ export function chooseTarget(gun: GunView, eye: Vector3, faction: number, candid
   for (const c of candidates) if (c.alive && c.faction !== faction && isThreat(c)) list.push(c);
   let best: Combatant | null = null;
   let bestScore = Infinity;
-  const at = new Vector3();
   for (const c of list) {
     if (c.kind === 'aircraft' && (!spec.antiAircraft || !airborne(c))) continue;
     // rifle-calibre guns hold fire on tanks; so do the anti-aircraft guns' HE shells
@@ -95,8 +94,7 @@ export function chooseTarget(gun: GunView, eye: Vector3, faction: number, candid
     const range = Math.min(reach, seen);
     if (d > range) continue;
     if (!inArc(spec, wrapRad(yawTo(eye, c.center) - gun.facing))) continue;
-    aimPointOf(c, at);
-    if (!opts.los(eye, at)) continue;
+    if (!sightPicture(c, eye, opts.los)) continue;
     let score = d;
     if (c.kind === 'soldier') {
       let near = 0;
@@ -144,7 +142,14 @@ export class GunnerAI {
   private reaction = 0;
   private burst = 0;
   private pause = 0;
-  private readonly aimOff = new Vector3();
+  /** The gunner's laying error for this burst, degrees of traverse and elevation (walked in burst by burst). */
+  private errYaw = 0;
+  private errPitch = 0;
+  /** What of the target shows over its cover: the chest, the shoulders or only the head (where he lays). */
+  private exposure: Exposure = 'full';
+  private readonly lastAim = new Vector3();
+  /** Men the gunner has picked out, and when he last saw each (no new search for them for a while). */
+  private readonly spotted = new Map<Combatant, number>();
   private suppress: Vector3 | null = null;
   private suppressUntil = 0;
   private lastSeen = new Vector3();
@@ -182,19 +187,38 @@ export class GunnerAI {
     if (this.think <= 0) {
       this.think = 0.35 + aiRand() * 0.2;
       const t = chooseTarget(g, eye, f, ctx.combatants(), { visibility: ctx.world.visibility(), los, current: this.target });
+      const pic = t && t.kind !== 'aircraft' ? sightPicture(t, eye, los) : null;
+      this.exposure = pic?.exposure ?? 'full';
       if (t && t !== this.target) {
+        const d = t.center.distanceTo(eye);
         this.reaction = t.kind === 'aircraft' ? 1.2 + (1 - this.skill) * 1.5 + aiRand() * 0.8 : 0.4 + (1 - this.skill) * 0.7 + aiRand() * 0.3;
+        const sameGroup = this.lastAim.distanceToSquared(t.center) < 25 && ctx.time - this.lastSeenTime < 3;
+        // a man far off has to be made out first (a crew behind sandbags longer, one firing much sooner);
+        // not one he has been watching, or the next man of the group he is firing at
+        const known = ctx.time - (this.spotted.get(t) ?? -99) < 12;
+        if (t.kind === 'soldier' && !known && !sameGroup) this.reaction += spotTime(d, this.exposure, conspicuous(t), this.skill) * (0.6 + aiRand() * 0.9);
         this.trackT = 0;
         this.solution = null;
         if (t.kind === 'aircraft') this.newAirErrors(t);
-        // first bursts land off the target; the gunner walks them in from the strike of the rounds
-        this.aimOff.set((aiRand() - 0.5) * 2, (aiRand() - 0.4) * 1.2, (aiRand() - 0.5) * 2).multiplyScalar(1.6 - this.skill);
+        else if (sameGroup) {
+          // the next man of the same group (the assistant beside the gunner just hit): the gun is laid
+          // there already, the error mostly stays
+          this.errYaw *= 1.1;
+          this.errPitch *= 1.1;
+        } else {
+          // the first burst goes where he judged the target to be; he walks the next ones in from the strikes
+          const e = firstLayDeg(this.skill, d);
+          this.errYaw = gauss() * e;
+          this.errPitch = gauss() * e;
+        }
       }
       this.target = t;
       this.targetVisible = !!t;
       if (t) {
         this.lastSeen.copy(t.center);
         this.lastSeenTime = ctx.time;
+        this.spotted.set(t, ctx.time);
+        if (this.spotted.size > 64) for (const [c, at] of this.spotted) if (!c.alive || ctx.time - at > 12) this.spotted.delete(c);
       }
       // nothing in sight: fire into where the enemy was last seen (ours or the side's picture)
       // (an anti-aircraft gun keeps its shells for what its crew can see)
@@ -211,7 +235,11 @@ export class GunnerAI {
     if (this.firing && this.burst <= 0) {
       this.firing = false;
       this.pause = this.targetVisible ? 0.5 + aiRand() * 0.8 : 1.6 + aiRand() * 2.2;
-      this.aimOff.multiplyScalar(0.45); // walks the next burst in
+      // walks the next burst in from where the last one struck
+      const r = this.lastAim.distanceTo(eye);
+      this.errYaw = walkIn(this.errYaw, this.skill, r, gauss);
+      // (a burst high over the target leaves no strikes to see, so the elevation is corrected less)
+      this.errPitch = walkIn(this.errPitch, this.skill, r, gauss, this.errPitch > settledLayDeg(this.skill, r));
     }
     let fire = false;
     let aim: Vector3 | null = null;
@@ -223,9 +251,11 @@ export class GunnerAI {
       return true;
     }
     if (this.target && this.targetVisible && this.target.alive) {
-      aim = aimPointOf(this.target).add(this.aimOff);
-      body = aimPointOf(this.target);
-      half = this.target.kind === 'soldier' ? 0.6 : 1.2;
+      const t = this.target;
+      body = exposurePoint(t, this.exposure);
+      aim = body.clone();
+      half = t.kind === 'soldier' ? 0.6 : 1.2;
+      this.lastAim.copy(body);
     } else if (this.suppress && ctx.time < this.suppressUntil) {
       // a slow traverse to and fro across the area, at the height of a man lying or kneeling there
       const sw = Math.sin(ctx.time * 0.9 + g.id) * 3.5;
@@ -239,11 +269,18 @@ export class GunnerAI {
     }
     if (aim && body) {
       const a = aimAngles(eye, aim, body, half);
+      // the laying error (on a seen target; suppressive fire sweeps an area anyway), larger when the gunner
+      // himself is under fire
+      const shaken = 1 + s.injury.suppression * 2;
+      if (this.targetVisible) {
+        a.yaw += clamp(this.errYaw * shaken, -3, 3) * DEG;
+        a.pitch += clamp(this.errPitch * shaken, -2, 2) * DEG;
+      }
       const want = clampAim(g.spec, wrapRad(a.yaw - g.facing), a.pitch);
       g.setAim(want.yaw, want.pitch);
       const dist = aim.distanceTo(eye);
       g.sightRange = clamp(Math.round(dist / 100) * 100, 100, g.spec.sightMaxRange);
-      g.aimError = (1 - this.skill) * 0.25;
+      g.aimError = (1 - this.skill) * 0.25 * shaken;
       const aligned = Math.abs(wrapRad(want.yaw - g.aimYaw)) < 1.2 * DEG && Math.abs(want.pitch - g.aimPitch) < 1 * DEG;
       const clear = this.lineOfFireClear(ctx, eye, aim, dist, f);
       if (aligned && clear && this.reaction <= 0 && this.pause <= 0 && !m.working && m.ammo > 0) {
@@ -317,6 +354,18 @@ export class GunnerAI {
     if (!aligned || !inReach || this.reaction > 0 || this.pause > 0 || m.working || m.ammo <= 0) return false;
     if (this.burst <= 0) this.burst = g.spec.beltRounds <= 4 ? 4 + Math.floor(aiRand() * 5) : 6 + Math.floor(aiRand() * 7);
     return true;
+  }
+
+  /**
+   * A new man at the gun (the assistant moving up after the gunner fell): he needs a few seconds to get
+   * behind it, and lays afresh, a little less surely than the man before him had.
+   */
+  takeOver(): void {
+    this.reaction = Math.max(this.reaction, 2 + aiRand() * 2);
+    this.burst = 0;
+    this.firing = false;
+    this.errYaw *= 1.5;
+    this.errPitch *= 1.5;
   }
 
   /** Called after the gun's update: rounds fired this frame. */
@@ -397,13 +446,18 @@ function gauss(): number {
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * aiRand());
 }
 
-/** How far men come to take an idle gun, metres. */
-const CREW_RANGE = 35;
+/** How far men come to take an idle gun, or to feed one whose assistant fell, metres. */
+const CREW_RANGE = 60;
+/** A gun left empty this long (s) with nobody within CREW_RANGE: men come from up to CREW_RANGE_IDLE for it. */
+const IDLE_WIDEN_S = 12;
+const CREW_RANGE_IDLE = 150;
 
 export class CrewDirector {
   readonly ai = new Map<EmplacedGun, GunnerAI>();
   private readonly walkers = new Map<Soldier, Walker>();
   private timer = 0.5;
+  /** Battle time each gun was left without a gunner (cleared when it is manned again). */
+  private readonly emptySince = new Map<EmplacedGun, number>();
 
   /** The soldier is serving a gun or on his way to one (the infantry AI leaves him alone). */
   busy(s: Soldier): boolean {
@@ -426,6 +480,16 @@ export class CrewDirector {
     this.walk(dt, b);
     for (const [g, ai] of this.ai) {
       const s = g.gunner;
+      if (s && !s.alive && !g.remote && !g.destroyed) {
+        // the gunner is hit at the gun: the assistant pulls him aside and takes the gun over (a few
+        // seconds); with nobody left at the gun it waits for men to come up (assign), it is not barred
+        g.trigger = false;
+        const l = g.loader;
+        g.unman(s);
+        if (l && l.alive && g.gunner === l && eligible(l)) ai.takeOver();
+        else this.ai.delete(g);
+        continue;
+      }
       const ours = s && !g.remote && eligible(s);
       if (!ours || g.destroyed) {
         if (!s || g.destroyed || g.remote) this.ai.delete(g);
@@ -436,6 +500,7 @@ export class CrewDirector {
         // flanked: the crew get out and fight as infantry; the gun is left for a while
         g.trigger = false;
         g.abandonedUntil = b.time + 25;
+        this.emptySince.delete(g);
         g.unmanAll(b);
         this.ai.delete(g);
       }
@@ -450,6 +515,10 @@ export class CrewDirector {
   private assign(b: CrewHost, eligible: (s: Soldier) => boolean): void {
     for (const g of b.emplaced) {
       if (g.destroyed || g.remote || b.time < g.abandonedUntil) continue;
+      if (g.gunner) this.emptySince.delete(g);
+      else if (!this.emptySince.has(g)) this.emptySince.set(g, b.time);
+      // an AI man left at the gun without its crew AI (moved up while the gun updated): he serves it
+      if (g.gunner && g.gunner.alive && eligible(g.gunner) && !this.ai.has(g)) this.ai.set(g, new GunnerAI(g, 0.45 + aiRand() * 0.4));
       const needGunner = !g.gunner && !this.claimed(g);
       const needLoader = !!g.gunner && !g.loader && eligible(g.gunner) && ![...this.walkers.values()].some((w) => w.gun === g && w.role === 'loader');
       if (!needGunner && !needLoader) continue;
@@ -460,8 +529,13 @@ export class CrewDirector {
       const seat = g.approachPoint();
       // at the start of the battle every gun's crew goes to it from further away (they are posted to it);
       // later only men close by take over an idle gun
-      const early = b.time < 25;
-      const range = g.spec.antiAircraft ? (early ? 400 : aircraftNear(b, g) ? 150 : 60) : early ? 260 : CREW_RANGE;
+      // (only a gun that has never had a crew: a gun whose crew fell is taken over by the men near it, not
+      // by a man sent running across the battlefield)
+      const early = b.time < 25 && g.mech.fired === 0 && !g.gunner;
+      // a gun left standing empty a while, with nobody near enough, draws a man from further off rather
+      // than staying silent for the rest of the battle
+      const idle = needGunner && !early && b.time - (this.emptySince.get(g) ?? b.time) > IDLE_WIDEN_S;
+      const range = g.spec.antiAircraft ? (early ? 400 : aircraftNear(b, g) ? 150 : 60) : early ? 260 : idle ? CREW_RANGE_IDLE : CREW_RANGE;
       let best: Soldier | null = null;
       let bestScore = Infinity;
       for (const s of b.soldiers) {
@@ -496,7 +570,9 @@ export class CrewDirector {
         continue;
       }
       const goal = w.role === 'gunner' ? g.seatWorld() : g.loaderWorld();
-      if (Math.hypot(goal.x - s.pos.x, goal.z - s.pos.z) < 1.4) {
+      // there, or held up by the bags or the gun in the last few metres (he crawls the rest)
+      const left = Math.hypot(goal.x - s.pos.x, goal.z - s.pos.z);
+      if (left < 1.4 || (left < 6 && w.stuck > 0.8)) {
         this.walkers.delete(s);
         if (g.man(s, w.role) && w.role === 'gunner') this.ai.set(g, new GunnerAI(g, 0.45 + aiRand() * 0.4));
         continue;
@@ -511,7 +587,8 @@ export class CrewDirector {
       s.move({ forward: Math.abs(wrapRad(yaw - s.yaw)) < 0.8 ? 1 : 0.2, right: 0, sprint: far, jump: false }, dt, b);
       s.trigger(false, b);
       // stuck behind something: give up (another man may be closer next time)
-      if (s.pos.distanceTo(w.last) < 0.05 * Math.max(dt * 60, 1)) w.stuck += dt;
+      // (slower than a slow crouching walk; the old per-frame test took a crouching man, 1.9 m/s, for stuck)
+      if (s.pos.distanceTo(w.last) < 0.4 * dt) w.stuck += dt;
       else w.stuck = 0;
       w.last.copy(s.pos);
       if (w.stuck > 3) this.walkers.delete(s);

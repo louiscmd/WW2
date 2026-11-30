@@ -819,7 +819,7 @@ def ur():
     ]
     # Finishes (PBR, pbr.py): the stock is oiled walnut-toned beech (Polish arsenal stocks were beech or walnut,
     # oiled), the metal rust-blued, the bolt left bright as on all Polish Mausers.
-    wood_mat = P.gun_wood('wood', light=(0.30, 0.140, 0.055), dark=(0.085, 0.036, 0.013), finish=0.42)
+    wood_mat = P.gun_wood('wood', light=(0.30, 0.140, 0.055), dark=(0.085, 0.036, 0.013), finish=0.64)
     steel = P.blued_steel('steel', blue=(0.046, 0.050, 0.062), wear=1.0)
     bolt_steel = P.bright_steel('bolt_steel')
     # Sights, line 25 mm above the bore. Rear: fixed (300 m) V notch blade on a block clamped on the barrel just
@@ -836,7 +836,7 @@ def ur():
         'sight_rear': (xr + 0.0015, 0, ZS), 'sight_front': (xfs, 0, ZS), 'ejection': (0.540, -0.018, 0.014),
     }
     finish('kb_ppanc_wz35', wood, metal, ('bolt', bolt, steel), points, wood_mat, steel, baker=P.bake, moving_mat=bolt_steel,
-           extra=[('sights', sights, P.blued_steel('sight_steel', blue=(0.060, 0.063, 0.072), wear=1.4, rough=0.3))])
+           extra=[('sights', sights, P.blued_steel('sight_steel', blue=(0.060, 0.063, 0.072), wear=1.4, rough=0.5))])
 
 
 # ------------------------------------------------------------------------------------------------
@@ -901,7 +901,7 @@ def pzb38():
     metal.append(W.torus_arc('swivel_rear', 0.0110, 0.0020, math.radians(180), math.radians(360), (0.200, 0, -0.064), segs=14, tube=6))
     # Finishes (PBR, pbr.py): blued steel with a matter, sand-blasted look on the pressed receiver and sleeve,
     # a brown phenolic (Bakelite) pistol grip, the black rubber butt pad.
-    steel = P.blued_steel('steel', blue=(0.048, 0.050, 0.056), wear=0.8, rough=0.40, matte=True)
+    steel = P.blued_steel('steel', blue=(0.048, 0.050, 0.056), wear=0.8, rough=0.58, matte=True)
     bake = P.bakelite('bakelite', (0.032, 0.015, 0.008))
     rub = P.rubber('rubber')
     # Sights, line 45 mm above the bore. Rear: fixed V-notch blade on a block on the front of the sleeve. Front: a
@@ -920,7 +920,7 @@ def pzb38():
         'sight_rear': (xr + 0.0016, 0, ZS), 'sight_front': (xfs, 0, ZS), 'ejection': (0.500, -0.028, -0.080),
     }
     finish('pzb38', grip, metal, None, points, bake, steel, size=1024, baker=P.bake,
-           extra=[('sights', sights, P.blued_steel('sight_steel', blue=(0.060, 0.063, 0.072), wear=1.4, rough=0.3)), ('rubber', rubber, rub)])
+           extra=[('sights', sights, P.blued_steel('sight_steel', blue=(0.060, 0.063, 0.072), wear=1.4, rough=0.5)), ('rubber', rubber, rub)])
 
 
 # ------------------------------------------------------------------------------------------------

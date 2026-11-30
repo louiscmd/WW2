@@ -431,3 +431,40 @@ export class GunMechanism {
   /** Rounds from part-used belts, gathered until they make a full belt again. */
   partial = 0;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Laying a machine gun on a man at range (the AI crews). The gun's own cone on the tripod is small (the
+// spec's dispersionDeg: about 0.1 degree, some 0.4 m at 250 m), so how soon a burst finds a man is
+// decided by the gunner's laying. His first burst on a new target goes where he judged it: off in line
+// and in height by a fraction of a degree, more for a poorer gunner and for a small target far off (half
+// a degree is two metres at 250 m). He then corrects from the strike of his rounds (dust, tracer) and
+// walks the next burst in; the strikes are harder to read the further off they fall, and the hand on the
+// traversing handles never gets him closer than a residual error that also grows with the range.
+// The angles are standard deviations of the error in each axis, in degrees.
+// ---------------------------------------------------------------------------------------------
+
+/** Laying error of the first burst on a new target at `range` metres (degrees, per axis). `skill` 0..1. */
+export function firstLayDeg(skill: number, range: number): number {
+  return (0.4 + 0.5 * (1 - skill)) * (1 + range / 400);
+}
+
+/** Error left after walking the bursts in (degrees, per axis): the floor the corrections settle on. */
+export function settledLayDeg(skill: number, range: number): number {
+  return (0.12 + 0.16 * (1 - skill)) * (1 + range / 200);
+}
+
+/** Share of the error that remains after one correction from the strikes (0..1). */
+export function walkInFactor(range: number): number {
+  return 0.6 + 0.25 * Math.min(1, range / 400);
+}
+
+/**
+ * The error of the next burst from the last one (degrees, one axis): the remaining part of the old error
+ * plus a fresh error of the size the corrections settle on. `n` draws a standard normal. `over`: the burst
+ * went high, over the target, where its strikes cannot be seen (they fall far beyond): the gunner can
+ * hardly tell by how much, and corrects little (gunners bracket with a short burst for that reason).
+ */
+export function walkIn(prevDeg: number, skill: number, range: number, n: () => number, over = false): number {
+  const k = over ? Math.max(0.9, walkInFactor(range)) : walkInFactor(range);
+  return prevDeg * k + n() * settledLayDeg(skill, range) * Math.sqrt(1 - k * k);
+}

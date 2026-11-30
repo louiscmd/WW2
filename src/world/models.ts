@@ -1,6 +1,6 @@
 // Authored 3D models (glTF from the Blender scripts in tools/blender/). Loaded once at start-up and
 // cloned per use; geometry and materials are shared between clones.
-import { AnimationClip, BoxGeometry, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, Texture, Vector3 } from 'three';
+import { AnimationClip, BoxGeometry, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, ShaderChunk, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -20,6 +20,32 @@ const WEAPON_FILES: Record<string, string> = {
   kb_ppanc_wz35: 'kb_ppanc_wz35',
   pzb38: 'pzb38',
 };
+
+/** Models with the physically based finishes of tools/blender/pbr.py (see limitSkyGlare). */
+const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38']);
+
+const IBL_LINE = 'radiance += iblRadiance;';
+
+/**
+ * The reflection environment is a PMREM of the sky with the sun disc and its glow baked in, while the sun is
+ * also a directional light. Facing a low dawn or evening sun, the tops of a dark steel weapon reflected that
+ * glare a second time (most of it at the Fresnel angles of a weapon seen from behind) and the whole gun turned
+ * cream. This limits the sky reflection of a material to the brightness of open sky (`cap`, in the scene's
+ * environment units); the sun's own highlight comes from the light. For the PBR weapons and emplaced guns.
+ */
+export function limitSkyGlare(m: MeshStandardMaterial, cap = 1): void {
+  const chunk = ShaderChunk.lights_fragment_maps;
+  if (!chunk.includes(IBL_LINE)) return; // a three.js version with another chunk: leave the material as it is
+  const limited = chunk.replace(
+    IBL_LINE,
+    `radiance += iblRadiance * min( 1.0, ${cap.toFixed(3)} / max( 1e-4, max( iblRadiance.r, max( iblRadiance.g, iblRadiance.b ) ) ) );`,
+  );
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_maps>', limited);
+  };
+  m.customProgramCacheKey = () => `skyGlare${cap}`;
+  m.needsUpdate = true;
+}
 
 export interface WeaponModel {
   /** Full detail (first person, previews). Bore along -Z (forward), up +Y, origin at the grip. */
@@ -53,6 +79,7 @@ export function loadModels(): Promise<void> {
         // Weapons are seen from a few centimetres in first person, often at grazing angles along the
         // barrel: full anisotropic filtering keeps the sights and steel crisp (WebGL clamps to the GPU maximum).
         for (const t of [m.map, m.normalMap, m.roughnessMap] as (Texture | null)[]) if (t) t.anisotropy = 16;
+        if (PBR_WEAPON_FILES.has(f)) limitSkyGlare(m);
       }
     });
   }).catch((e) => console.warn('model failed', f, e))).concat(

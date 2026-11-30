@@ -9,6 +9,12 @@ and holsters rub are bright steel (metallic 1, smoother), oil and dirt sit in th
 and wood, paint, canvas and brass are dielectric (or brass metallic) with their own wear. Roughness and metallic
 go into one image (G = roughness, B = metallic), the layout glTF wants, so a part can mix bare and painted metal.
 
+Roughness: the game reflects a PMREM of its sky (sun glow and disc included) on top of the sun light, and at
+grazing angles Fresnel sends every surface toward that reflection. Looking into a low dawn or evening sun the
+top of a barrel or stock reflects the blazing horizon around the sun, so finishes with glossy-plastic roughness
+(0.25-0.45) turned cream from end to end. The values here are the satin and matte ones these finishes really
+have: blued steel about 0.55, oiled wood about 0.65, army paint about 0.85; worn edges stay a step smoother.
+
 Usage: build a material with one of the *_material functions, assign it, unwrap, then `bake(ob, size, name)`.
 """
 import math
@@ -165,7 +171,7 @@ def _bump(nt, bsdf, height, strength, distance):
 # ------------------------------------------------------------------------------------------------
 # Finishes
 # ------------------------------------------------------------------------------------------------
-def blued_steel(name, blue=(0.050, 0.055, 0.068), wear=1.0, rough=0.34, bright=(0.56, 0.55, 0.53), grime=0.8, matte=False):
+def blued_steel(name, blue=(0.050, 0.055, 0.068), wear=1.0, rough=0.55, bright=(0.56, 0.55, 0.53), grime=0.8, matte=False):
     """Rust-blued (or hot-blued) gun steel. The oxide is a thin blue-black layer on metal: dark metallic base,
     satin sheen, slight plum/brown variation where it has thinned; edges and the high spots of flat faces are worn
     to bright steel; oil and dust collect in the crevices. `matte` gives the sand-blasted look of late
@@ -183,17 +189,17 @@ def blued_steel(name, blue=(0.050, 0.055, 0.068), wear=1.0, rough=0.34, bright=(
     cav = _math(nt, 'MULTIPLY', _cavity(nt), grime)
     col = _mix_col(nt, rub, patina, bright)
     col = _mix_col(nt, _math(nt, 'MULTIPLY', cav, 0.55), col, (0.040, 0.034, 0.026))
-    base_r = rough + (0.14 if matte else 0.0)
-    r = _remap(nt, mott, 0.3, 0.8, base_r - 0.06, base_r + 0.08)
-    r = _mix_f(nt, rub, r, 0.22)
-    r = _mix_f(nt, cav, r, 0.7)
+    base_r = min(0.92, rough + (0.2 if matte else 0.0))
+    r = _remap(nt, mott, 0.3, 0.8, base_r - 0.05, base_r + 0.06)
+    r = _mix_f(nt, rub, r, max(0.3, base_r - 0.2))
+    r = _mix_f(nt, cav, r, 0.85)
     m = _mix_f(nt, rub, 0.82 if not matte else 0.7, 1.0)
     m = _mix_f(nt, cav, m, 0.3)
     _bump(nt, bsdf, fine, 0.05, 0.0002)
     return _finish(mat, nt, bsdf, col, r, m)
 
 
-def bright_steel(name, rough=0.24):
+def bright_steel(name, rough=0.40):
     """Steel left 'in the white' (Mauser bolts): bright, slightly tarnished, oily in the corners."""
     mat, nt, bsdf = _new(name)
     v = _coords(nt)
@@ -204,12 +210,12 @@ def bright_steel(name, rough=0.24):
     cav = _cavity(nt, 0.01)
     col = _mix_col(nt, _math(nt, 'MULTIPLY', cav, 0.6), col, (0.10, 0.085, 0.06))
     r = _remap(nt, streak, 0.3, 0.8, rough - 0.05, rough + 0.12)
-    r = _mix_f(nt, cav, r, 0.6)
+    r = _mix_f(nt, cav, r, 0.75)
     m = _mix_f(nt, cav, 1.0, 0.5)
     return _finish(mat, nt, bsdf, col, r, m)
 
 
-def gun_wood(name, light=(0.30, 0.15, 0.06), dark=(0.10, 0.045, 0.016), finish=0.42, grain_scale=1.0, wear=1.0):
+def gun_wood(name, light=(0.30, 0.15, 0.06), dark=(0.10, 0.045, 0.016), finish=0.66, grain_scale=1.0, wear=1.0):
     """Oiled gunstock wood (walnut or beech): straight grain along X with growth rings cut obliquely by the
     stock's curves (cathedral figure where the surface crosses them), open pores as fine dark streaks, darker
     oil-soaked grime in the inletting and corners, and the edges handled pale and smooth."""
@@ -245,10 +251,10 @@ def gun_wood(name, light=(0.30, 0.15, 0.06), dark=(0.10, 0.045, 0.016), finish=0
     dents = _noise(nt, _coords(nt), 40.0, 2.0)
     dents = _remap(nt, dents, 0.68, 0.74)
     col = _mix_col(nt, _math(nt, 'MULTIPLY', dents, 0.35 * wear), col, tuple(c * 0.7 for c in dark))
-    r = _remap(nt, tone, 0.2, 0.8, finish - 0.06, finish + 0.08)
-    r = _mix_f(nt, pores, r, finish + 0.18)
-    r = _mix_f(nt, handled, r, finish - 0.14)
-    r = _mix_f(nt, cav, r, 0.75)
+    r = _remap(nt, tone, 0.2, 0.8, finish - 0.05, min(0.95, finish + 0.06))
+    r = _mix_f(nt, pores, r, min(0.95, finish + 0.14))
+    r = _mix_f(nt, handled, r, finish - 0.12)
+    r = _mix_f(nt, cav, r, 0.88)
     m = _value(nt, 0.0)
     h = _math(nt, 'ADD', _math(nt, 'MULTIPLY', pores, -0.6, clamp=False), _math(nt, 'MULTIPLY', ring, 0.25, clamp=False), clamp=False)
     h = _math(nt, 'ADD', h, _math(nt, 'MULTIPLY', dents, -0.5, clamp=False), clamp=False)
@@ -256,7 +262,7 @@ def gun_wood(name, light=(0.30, 0.15, 0.06), dark=(0.10, 0.045, 0.016), finish=0
     return _finish(mat, nt, bsdf, col, r, m)
 
 
-def army_paint(name, color, rough=0.66, chip=1.0, dirt=0.6, z_ground=0.0, z_clean=0.9):
+def army_paint(name, color, rough=0.85, chip=1.0, dirt=0.6, z_ground=0.0, z_clean=0.9):
     """Matt army paint on steel: mottled and faded, chipped to bare (dull, metallic) steel on edges, mud and dust
     rising from the ground (object Z between z_ground and z_clean), grime in the corners, orange-peel bump."""
     mat, nt, bsdf = _new(name)
@@ -281,15 +287,15 @@ def army_paint(name, color, rough=0.66, chip=1.0, dirt=0.6, z_ground=0.0, z_clea
     col = _mix_col(nt, steel, col, (0.30, 0.29, 0.27))
     cav = _cavity(nt, 0.03)
     col = _mix_col(nt, _math(nt, 'MULTIPLY', cav, 0.5 * dirt), col, (0.06, 0.05, 0.035))
-    r = _remap(nt, mott, 0.2, 0.8, rough - 0.08, min(1.0, rough + 0.12))
-    r = _mix_f(nt, mud, r, 0.9)
-    r = _mix_f(nt, steel, r, 0.4)
+    r = _remap(nt, mott, 0.2, 0.8, rough - 0.06, min(1.0, rough + 0.08))
+    r = _mix_f(nt, mud, r, 0.95)
+    r = _mix_f(nt, steel, r, 0.55)
     m = _mix_f(nt, steel, 0.0, 0.85)
     _bump(nt, bsdf, fine, 0.05, 0.0004)
     return _finish(mat, nt, bsdf, col, r, m)
 
 
-def bakelite(name, color=(0.030, 0.014, 0.008), rough=0.36):
+def bakelite(name, color=(0.030, 0.014, 0.008), rough=0.50):
     """Phenolic moulding (Bakelite): dark red-brown, swirled filler, glossy, rubbed lighter on edges."""
     mat, nt, bsdf = _new(name)
     v = _coords(nt)
@@ -301,7 +307,7 @@ def bakelite(name, color=(0.030, 0.014, 0.008), rough=0.36):
     col = _mix_col(nt, _math(nt, 'MULTIPLY', cav, 0.5), col, (0.012, 0.01, 0.008))
     r = _remap(nt, swirl, 0.3, 0.7, rough - 0.05, rough + 0.08)
     r = _mix_f(nt, edge, r, rough - 0.12)
-    r = _mix_f(nt, cav, r, 0.7)
+    r = _mix_f(nt, cav, r, 0.82)
     stip = _noise(nt, v, 400.0, 2.0)
     _bump(nt, bsdf, stip, 0.04, 0.0002)
     return _finish(mat, nt, bsdf, col, r, _value(nt, 0.0))
@@ -319,7 +325,7 @@ def rubber(name, color=(0.018, 0.017, 0.016)):
     return _finish(mat, nt, bsdf, col, r, _value(nt, 0.0))
 
 
-def brass(name, rough=0.3):
+def brass(name, rough=0.42):
     """Cartridge brass: warm yellow metal, tarnished in patches, bright where rubbed."""
     mat, nt, bsdf = _new(name)
     v = _coords(nt)

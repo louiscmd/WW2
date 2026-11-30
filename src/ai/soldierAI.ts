@@ -12,6 +12,7 @@ import type { GroundItem } from '../entities/groundItem';
 import type { WeaponState } from '../entities/weapon';
 import type { Squad } from './squad';
 import { aiRand, aiRange, Personality, rollPersonality, sideTemper } from './personality';
+import { gunOf } from '../entities/emplacedGun';
 
 export interface AIOrder {
   /** Where to go (objective or rally point). */
@@ -64,6 +65,94 @@ export function isThreat(c: Combatant): boolean {
   return !seats || seats.some((o) => o !== null && o !== false);
 }
 
+/** What the aiming code needs of a man's posture (a Soldier; plain objects in the tests may lack it). */
+interface Posture {
+  pos?: Vector3;
+  stance?: 'stand' | 'crouch' | 'prone';
+  eyeHeight?: number;
+}
+
+/**
+ * The middle of a man's chest, where a shooter lays his sights: on the torso hit spheres of his stance
+ * (src/entities/soldier.ts raycast), well below the head. A vehicle's or aircraft's centre otherwise.
+ * (Aiming at centre + 0.4 m, as before, put the point of aim at the neck of a crouching man: about half of
+ * every well-laid burst struck the head.)
+ */
+export function torsoPoint(c: Combatant, out = new Vector3()): Vector3 {
+  if (c.kind !== 'soldier') return out.copy(c.center);
+  const p = c as unknown as Posture;
+  if (!p.pos || p.eyeHeight === undefined) return out.copy(c.center).setY(c.center.y + 0.1);
+  return out.set(p.pos.x, p.pos.y + (p.stance === 'prone' ? 0.2 : p.eyeHeight - 0.5), p.pos.z);
+}
+
+/** A man's head (the top of what shows over a parapet). */
+export function headPoint(c: Combatant, out = new Vector3()): Vector3 {
+  if (c.kind !== 'soldier') return out.copy(c.center);
+  const p = c as unknown as Posture;
+  if (!p.pos || p.eyeHeight === undefined) return out.copy(c.center).setY(c.center.y + 0.6);
+  return out.set(p.pos.x, p.pos.y + (p.stance === 'prone' ? 0.38 : p.eyeHeight + 0.05), p.pos.z);
+}
+
+/** How far below the centre of the head a shooter lays on a man of whom only the head shows (m). */
+export const HEAD_AIM_DROP = 0.12;
+
+/** How much of a man shows: all of his chest, his shoulders over cover, or only his head. */
+export type Exposure = 'full' | 'shoulders' | 'head';
+
+/** The point a shooter lays on for what shows of the target (see sightPicture). */
+export function exposurePoint(c: Combatant, exposure: Exposure, out = new Vector3()): Vector3 {
+  if (c.kind !== 'soldier' || exposure === 'full') return torsoPoint(c, out);
+  if (exposure === 'head') {
+    // laid on the chin, at the crest of the cover: what strikes low goes into the bags
+    headPoint(c, out);
+    return out.setY(out.y - HEAD_AIM_DROP);
+  }
+  // the shoulders: halfway between the chest and the chin
+  const head = headPoint(c);
+  torsoPoint(c, out);
+  return out.setY((out.y + head.y - HEAD_AIM_DROP) / 2);
+}
+
+/**
+ * What of a target can be seen from `eye`: its chest ('full'), its shoulders over cover ('shoulders'),
+ * or only its head ('head': a crew behind a breastwork, a man behind a wall), with the point to aim at;
+ * null when hidden. A shooter lays on the lowest part he can see, the crest of the cover, so the rounds
+ * that strike low go into the cover and few into the head.
+ */
+export function sightPicture(c: Combatant, eye: Vector3, los: (a: Vector3, b: Vector3) => boolean): { point: Vector3; exposure: Exposure } | null {
+  const chest = torsoPoint(c);
+  if (los(eye, chest)) return { point: chest, exposure: 'full' };
+  if (c.kind !== 'soldier') return null;
+  const shoulders = exposurePoint(c, 'shoulders');
+  if (los(eye, shoulders)) return { point: shoulders, exposure: 'shoulders' };
+  if (!los(eye, headPoint(c))) return null;
+  return { point: exposurePoint(c, 'head'), exposure: 'head' };
+}
+
+/**
+ * The target gives himself away: he fired within the last two seconds (a rifle, or the gun he serves), or
+ * he is on the move (a man running across a field is seen at once; one lying still behind bags is not).
+ */
+export function conspicuous(c: Combatant): boolean {
+  if (c.kind !== 'soldier') return true; // engines, tracks and turrets are not missed
+  const s = c as unknown as Soldier;
+  const g = gunOf(s);
+  if (g) return g.mech.sinceShot < 2;
+  if (s.vel && Math.hypot(s.vel.x, s.vel.z) > 0.8) return true;
+  return (s.weapon?.sinceShot ?? 99) < 2;
+}
+
+/**
+ * Seconds to pick out a new target at `range` metres (on top of the reaction to it): next to nothing
+ * close by, a few seconds for a man at 200-300 m, longer when only his head shows over cover; a gun or
+ * rifle firing (flash, smoke, dust) or a man on the move gives himself away and is found much sooner.
+ * `skill` 0..1.
+ */
+export function spotTime(range: number, exposure: Exposure, conspicuous: boolean, skill: number): number {
+  const far = Math.max(0, range - 40) / 100;
+  return far * (exposure === 'head' ? 3 : exposure === 'shoulders' ? 2.2 : 1.5) * (conspicuous ? 0.3 : 1) * (1.3 - 0.6 * skill);
+}
+
 /**
  * Yaw and pitch to fire from `eye` at `aimPoint`, a point on (or near) a body centred at `body` that
  * reaches `half` metres above and below its centre. The pitch is clamped so the line of sight never
@@ -104,6 +193,10 @@ export class SoldierAI {
   private sidestepDir = 1;
   private readonly lastPos = new Vector3();
   private aimOffset = new Vector3();
+  /** How much of the target shows: the chest, or only the head over cover (what he aims at). */
+  private exposure: Exposure = 'full';
+  /** Enemies he has picked out and when he last saw each (found again at once for a while). */
+  private readonly spotted = new Map<Combatant, number>();
   private healTarget: Soldier | null = null;
   private coverTime = 0;
   private grenadeTimer = 8 + aiRand() * 10;
@@ -246,6 +339,7 @@ export class SoldierAI {
     const fwd = s.forwardFlat();
     let best: Combatant | null = null;
     let bestScore = Infinity;
+    let bestExposure: Exposure = 'full';
     const recentlyHit = ctx.time - s.lastHitTime < 3;
     for (const c of ctx.combatants()) {
       if (!c.alive || c.faction === s.faction || !isThreat(c)) continue;
@@ -255,8 +349,8 @@ export class SoldierAI {
       const to = c.center.clone().sub(eye).setY(0).normalize();
       const inFov = to.dot(fwd) > Math.cos(75 * DEG) || recentlyHit || d < 25;
       if (!inFov) continue;
-      const aimAt = c.kind === 'soldier' ? c.center.clone().setY(c.center.y + 0.4) : c.center;
-      if (!ctx.world.col.lineOfSight(eye, aimAt)) continue;
+      const pic = sightPicture(c, eye, (a, b) => ctx.world.col.lineOfSight(a, b));
+      if (!pic) continue;
       let score = d;
       if (c.kind === 'tank') score *= s.cls === InfantryClass.AntiTank ? 0.3 : 3;
       if (c.kind === 'aircraft') score *= 4;
@@ -264,16 +358,24 @@ export class SoldierAI {
       if (score < bestScore) {
         bestScore = score;
         best = c;
+        bestExposure = pic.exposure;
       }
     }
+    this.exposure = bestExposure;
     if (best && best !== this.target) {
-      this.reaction = (0.35 + (1 - this.skill) * 0.6 + aiRand() * 0.3) * this.personality.reaction;
+      // reaction, plus the time to make out a man far off (less if he gives himself away by firing)
+      const d = best.center.distanceTo(eye);
+      const known = ctx.time - (this.spotted.get(best) ?? -99) < 12 || (this.target !== null && best.center.distanceTo(this.lastSeen) < 6);
+      const spot = best.kind === 'soldier' && !known ? spotTime(d, bestExposure, conspicuous(best), this.skill) * aiRange(0.6, 1.5) : 0;
+      this.reaction = (0.35 + (1 - this.skill) * 0.6 + aiRand() * 0.3) * this.personality.reaction + spot;
       this.aimOffset.set((aiRand() - 0.5) * 0.6, (aiRand() - 0.5) * 0.5, (aiRand() - 0.5) * 0.6);
     }
     if (best) {
       this.target = best;
       this.targetVisible = true;
       this.lastSeen.copy(best.center);
+      this.spotted.set(best, ctx.time);
+      if (this.spotted.size > 32) for (const [c, at] of this.spotted) if (!c.alive || ctx.time - at > 12) this.spotted.delete(c);
     } else {
       this.targetVisible = false;
       if (this.target && (!this.target.alive || !isThreat(this.target) || this.lastSeen.distanceTo(s.pos) > 300)) this.target = null;
@@ -845,11 +947,10 @@ export class SoldierAI {
     let fire = false;
     if (engaging && this.target) {
       const eye = s.eye();
-      // Aim at the body: a soldier's chest (centre + 0.35 m) or a vehicle's centre, plus his own small
-      // offset; the pitch never leaves the target's outline (aimAngles).
+      // Aim at the body: a soldier's chest (or his head where only that shows over cover) or a vehicle's
+      // centre, plus his own small offset; the pitch never leaves the target's outline (aimAngles).
       const soldier = this.target.kind === 'soldier';
-      const body = this.target.center.clone();
-      if (soldier) body.y += 0.35;
+      const body = exposurePoint(this.target, this.exposure);
       const aim = body.clone().add(this.aimOffset);
       const dist = aim.distanceTo(eye);
       const half = soldier ? 0.5 : Math.max(0.6, this.target.boundRadius * 0.5);

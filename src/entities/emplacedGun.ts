@@ -17,6 +17,7 @@ import { clamp, DEG, Rng, wrapRad } from '../core/math';
 import { blastRadius, Faction, findMunition, Munition, zeroElevation } from '../sim/ballistics';
 import { clampAim, EmplacedSpec, GunMechanism, heatSpread } from '../sim/emplaced';
 import { mat, PALETTE } from '../world/assets';
+import { limitSkyGlare } from '../world/models';
 import type { Soldier } from './soldier';
 import type { BattleContext } from './types';
 import type { Collider } from '../world/collision';
@@ -45,6 +46,7 @@ export function loadEmplacedModels(extraIds: readonly string[] = []): Promise<vo
         const m = (o as Mesh).material as MeshStandardMaterial | undefined;
         if (!m || !m.isMeshStandardMaterial) return;
         for (const t of [m.map, m.normalMap, m.roughnessMap] as (Texture | null)[]) if (t) t.anisotropy = 8;
+        limitSkyGlare(m); // PBR finishes: no second sun glare from the sky reflection (world/models.ts)
       });
       scenes.set(id, g.scene);
     } catch (e) {
