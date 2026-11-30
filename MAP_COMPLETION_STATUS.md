@@ -259,6 +259,11 @@ Includes the battle debris step below, plus:
 - **Plaster chips (lowest priority, only with spare budget):** shots knock plaster off walls to show brick, not just
   holes.
 
+## Later step: realistic motorcycle riding (owner, 30 Nov)
+- When the player gets on a motorcycle, both the rider and the bike switch to different (simpler) graphics. Keep the
+  same detailed bike and soldier models while riding; seat the rider properly (hands on the bars, feet on the pegs,
+  sidecar passenger seated), lean into turns, and make the handling more realistic.
+
 ## Later step: player experience (owner, 30 Nov; after the realism and physics work, which comes first)
 - **Coins and shop:** coins earned in battle (e.g. 10 per kill), a shop with a section per country (Poland, Germany,
   later the USA and the other nations) selling uniform and kit items for the player's own soldier. The player starts in
