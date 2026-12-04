@@ -396,6 +396,7 @@ export class SoldierAI {
       const d = Math.hypot(c.x - near.x, c.z - near.z);
       if (d > maxDist) continue;
       let score = d + Math.hypot(c.x - this.s.pos.x, c.z - this.s.pos.z) * 0.5;
+      if (c.strong) score -= 25;
       if (threat) {
         const tx = threat.x - c.x, tz = threat.z - c.z;
         const tl = Math.hypot(tx, tz) || 1;
@@ -784,6 +785,8 @@ export class SoldierAI {
     let moveTo: NavPoint | null = null;
     const engaging = this.target !== null && this.targetVisible;
     const order = this.order;
+    // a defender's cover at an objective already lost is given up: he falls back to the line now held
+    if (order?.mode === 'defend' && this.cover && !engaging && Math.hypot(this.cover.x - order.x, this.cover.z - order.z) > order.radius + 30) this.releaseCover();
 
     // ---- choose where to stand ----
     if (this.scatter && ctx.time < this.scatter.until) {

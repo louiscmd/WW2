@@ -6,7 +6,7 @@ import { audio } from '../core/audio';
 import { Rng } from '../core/math';
 import { isThreat } from '../ai/soldierAI';
 import { Faction, opponent } from '../sim/ballistics';
-import { BZURA, MOKRA, mokraRoadX, WESTERPLATTE } from '../sim/terrain';
+import { BZURA, MOKRA, mokraRoadX, WESTERPLATTE, WIZNA } from '../sim/terrain';
 import type { Battle } from './battle';
 import { bombStick, Contact, headingDir, jitterStart, pickTarget, planBarrage, rand, RandomSource, scheduleSorties, Sortie, SortiePlan, XZ } from './fireplan';
 import { DIVE, LEVEL_LOW, LEVEL_MEDIUM, RaidPilotAI, RaidPlan } from '../ai/raidPilot';
@@ -302,6 +302,9 @@ export function airSupportFor(map: string): AirSupport[] {
       // Mokra, 1 September: Ju 87s were called down on the embankment and the villages in the afternoon
       // (the scripted 'stuka-raid' counts toward these)
       return [{ side: DE, chance: 1, min: 1, max: 2, firstAfter: 200, types: [['ju87b1', 1]], count: [3, 3] }];
+    case 'wizna':
+      // Wizna, 7-10 September: Ju 87s were sent against the bunkers (the scripted 'stuka-raid' counts toward these)
+      return [{ side: DE, chance: 1, min: 1, max: 2, firstAfter: 240, types: [['ju87b1', 1]], count: [3, 3] }];
     default:
       return [];
   }
@@ -460,6 +463,7 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
     ];
   }
   if (map === 'mokra') return mokraEvents();
+  if (map === 'wizna') return wiznaEvents();
   // Air theatre
   return [
     { id: 'distant-guns', at: 60, repeat: 60, run: (bb) => distantGuns(bb, rand(bb.rng, 250, 310), 8000) },
@@ -544,5 +548,100 @@ function mokraEvents(): ScriptedEvent[] {
       run: (bb) => bb.say('Radio', side(bb, 'They are over the crossing! Hold the church and Mokra II.', 'Over the railway. Now the church of Mokra II.')),
     },
     { id: 'distant-guns', at: 20, repeat: 30, run: (bb) => distantGuns(bb, rand(bb.rng, 250, 340), rand(bb.rng, 3000, 5000)) },
+  ];
+}
+
+/**
+ * Wizna, 7-10 September 1939. Polish ckm and the garrison's few guns on the Narew crossing and the marsh early on;
+ * German artillery and Ju 87s on the bunkers under attack; the engineers' pontoon; Raginis' last order on Góra Strękowa.
+ */
+function wiznaEvents(): ScriptedEvent[] {
+  const W = WIZNA;
+  const crossing = { x: (W.bridge.x + W.pontoon.x) / 2, z: W.riverZ((W.bridge.x + W.pontoon.x) / 2) };
+  const zoneName = (id: string | undefined): string =>
+    id === 'bridgehead' ? 'the river bank' : id === 'gora' ? 'Góra Strękowa' : 'the bunker line';
+  // knocked-out tanks on the pontoon bridge or its ramps, and since when (the pioneers drag them clear)
+  const wrecks = new Map<object, number>();
+  const pz = W.riverZ(W.pontoon.x);
+  return [
+    {
+      id: 'opening', at: 4, jitter: 3,
+      run: (bb) => bb.say('Radio', side(bb,
+        'Germans on the north bank of the Narew. The bridge is blown. Hold the bunkers, nobody falls back.',
+        'XIX Corps, attack. Over the Narew, through the marsh, take the bunkers on the hills. The Poles are in concrete.')),
+    },
+    {
+      id: 'recon', at: 40, jitter: 15,
+      run: (bb) => bb.say(side(bb, 'Observation post', 'Reconnaissance'), side(bb,
+        'Tanks and lorries on the road from the north, infantry coming across the meadows.',
+        'Concrete bunkers on the ridge south of the river, machine guns in the embrasures.')),
+    },
+    {
+      id: 'pl-river-fire', at: 30, repeat: 150, jitter: 40,
+      when: (bb) => bb.zoneOwner('bridgehead') !== DE,
+      run: (bb) => {
+        bb.say('Radio', side(bb, 'Our guns and ckm are firing on the crossing!', 'Polish guns are shelling the crossing and the marsh!'));
+        const t = bb.rng.next() < 0.5 ? { x: crossing.x, z: crossing.z - 40 } : { x: rand(bb.rng, -120, 120), z: rand(bb.rng, -380, -220) };
+        barrage(bb, t, 80, 5, 8, null, 18, { firing: PL });
+      },
+    },
+    {
+      id: 'pontoon', at: 45, jitter: 10,
+      when: (bb) => bb.zoneOwner('bridgehead') !== DE,
+      run: (bb) => bb.say('Radio', side(bb,
+        'They are throwing a pontoon bridge over the river, east of the old bridge!',
+        'Pioneers report: the pontoon bridge is across. Infantry and tanks, cross now.')),
+    },
+    {
+      // the one bridge the tanks can use is not left blocked by a wreck for the rest of the battle
+      id: 'pontoon-wrecks', at: 30, repeat: 15,
+      run: (bb) => {
+        for (const t of [...bb.tanks]) {
+          if (t.alive || t.playerControlled || Math.abs(t.pos.x - W.pontoon.x) > 14 || Math.abs(t.pos.z - pz) > 62) continue;
+          const since = wrecks.get(t) ?? bb.time;
+          wrecks.set(t, since);
+          if (bb.time - since < 40) continue;
+          wrecks.delete(t);
+          bb.removeTank(t);
+          bb.say('Radio', side(bb, 'They have dragged a burnt-out tank off their bridge.', 'Pioneers have pushed the wreck off the pontoon bridge. The crossing is open.'));
+        }
+      },
+    },
+    {
+      id: 'de-art', at: 80, repeat: 160, jitter: 60,
+      run: (bb) => {
+        // the batteries fire on the objective now being attacked
+        const z = bb.mission.activeCapture?.zone?.def;
+        const name = zoneName(z?.id);
+        bb.say('Radio', side(bb, `German artillery on ${name}! Into the bunkers!`, `Our artillery is firing on ${name}.`));
+        const t = z ? { x: z.x + 20, z: z.z + 15 } : { x: W.bunkers[2].x, z: W.bunkers[2].z };
+        barrage(bb, t, 90, 6, 12, null, 22, { firing: DE });
+      },
+    },
+    {
+      id: 'stuka-raid', at: 400, jitter: 120,
+      run: (bb) => {
+        const z = bb.mission.activeCapture?.zone?.def;
+        const t = z && z.id !== 'bridgehead' ? z : { x: W.bunkers[1].x, z: W.bunkers[1].z };
+        const name = z && z.id !== 'bridgehead' ? zoneName(z.id) : 'the bunker line';
+        bb.say('Radio', side(bb, `Stukas over ${name}! Take cover!`, `Stukas are on the way to ${name}.`));
+        raid(bb, DE, 'ju87b1', 3, new Vector3(t.x, 0, t.z), 380, 0, 60, { warn: false });
+      },
+    },
+    {
+      id: 'bridgehead-lost', when: (bb) => bb.zoneOwner('bridgehead') === DE,
+      run: (bb) => bb.say('Radio', side(bb, 'They are over the Narew. Back to the bunkers!', 'Bridgehead on the south bank. On to the bunker line.')),
+    },
+    {
+      id: 'bunker-line-lost', when: (bb) => bb.zoneOwner('bunker_line') === DE,
+      run: (bb) => bb.say('Radio', side(bb, 'The forward bunkers have fallen. Hold Góra Strękowa!', 'Forward bunkers taken. Now the command bunker on Góra Strękowa.')),
+    },
+    {
+      id: 'raginis', when: (bb) => bb.mission.activeCapture?.zone?.def.id === 'gora',
+      run: (bb) => bb.say(side(bb, 'Capt. Raginis', 'Radio'), side(bb,
+        'Command bunker to all posts: we hold here. Nobody surrenders while I live.',
+        'Captain Raginis is in the command bunker on Góra Strękowa. He will not give up.')),
+    },
+    { id: 'distant-guns', at: 20, repeat: 30, run: (bb) => distantGuns(bb, rand(bb.rng, 300, 400) % 360, rand(bb.rng, 3000, 5000)) },
   ];
 }

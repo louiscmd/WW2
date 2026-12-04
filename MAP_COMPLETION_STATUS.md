@@ -191,6 +191,10 @@ enterable building entered; AI watched attacking and defending each objective; o
   `battle-mokra` (Wołyńska Cavalry Brigade vs 4th Panzer Division; extra tanks Pz I, 2x Pz II, Pz IV vs 2 TKS; scripted
   artillery, Stukas, horse artillery, armoured train Śmiały); Story Mode card "Battle of Mokra" with a Play button
   (BattleDef `battles`); What's new entry.
+- **4 Dec (not committed):** Wizna, 7-10 September 1939: battle `battle-wizna` on map `wizna` (Raginis' ~720 men vs
+  XIX Army Corps; zones bridgehead, bunker line, Góra Strękowa; extra tanks Pz I, II, III, IV, none for Poland;
+  tickets PL 200 / DE 220; scripted Polish fire on the crossing and marsh, German artillery and Stukas on the bunkers,
+  pontoon report, Raginis' last order); Story Mode card "Battle of Wizna"; What's new entry.
 
 ## Left open when the 29 Nov workflow stopped at the weekly usage cap
 
@@ -411,6 +415,19 @@ Westerplatte museum's site plans.
   church; German artillery and Stukas on the embankment, Polish horse artillery on the attackers, Śmiały firing from
   the line to the east twice a battle (src/game/events.ts `mokraEvents`).
 - **Season and light:** early morning, clear and dry.
+
+### Wizna (7-10 September 1939)
+- **Place:** Wizna on the Narew, north-east Poland: the river (Wizna road bridge blown), wet meadows and drainage
+  ditches on the north bank, a low ridge south of the river with concrete bunkers; Góra Strękowa with the command
+  bunker. Map: `wizna` (Germans from the north; WIZNA in src/sim/terrain.ts).
+- **Defenders:** about 720 men under Capt. Władysław Raginis: ckm in the bunkers, a few guns and anti-tank rifles.
+- **Attackers:** General Guderian's XIX Army Corps (10th Panzer Division, Panzer Division Kempf, motorised infantry),
+  artillery and Ju 87s. They crossed the river and the marshes and reduced the bunkers one by one; Raginis died in the
+  command bunker on Góra Strękowa on 10 September. "The Polish Thermopylae".
+- **Battle:** `battle-wizna` (Battle Mode, either side): zones `bridgehead` (30,-105 r45), `bunker_line` (-90,110 r50),
+  `gora` (Góra Strękowa r40); spawns de_base, de_fob, de_fob2, pl_base, pl_bunkers, pl_gora, pl_bank; script in
+  src/game/events.ts `wiznaEvents`.
+- **Season and light:** September morning, mostly overcast.
 
 ## Work log, 28 November 2026 (day)
 

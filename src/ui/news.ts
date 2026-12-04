@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-04-wizna', date: '2026-12-04', title: 'New map: Wizna',
+    text: '7-10 September 1939, "the Polish Thermopylae": about 720 men under Capt. Raginis in concrete bunkers above the Narew against the panzer corps of General Guderian. Take or hold the bridgehead, the bunker line and Góra Strękowa.',
+    art: { word: 'WIZNA', tone: 'steel' }, action: { play: 'battle-wizna' },
+  },
+  {
     id: '2026-12-04-mokra', date: '2026-12-04', title: 'New map: Mokra',
     text: '1 September 1939: the Wołyńska Cavalry Brigade on foot behind a railway embankment against the 4th Panzer Division. Take or hold Mokra III, the level crossing and the church of Mokra II.',
     art: { word: 'MOKRA', tone: 'olive' }, action: { play: 'battle-mokra' },

@@ -540,6 +540,7 @@ export class CrewDirector {
       let bestScore = Infinity;
       for (const s of b.soldiers) {
         if (!s.alive || s.inVehicle || s.isPlayer || s.remote || s.faction !== g.spec.side || this.busy(s) || !eligible(s)) continue;
+        if (s.cls === InfantryClass.AntiTank && !g.spec.antiAircraft && !early) continue; // the anti-tank man keeps his rifle for the tanks
         const d = s.pos.distanceTo(seat);
         if (d > range) continue;
         let score = d;

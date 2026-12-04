@@ -4,7 +4,7 @@
 import { campaignSave, saveCampaign } from '../core/settings';
 import { Faction } from '../sim/ballistics';
 import { Vector3 } from 'three';
-import { BZURA, COUNTRYSIDE, KOCK, kockRoadX, MOKRA, mokraRoadX, WARSAW, WESTERPLATTE } from '../sim/terrain';
+import { BZURA, COUNTRYSIDE, KOCK, kockRoadX, MOKRA, mokraRoadX, WARSAW, WESTERPLATTE, WIZNA, wiznaRoadX } from '../sim/terrain';
 import { barrage, distantGuns, ScriptedEvent, smoke } from './events';
 import { AFTERNOON, DAWN, findScenario, OVERCAST, ScenarioDef, SMOKE } from './scenarios';
 
@@ -572,6 +572,7 @@ export function battleModeScenarios(): ScenarioDef[] {
       },
     }),
     mokraBattle(),
+    wiznaBattle(),
   ];
 }
 
@@ -630,5 +631,62 @@ function mokraBattle(): ScenarioDef {
       'On 1 September 1939 the Wołyńska Cavalry Brigade under Col. Julian Filipowicz, fighting dismounted behind the railway embankment at Mokra near Kłobuck, ' +
       'held the 4th Panzer Division for the whole day with 37 mm Bofors anti-tank guns, anti-tank rifles, horse artillery and the armoured train "Śmiały", ' +
       'and withdrew that night. The Germans lost dozens of tanks and armoured cars. The villages are modelled on Mokra I-III; the layout is simplified.',
+  };
+}
+
+/**
+ * Wizna, 7-10 September 1939: about 720 men under Capt. Władysław Raginis in concrete bunkers on the hills south of
+ * the Narew against Guderian's XIX Army Corps. A Battle Mode battle of its own (no story mission): either side.
+ * Its scripted fire (German artillery and Ju 87s on the bunkers, Polish guns on the crossing) is in events.ts.
+ */
+function wiznaBattle(): ScenarioDef {
+  const W = WIZNA;
+  const de = W.germanBase, pl = W.polishBase;
+  return {
+    id: 'battle-wizna', title: 'Wizna', subtitle: 'The Polish Thermopylae', date: '7-10 September 1939',
+    mode: 'infantry', map: 'wizna',
+    attacker: DE, playable: [PL, DE],
+    timeLimitS: 1200,
+    tickets: { [PL]: 200, [DE]: 220 },
+    // nine machine guns take their crews from the garrison: enough men left over to hold the bunkers too
+    infantry: { [PL]: 22, [DE]: 22 },
+    // a grey September morning over the Narew meadows
+    atmosphere: { ...OVERCAST, sunElevation: 16, fogDensity: 0.0014, weather: ['overcast', 'overcast', 'clear', 'mist'] },
+    zones: [
+      { id: 'bridgehead', name: 'Narew bridgehead', x: 30, z: -105, radius: 45, captureTime: 50 },
+      { id: 'bunker_line', name: 'Forward bunker line', x: -90, z: 110, radius: 50, captureTime: 80 },
+      { id: 'gora', name: 'Góra Strękowa command bunker', x: W.goraStrekowa.x, z: W.goraStrekowa.z, radius: 40, captureTime: 100 },
+    ],
+    spawns: [
+      { id: 'de_base', name: 'Assembly area (XIX Army Corps)', kind: 'base', faction: DE, x: de.x, z: de.z, crate: true },
+      { id: 'de_fob', name: 'South bank (bridgehead)', kind: 'fob', faction: DE, zone: 'bridgehead', x: 40, z: -60, crate: false },
+      { id: 'de_fob2', name: 'Below the bunker line (captured)', kind: 'fob', faction: DE, zone: 'bunker_line', x: -60, z: 40, crate: false },
+      { id: 'pl_base', name: 'Reserve behind the ridge', kind: 'base', faction: PL, x: pl.x, z: pl.z, crate: true },
+      { id: 'pl_bunkers', name: 'Bunker line trenches', kind: 'position', faction: PL, zone: 'bunker_line', x: -60, z: 170, crate: true, classes: [0, 1, 2, 4, 5, 6] },
+      { id: 'pl_gora', name: 'Góra Strękowa', kind: 'position', faction: PL, zone: 'gora', x: 150, z: 290, crate: true },
+      { id: 'pl_bank', name: 'Outposts on the Narew', kind: 'position', faction: PL, zone: 'bridgehead', x: -10, z: -50, crate: false, classes: [0, 1, 2, 4, 5] },
+    ],
+    // Guderian's panzers (10th Panzer Division and the Kempf Panzer Division); the Polish garrison had no tanks
+    extraTanks: { [DE]: ['pz1b', 'pz2c', 'pz3e', 'pz4c'] },
+    // Parked transport: the garrison's lorry and motorcycle behind the ridge; the German lorries, staff car and
+    // sidecar combinations at the assembly area north of the marsh.
+    motorPool: [
+      { faction: PL, id: 'pf621', x: wiznaRoadX(pl.z) + 16, z: pl.z + 10, yaw: Math.PI },
+      { faction: PL, id: 'sokol1000', x: wiznaRoadX(pl.z) - 14, z: pl.z + 6, yaw: Math.PI },
+      { faction: DE, id: 'opelblitz', x: wiznaRoadX(de.z) + 18, z: de.z - 14, yaw: 0 },
+      { faction: DE, id: 'opelblitz', x: wiznaRoadX(de.z) + 18, z: de.z - 24, yaw: 0 },
+      { faction: DE, id: 'horch901', x: wiznaRoadX(de.z) - 16, z: de.z - 8, yaw: 0 },
+      { faction: DE, id: 'bmwr12', x: wiznaRoadX(de.z) - 16, z: de.z - 18, yaw: 0 },
+    ],
+    briefing: {
+      [PL]: 'Capt. Władysław Raginis holds the Wizna position with about 720 men. The Narew bridge is blown. Hold the south bank at the crossing, ' +
+        'then the forward bunkers, then the command bunker on Góra Strękowa. The ckm in the embrasures cover the marsh; make every bunker cost them.',
+      [DE]: 'XIX Army Corps must break through at Wizna. Cross the Narew by the pontoon bridge, take the south bank, then the forward bunker line ' +
+        'and the command bunker on Góra Strękowa. Stay off the open meadows; bring the tanks and engineers up to the embrasures.',
+    },
+    historical:
+      'From 7 to 10 September 1939 about 720 Polish soldiers under Capt. Władysław Raginis held a line of concrete bunkers on the hills south of the Narew ' +
+      'near Wizna against the XIX Army Corps of General Guderian, with its tanks, artillery and Ju 87s. The Wizna bridge was blown; the Germans crossed the river ' +
+      'and the marshes and reduced the bunkers one by one. Raginis died in the command bunker on Góra Strękowa on 10 September. The layout is simplified.',
   };
 }

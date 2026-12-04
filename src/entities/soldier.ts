@@ -270,6 +270,8 @@ export class Soldier implements Combatant {
   private animAcc = 0;
   private animFrame = 0;
   private stepAcc = 0;
+  /** Seconds spent in water too deep to stand in. */
+  private wetFor = 0;
   /** Climbing over a low wall or sandbag line: start, landing, top of the obstacle, progress. */
   private vault: { from: Vector3; to: Vector3; top: number; t: number; dur: number } | null = null;
 
@@ -660,6 +662,44 @@ export class Soldier implements Combatant {
       this.pos.x = prev.x;
       this.pos.z = prev.z;
     }
+    // A man in the deep water (knocked off a deck, thrown by a blast) is not left standing on the riverbed:
+    // he swims for the nearest bank or deck edge, toward the shallower bottom.
+    const here = col.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.55);
+    if (here < t.waterLevel - 0.9 && this.pos.y < t.waterLevel - 0.3) {
+      let bx = 0, bz = 0, bg = here;
+      for (const r of [3, 9, 18]) {
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4, g = col.heightAt(this.pos.x + Math.cos(a) * r, this.pos.z + Math.sin(a) * r);
+          if (g > bg + 0.05) {
+            bg = g;
+            bx = Math.cos(a);
+            bz = Math.sin(a);
+          }
+        }
+        if (bx || bz) break;
+      }
+      if (bx || bz) {
+        this.pos.x += bx * 1.6 * dt;
+        this.pos.z += bz * 1.6 * dt;
+      }
+      // an AI man still in the water after a few seconds (beside a deck, under a bank too steep) climbs out
+      // onto the nearest place he can stand
+      this.wetFor += dt;
+      const nav = ctx.world.nav;
+      if (this.wetFor > 4 && !this.isPlayer && nav) {
+        out: for (const r of [1, 2, 3, 4, 6, 8, 11]) {
+          for (let k = 0; k < 8; k++) {
+            const a = (k * Math.PI) / 4, px = this.pos.x + Math.cos(a) * r, pz = this.pos.z + Math.sin(a) * r;
+            const gy = col.groundAt(px, pz, this.pos.y + 3);
+            if (gy < t.waterLevel - 0.5 || !nav.isFree(px, pz)) continue;
+            this.pos.set(px, gy, pz);
+            this.vel.set(0, 0, 0);
+            break out;
+          }
+        }
+        this.wetFor = 0;
+      }
+    } else this.wetFor = 0;
     const ground = col.groundAt(this.pos.x, this.pos.z, this.pos.y + 0.55);
     if (this.pos.y <= ground || (this.onGround && this.pos.y - ground < 0.35 && this.vel.y <= 0)) {
       this.pos.y = ground;

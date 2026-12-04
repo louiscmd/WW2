@@ -22,6 +22,8 @@ export interface CoverPoint {
   nx: number;
   nz: number;
   claimedBy: number;
+  /** A hardened firing position (a bunker embrasure): defenders take it before trenches and walls. */
+  strong?: boolean;
 }
 
 const _m = new Matrix4();

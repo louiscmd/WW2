@@ -6,7 +6,7 @@ import type { Vec2 } from '../sim/terrain';
 import type { ScriptedEvent } from './events';
 
 export type BattleMode = 'infantry' | 'aircraft' | 'tank';
-export type MapId = 'westerplatte' | 'bzura' | 'countryside' | 'warsaw' | 'kock' | 'mokra';
+export type MapId = 'westerplatte' | 'bzura' | 'countryside' | 'warsaw' | 'kock' | 'mokra' | 'wizna';
 
 export type SpawnKind = 'base' | 'fob' | 'position' | 'village' | 'airfield' | 'staging';
 

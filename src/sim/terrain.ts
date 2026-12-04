@@ -771,6 +771,231 @@ export const mokraTerrain: TerrainDef = {
   lakes: [],
 };
 
+// =============================================================================================
+// WIZNA, 7-10 SEPTEMBER 1939 ("the Polish Thermopylae"). Capt. Raginis' ~720 men held a line of
+// concrete bunkers on the low hills south of the Narew against Guderian's XIX Corps. The Narew winds
+// east-west through the map; north of it lie broad wet meadows cut by drainage ditches, crossed by the
+// raised road causeway to the (blown) Wizna bridge and the German pontoon beside it. South of the river
+// the ground climbs to a ridge of low hills with Góra Strękowa (the command bunker) as the top. Wizna
+// village sits on a low rise by the river to the west. A compact, fictionalised layout, not a survey.
+// X = east, Z = south: the Germans come from the north (negative z).
+// =============================================================================================
+export const WIZNA = {
+  germanBase: { x: 0, z: -650 },
+  /** Battalion reserve in the pine wood behind the ridge. */
+  polishBase: { x: 0, z: 620 },
+  wiznaVillage: { x: -330, z: -60 },
+  /** The blown road bridge (deck runs north-south). */
+  bridge: { x: 0, z: -150 },
+  /** The German pontoon bridge, usable. */
+  pontoon: { x: 70, z: -150 },
+  riverZ: (x: number): number => -150 + 18 * Math.sin(x / 160),
+  riverHalfWidth: 28,
+  /** Wet meadows north of the river (z range). */
+  marshNorth: { fromZ: -420, toZ: -190 },
+  ridgeTop: 18,
+  /** The hill with Raginis' command bunker. */
+  goraStrekowa: { x: 150, z: 220 },
+  /** Gun bunkers facing north. */
+  bunkers: [{ x: -200, z: 70 }, { x: -110, z: 95 }, { x: -20, z: 110 }, { x: 70, z: 150 }, { x: 150, z: 220 }, { x: 240, z: 160 }] as Vec2[],
+  /** Drainage ditches across the meadows. */
+  ditches: [
+    pl([-820, -262], [-520, -255], [-260, -268], [-40, -258], [180, -270], [460, -262], [820, -275]),
+    pl([-820, -352], [-480, -340], [-200, -356], [60, -347], [330, -360], [820, -350]),
+    pl([-230, -420], [-236, -330], [-228, -215]),
+    pl([150, -420], [158, -330], [146, -205]),
+    pl([420, -415], [412, -300], [426, -200]),
+  ] as Vec2[][],
+  roads: [] as Vec2[][],
+};
+
+const WZ_ROADS: Road[] = [
+  // the main road: from the German side over the causeway, across the bridge, through the bunker line
+  // between the forward bunkers, over the ridge and south to the wood
+  { kind: 'dirt', width: 5, points: pl([10, -1300], [0, -650], [-12, -500], [0, -330], [0, -190], [0, -110], [14, -40], [30, 60], [28, 135], [34, 250], [14, 420], [0, 620], [-20, 1300]) },
+  // sappers' track from the causeway to the pontoon and up the south bank
+  { kind: 'dirt', width: 3.5, points: pl([0, -300], [40, -250], [70, -195], [70, -110], [40, -60]) },
+  // Wizna village street and the road west along the river
+  { kind: 'cobble', width: 5, points: pl([14, -40], [-130, -45], [-260, -55], [-400, -66], [-820, -100]) },
+  // track up Góra Strękowa
+  { kind: 'dirt', width: 3.5, points: pl([33, 230], [100, 262], [150, 290]) },
+  // lane behind the ridge linking the western bunkers
+  { kind: 'dirt', width: 3.5, points: pl([30, 150], [-60, 170], [-190, 130], [-330, 150], [-820, 190]) },
+  // farm lane east behind the ridge
+  { kind: 'dirt', width: 3.5, points: pl([20, 380], [240, 360], [820, 400]) },
+];
+WIZNA.roads = WZ_ROADS.map((r) => r.points);
+
+/** x of the Wizna main road at z. */
+export function wiznaRoadX(z: number): number {
+  const pts = WZ_ROADS[0].points;
+  if (z <= pts[0].z) return pts[0].x;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], c = pts[i + 1];
+    if (z >= a.z && z <= c.z) return a.x + ((c.x - a.x) * (z - a.z)) / (c.z - a.z);
+  }
+  return pts[pts.length - 1].x;
+}
+
+function lineDistance(lines: Vec2[][], x: number, z: number): number {
+  let best = Infinity;
+  for (const line of lines) {
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i], b = line[i + 1];
+      const vx = b.x - a.x, vz = b.z - a.z;
+      const t = clamp(((x - a.x) * vx + (z - a.z) * vz) / (vx * vx + vz * vz), 0, 1);
+      best = Math.min(best, Math.hypot(a.x + vx * t - x, a.z + vz * t - z));
+    }
+  }
+  return best;
+}
+
+/** Flat pads (spawns, zone centres): [x, z, flat radius]. */
+const WZ_PADS: [number, number, number][] = [
+  [0, -650, 26], [40, -60, 14], [-60, 40, 14], [0, 620, 26], [-60, 170, 14], [150, 290, 14], [-10, -50, 14],
+  [30, -105, 12], [-90, 110, 12],
+];
+
+/**
+ * The ground with each bunker's field of fire cleared: in a fan from the bunker toward the crossing the forward
+ * slope is shaped into a concave glacis from the bunker down to the river bank, so the embrasures look down
+ * over the bank, the bridgehead and the meadows (a rounded crest in front would hide all of it).
+ */
+function wiznaRaw(x: number, z: number): number {
+  const nat = wiznaBase(x, z);
+  const W = WIZNA;
+  if (z < W.riverZ(x) + W.riverHalfWidth + 4) return nat;
+  const tx = 35, tz = -150; // the crossing
+  let h = Infinity;
+  for (const b of W.bunkers) {
+    const ax = tx - b.x, az = tz - b.z, L = Math.hypot(ax, az);
+    const px = x - b.x, pz = z - b.z;
+    const along = (px * ax + pz * az) / L;
+    if (along < 3 || along > L - 30) continue;
+    const across = Math.abs(px * az - pz * ax) / L;
+    const fan = 14 + along * 0.42;
+    if (across > fan + 22) continue;
+    // a concave glacis from the bunker down to the bank: every point of it in sight of the embrasures
+    const hb = wiznaBase(b.x, b.z), bank = 1.4, t = along / (L - 30);
+    const cap = bank + (hb - 0.4 - bank) * Math.pow(1 - t, 1.5);
+    const k = smoothstep(3, 10, along) * (1 - smoothstep(fan, fan + 22, across)) * (1 - smoothstep(0.85, 1, t));
+    h = Math.min(h, lerp(nat, cap, k));
+  }
+  return h === Infinity ? nat : h;
+}
+
+function wiznaBase(x: number, z: number): number {
+  const W = WIZNA;
+  const rz = W.riverZ(x);
+  const d = Math.abs(z - rz);
+  let h: number;
+  if (z < rz) {
+    // north: wet meadows, rising gently to the dry sandy ground where the Germans assemble
+    const n = 0.25 * fbm(x / 120, z / 120, 211, 3);
+    h = 1.2 + n + 6 * smoothstep(-400, -640, z) * (0.8 + 0.4 * fbm(x / 400, z / 400, 213, 3));
+    h += 1.5 * smoothstep(-460, -700, z) * fbm(x / 160, z / 160, 215, 2);
+    // drainage ditches, only in the meadows
+    const marsh = smoothstep(-470, -400, z);
+    h -= 0.8 * marsh * (1 - smoothstep(2, 6, lineDistance(W.ditches, x, z)));
+  } else {
+    // south: the bank rises to a ridge of low hills (front edge wanders), then falls away to the wood
+    const front = 50 + 30 * Math.sin(x / 210 + 0.6) + 12 * Math.sin(x / 70);
+    let s = 2.2 + 13.5 * smoothstep(front - 180, front + 30, z);
+    s -= 6.5 * smoothstep(340, 580, z);
+    s += 2.2 * fbm(x / 260, z / 260, 221, 3) + 0.8 * fbm(x / 70, z / 70, 223, 2);
+    // individual hills along the ridge, Góra Strękowa the highest
+    s += 7.5 * (1 - smoothstep(25, 190, Math.hypot(x - W.goraStrekowa.x, (z - W.goraStrekowa.z) * 1.2)));
+    s += 3 * (1 - smoothstep(30, 150, Math.hypot(x + 160, z - 150)));
+    s += 2.5 * (1 - smoothstep(30, 140, Math.hypot(x - 330, z - 190)));
+    h = lerp(1.4, s, smoothstep(30, 110, d));
+    // Wizna on its low rise by the river
+    const vd = Math.hypot(x - W.wiznaVillage.x, (z - W.wiznaVillage.z) * 1.6);
+    h = lerp(Math.max(h, 4.2), h, smoothstep(80, 170, vd));
+  }
+  // banks and the deep channel of the Narew
+  if (d < 40) h = Math.min(h, lerp(0.35, 1.4, smoothstep(W.riverHalfWidth, 40, d)));
+  if (d < W.riverHalfWidth) h = lerp(-3.2, 0.35, smoothstep(14, W.riverHalfWidth, d));
+  // the raised road causeway over the meadows, abutments on both banks (the deck is built by the map)
+  if (d > W.riverHalfWidth + 1 && z > -470 && z < -60) {
+    const along = Math.abs(x - wiznaRoadX(z));
+    if (along < 11) {
+      const lift = 2.6 * (1 - smoothstep(4, 11, along)) * (z < rz ? 1 : 1 - smoothstep(40, 90, d)) * smoothstep(-470, -430, z);
+      h = Math.max(h, lift);
+    }
+  }
+  return h;
+}
+
+export const wiznaTerrain: TerrainDef = {
+  id: 'wizna',
+  name: 'Narew at Wizna',
+  minX: -800, maxX: 800, minZ: -800, maxZ: 800,
+  cell: 8,
+  waterLevel: 0,
+  margin: 2400,
+  horizon: 12000,
+  sandyShore: false,
+  height(x, z) {
+    let h = wiznaRaw(x, z);
+    for (const [px, pz, r] of WZ_PADS) {
+      const pd = Math.hypot(x - px, z - pz);
+      if (pd < r * 2) h = lerp(wiznaRaw(px, pz), h, smoothstep(r, r * 2, pd));
+    }
+    return h;
+  },
+  surface(x, z, h) {
+    if (h < 0.9) return 'mud';
+    if (roadEdgeDistance(WZ_ROADS, x, z).d < 0) return 'road';
+    const W = WIZNA;
+    if (z < W.riverZ(x) && z > -440) return fbm(x / 60, z / 60, 231, 2) > 0.12 ? 'mud' : 'grass'; // wet meadows
+    if (this.forest(x, z) > 0.35) return 'forest';
+    const f = this.farmland(x, z);
+    if (f > 0.5) {
+      const v = fbm(x / 80, z / 80, 233, 2);
+      return v > 0.15 ? 'fieldA' : v > -0.15 ? 'fieldB' : 'fieldC';
+    }
+    return 'grass';
+  },
+  forest(x, z) {
+    const W = WIZNA;
+    if (Math.abs(z - W.riverZ(x)) < 45) return 0;
+    if (roadEdgeDistance(WZ_ROADS, x, z).d < 6) return 0;
+    if (z < W.riverZ(x) && z > -440) {
+      // only a few alder clumps in the meadows
+      return 0.8 * smoothstep(0.42, 0.55, fbm(x / 90, z / 90, 241, 2)) * (1 - smoothstep(-200, -100, -Math.abs(x)));
+    }
+    for (const b of W.bunkers) if (Math.hypot(x - b.x, z - b.z) < 70) return 0;
+    for (const [px, pz, r] of WZ_PADS) if (Math.hypot(x - px, z - pz) < r + 40) return 0;
+    if (Math.hypot(x - W.wiznaVillage.x, (z - W.wiznaVillage.z) * 1.6) < 200) return 0;
+    if (Math.hypot(x - W.goraStrekowa.x, z - W.goraStrekowa.z) < 110) return 0;
+    const n = 0.85 + 0.15 * fbm(x / 200, z / 200, 243, 3);
+    // the pine wood around the Polish reserve (open clearing at its centre)
+    const pd = Math.hypot(x - W.polishBase.x, (z - W.polishBase.z) * 1.3);
+    const pine = smoothstep(55, 90, pd) * (1 - smoothstep(330, 420, pd + 60 * fbm(x / 150, z / 150, 245, 2)));
+    const behind = smoothstep(560, 640, z);
+    // copses on the ridge and behind it, and woods flanking the German assembly area
+    const copse = z > 120 ? smoothstep(0.3, 0.48, fbm(x / 170, z / 170, 247, 3)) : 0;
+    const north = z < -480 ? smoothstep(140, 260, Math.abs(x)) * smoothstep(-480, -540, z) : 0;
+    return clamp(Math.max(pine, behind, copse * 0.85, north) * n, 0, 1);
+  },
+  farmland(x, z) {
+    const W = WIZNA;
+    if (z < W.riverZ(x)) return z < -470 ? 0.85 * (1 - this.forest(x, z)) : 0;
+    if (Math.abs(z - W.riverZ(x)) < 70) return 0;
+    if (Math.hypot(x - W.wiznaVillage.x, (z - W.wiznaVillage.z) * 1.6) < 120) return 0;
+    for (const b of W.bunkers) if (Math.hypot(x - b.x, z - b.z) < 45) return 0;
+    return 0.9 * (1 - this.forest(x, z));
+  },
+  urban(x, z) {
+    const W = WIZNA;
+    return 0.3 * rectMask(x, z, W.wiznaVillage.x, W.wiznaVillage.z, 110, 22, 16, 0.08);
+  },
+  roads: WIZNA.roads,
+  typedRoads: WZ_ROADS,
+  rails: [],
+  lakes: [],
+};
+
 export const TERRAINS: Record<string, TerrainDef> = {
   warsaw: warsawTerrain,
   westerplatte: westerplatteTerrain,
@@ -778,4 +1003,5 @@ export const TERRAINS: Record<string, TerrainDef> = {
   countryside: countrysideTerrain,
   kock: kockTerrain,
   mokra: mokraTerrain,
+  wizna: wiznaTerrain,
 };

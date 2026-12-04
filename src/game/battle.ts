@@ -32,7 +32,7 @@ import { BodyBatches } from '../entities/bodyBatch';
 import type { WeaponState } from '../entities/weapon';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
-import { buildBzura, buildCountryside, buildKock, buildMokra, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps/index';
+import { buildBzura, buildCountryside, buildKock, buildMokra, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
 import { World } from '../world/world';
 import { knockBuildingDebris } from '../world/buildingDamage';
 import { BreachSystem, equivalentKg, roomBlastDamage } from '../world/breach';
@@ -232,7 +232,8 @@ export class Battle implements BattleContext {
     this.bodies = new BodyBatches(this.world.scene);
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
       : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world)
-      : scenario.map === 'mokra' ? buildMokra(this.world) : buildCountryside(this.world);
+      : scenario.map === 'mokra' ? buildMokra(this.world)
+      : scenario.map === 'wizna' ? buildWizna(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
     if (kitRequested()) this.placeKitRow();
     void loadEmplacedModels(EMPLACED.map((e) => e.model));
@@ -1111,7 +1112,8 @@ export class Battle implements BattleContext {
     for (let i = 0; i < n; i++) {
       const p = v.pos.clone().add(back).add(new Vector3(this.rng.range(-3, 3), 0, this.rng.range(-3, 3)));
       const free = this.world.nav?.nearestFree(p.x, p.z, 8) ?? { x: p.x, z: p.z };
-      this.spawnAISoldier(v.faction, new Vector3(free.x, this.world.col.heightAt(free.x, free.z), free.z));
+      // on what the lorry stands on (a bridge deck: not the riverbed under it)
+      this.spawnAISoldier(v.faction, new Vector3(free.x, this.world.col.groundAt(free.x, free.z, v.pos.y + 1.5), free.z));
     }
     if (v.faction === this.playerFaction) this.say('Driver', `${v.spec.name}: troops dismounted.`);
   }
@@ -1475,7 +1477,7 @@ export class Battle implements BattleContext {
       const side = new Vector3(Math.cos(v.yaw), 0, -Math.sin(v.yaw)).multiplyScalar((v.spec.seats[this.playerSeat].pos[0] < 0 ? -1 : 1) * (v.spec.width / 2 + 0.9));
       const p = seatPos.add(side);
       const free = this.world.nav?.nearestFree(p.x, p.z, 4) ?? { x: p.x, z: p.z };
-      s.spawnAt(free.x, this.world.col.heightAt(free.x, free.z), free.z, v.yaw);
+      s.spawnAt(free.x, this.world.col.groundAt(free.x, free.z, v.pos.y + 1.5), free.z, v.yaw);
       s.vel.set(0, 0, 0);
       s.inVehicle = false;
       s.model.root.visible = true;
@@ -1494,7 +1496,7 @@ export class Battle implements BattleContext {
       const s = t.occupant ?? this.spawnSoldier(t.faction, InfantryClass.Engineer);
       const r = new Vector3(Math.cos(t.yaw), 0, -Math.sin(t.yaw)).multiplyScalar(t.spec.width / 2 + 1.2);
       const p = t.pos.clone().add(r);
-      s.spawnAt(p.x, this.world.col.heightAt(p.x, p.z), p.z, t.yaw);
+      s.spawnAt(p.x, this.world.col.groundAt(p.x, p.z, t.pos.y + 1.5), p.z, t.yaw);
       s.inVehicle = false;
       s.isPlayer = true;
       s.name = profile.callsign;
