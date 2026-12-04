@@ -6,7 +6,7 @@ import { audio } from '../core/audio';
 import { Rng } from '../core/math';
 import { isThreat } from '../ai/soldierAI';
 import { Faction, opponent } from '../sim/ballistics';
-import { BZURA, WESTERPLATTE } from '../sim/terrain';
+import { BZURA, MOKRA, mokraRoadX, WESTERPLATTE } from '../sim/terrain';
 import type { Battle } from './battle';
 import { bombStick, Contact, headingDir, jitterStart, pickTarget, planBarrage, rand, RandomSource, scheduleSorties, Sortie, SortiePlan, XZ } from './fireplan';
 import { DIVE, LEVEL_LOW, LEVEL_MEDIUM, RaidPilotAI, RaidPlan } from '../ai/raidPilot';
@@ -298,6 +298,10 @@ export function airSupportFor(map: string): AirSupport[] {
       return [{ side: DE, chance: 1, min: 2, max: 3, firstAfter: 120, types: [['ju87b1', 3], ['do17z', 1]], count: [3, 3] }];
     case 'kock':
       return [{ side: DE, chance: 0.5, min: 1, max: 1, firstAfter: 240, types: [['ju87b1', 1]], count: [2, 3] }];
+    case 'mokra':
+      // Mokra, 1 September: Ju 87s were called down on the embankment and the villages in the afternoon
+      // (the scripted 'stuka-raid' counts toward these)
+      return [{ side: DE, chance: 1, min: 1, max: 2, firstAfter: 200, types: [['ju87b1', 1]], count: [3, 3] }];
     default:
       return [];
   }
@@ -455,6 +459,7 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
       { id: 'distant-guns', at: 20, repeat: 30, run: (bb) => distantGuns(bb, rand(bb.rng, 0, 360), rand(bb.rng, 3000, 5000)) },
     ];
   }
+  if (map === 'mokra') return mokraEvents();
   // Air theatre
   return [
     { id: 'distant-guns', at: 60, repeat: 60, run: (bb) => distantGuns(bb, rand(bb.rng, 250, 310), 8000) },
@@ -464,5 +469,80 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
         if (bb.bombTargetPos) smoke(bb, bb.bombTargetPos.x, bb.bombTargetPos.z, 4);
       },
     },
+  ];
+}
+
+/**
+ * Mokra, 1 September 1939. German batteries on the embankment and the farms; Ju 87s; the brigade's 75 mm
+ * horse artillery on the attackers forming up; the armoured train Śmiały firing from the line east of the
+ * crossing twice a battle (on the German tanks in front of the embankment); the border battle all round.
+ */
+function mokraEvents(): ScriptedEvent[] {
+  const M = MOKRA;
+  const crossing = { x: mokraRoadX(M.railZ(10)), z: M.railZ(10) };
+  // the ground the attack must cross to reach the objective now contested (north of it)
+  const approach = (bb: Battle): XZ => {
+    const z = bb.mission.activeCapture?.zone?.def;
+    return z ? { x: z.x, z: z.z - 110 } : { x: crossing.x, z: crossing.z - 150 };
+  };
+  const train = (id: string, at: number): ScriptedEvent => ({
+    id, at, jitter: 90,
+    run: (bb) => {
+      bb.say('Radio', side(bb, 'The armoured train Śmiały is firing from the line to the east!', 'Armoured train on the railway to the east! Its guns are on our tanks.'));
+      distantGuns(bb, 90, 900);
+      const a = approach(bb);
+      barrage(bb, { x: a.x - 20, z: a.z + 20 }, 80, 6, 10, null, 20, { firing: PL });
+    },
+  });
+  return [
+    {
+      id: 'opening', at: 4, jitter: 3,
+      run: (bb) => bb.say('Radio', side(bb,
+        'Panzers coming down the road from the north! Brigade, hold Mokra and the embankment. Anti-tank guns, wait for close range.',
+        'Panzer Division, attack. Through Mokra, over the railway, take the church. The Polish cavalry is dismounted and dug in.')),
+    },
+    {
+      id: 'recon', at: 45, jitter: 15,
+      run: (bb) => bb.say(side(bb, 'Patrol', 'Reconnaissance'), side(bb,
+        'Tanks and infantry in front of Mokra III. Dozens of them.',
+        'Anti-tank guns and riflemen behind the railway embankment. An armoured train reported on the line.')),
+    },
+    { id: 'mokra-smoke', at: 1, run: (bb) => { smoke(bb, M.mokra3.x + 30, M.mokra3.z - 20, 1.8); smoke(bb, M.mokra3.x - 40, M.mokra3.z + 25, 1.4); } },
+    {
+      id: 'de-art', at: 90, repeat: 170, jitter: 60,
+      run: (bb) => {
+        // the batteries fire on the objective now being attacked (the embankment until it falls)
+        const z = bb.mission.activeCapture?.zone?.def;
+        const name = !z || z.id === 'crossing' ? 'the embankment' : z.id === 'mokra3' ? 'Mokra III' : 'Mokra II';
+        bb.say('Radio', side(bb, `German artillery on ${name}! Keep down!`, `Our artillery is firing on ${name}.`));
+        const t = z ? { x: z.x + 30, z: z.z + 8 } : { x: crossing.x + 30, z: crossing.z + 8 };
+        barrage(bb, t, 90, 6, 12, null, 22, { firing: DE });
+      },
+    },
+    {
+      id: 'pl-horse-art', at: 150, repeat: 200, jitter: 70,
+      run: (bb) => {
+        bb.say('Radio', side(bb, 'Our horse artillery is firing on them. Seventy-fives!', 'Polish field guns shelling our approach!'));
+        barrage(bb, approach(bb), 80, 5, 8, null, 18, { firing: PL });
+      },
+    },
+    train('train-1', 330),
+    train('train-2', 780),
+    {
+      id: 'stuka-raid', at: 420, jitter: 120,
+      run: (bb) => {
+        bb.say('Radio', side(bb, 'Stukas over the railway! Take cover!', 'Stukas are on the way to the embankment.'));
+        raid(bb, DE, 'ju87b1', 3, new Vector3(crossing.x + 40, 0, crossing.z + 20), 380, 0, 60, { warn: false });
+      },
+    },
+    {
+      id: 'mokra3-lost', when: (bb) => bb.zoneOwner('mokra3') === DE,
+      run: (bb) => bb.say('Radio', side(bb, 'Mokra III is lost. Back behind the embankment!', 'Mokra III taken. On to the level crossing.')),
+    },
+    {
+      id: 'crossing-lost', when: (bb) => bb.zoneOwner('crossing') === DE,
+      run: (bb) => bb.say('Radio', side(bb, 'They are over the crossing! Hold the church and Mokra II.', 'Over the railway. Now the church of Mokra II.')),
+    },
+    { id: 'distant-guns', at: 20, repeat: 30, run: (bb) => distantGuns(bb, rand(bb.rng, 250, 340), rand(bb.rng, 3000, 5000)) },
   ];
 }

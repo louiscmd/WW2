@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-04-mokra', date: '2026-12-04', title: 'New map: Mokra',
+    text: '1 September 1939: the Wołyńska Cavalry Brigade on foot behind a railway embankment against the 4th Panzer Division. Take or hold Mokra III, the level crossing and the church of Mokra II.',
+    art: { word: 'MOKRA', tone: 'olive' }, action: { play: 'battle-mokra' },
+  },
+  {
     id: '2026-11-30-tank-spawn', date: '2026-11-30', title: 'Deploy in a tank',
     text: 'In infantry battles you can now pick a tank of your side on the deploy screen, as often as you like: 7TP, Vickers E or TKS for Poland, Panzer I to IV for Germany.',
     art: { word: 'TANK', tone: 'olive' }, action: { open: 'infantry' },

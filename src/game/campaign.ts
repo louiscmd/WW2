@@ -4,7 +4,7 @@
 import { campaignSave, saveCampaign } from '../core/settings';
 import { Faction } from '../sim/ballistics';
 import { Vector3 } from 'three';
-import { BZURA, COUNTRYSIDE, KOCK, kockRoadX, WARSAW, WESTERPLATTE } from '../sim/terrain';
+import { BZURA, COUNTRYSIDE, KOCK, kockRoadX, MOKRA, mokraRoadX, WARSAW, WESTERPLATTE } from '../sim/terrain';
 import { barrage, distantGuns, ScriptedEvent, smoke } from './events';
 import { AFTERNOON, DAWN, findScenario, OVERCAST, ScenarioDef, SMOKE } from './scenarios';
 
@@ -571,5 +571,64 @@ export function battleModeScenarios(): ScenarioDef[] {
         [DE]: 'Come down the sunken lanes from the forest, take the farms, the walled churchyard and the village. Expect a stubborn defence from the trench, the wall and the houses.',
       },
     }),
+    mokraBattle(),
   ];
+}
+
+/**
+ * Mokra, 1 September 1939: the Wołyńska Cavalry Brigade, dismounted behind the railway embankment, against the
+ * 4th Panzer Division. A Battle Mode battle of its own (no story mission): either side, against AI or online.
+ * Its scripted fire (artillery, Stukas, horse artillery, the armoured train) is the map's script in events.ts.
+ */
+function mokraBattle(): ScenarioDef {
+  const M = MOKRA;
+  const crossingZ = M.railZ(10);
+  const de = M.germanBase, pl = M.polishBase;
+  return {
+    id: 'battle-mokra', title: 'Mokra', subtitle: 'Cavalry against the panzers', date: '1 September 1939',
+    mode: 'infantry', map: 'mokra',
+    attacker: DE, playable: [PL, DE],
+    timeLimitS: 1200,
+    tickets: { [PL]: 200, [DE]: 150 },
+    infantry: { [PL]: 14, [DE]: 18 },
+    // early morning of a clear day: the attack began soon after dawn
+    atmosphere: { ...DAWN, sunElevation: 14, fogDensity: 0.0012, weather: ['clear'] },
+    zones: [
+      { id: 'mokra3', name: 'Mokra III farms', x: M.mokra3.x, z: M.mokra3.z, radius: 45, captureTime: 30 },
+      { id: 'crossing', name: 'Level crossing and halt', x: mokraRoadX(crossingZ), z: crossingZ + 6, radius: 35, captureTime: 35 },
+      { id: 'church', name: 'Mokra II church', x: M.church.x, z: M.church.z, radius: 40, captureTime: 40 },
+    ],
+    spawns: [
+      { id: 'de_base', name: 'Assembly area (4th Panzer Division)', kind: 'base', faction: DE, x: de.x, z: de.z, crate: true },
+      { id: 'de_fob', name: 'Mokra III (captured farms)', kind: 'fob', faction: DE, zone: 'mokra3', x: -40, z: -330, crate: false },
+      { id: 'pl_base', name: 'Brigade reserve (wood edge)', kind: 'base', faction: PL, x: pl.x, z: pl.z, crate: true },
+      { id: 'pl_mokra2', name: 'Mokra II village', kind: 'position', faction: PL, zone: 'church', x: 20, z: 360, crate: true },
+      { id: 'pl_mokra3', name: 'Behind Mokra III', kind: 'position', faction: PL, zone: 'mokra3', x: 40, z: -140, crate: false, classes: [0, 1, 2, 4, 5] },
+      { id: 'de_crossing', name: 'Before the embankment (captured)', kind: 'fob', faction: DE, zone: 'crossing', x: -45, z: -30, crate: false },
+      { id: 'pl_embankment', name: 'Behind the railway embankment', kind: 'position', faction: PL, zone: 'crossing', x: 60, z: 75, crate: true, classes: [0, 1, 2, 4, 5, 6] },
+    ],
+    // the 4th Panzer Division's tanks with its infantry; two TKS tankettes of the brigade's armoured squadron
+    extraTanks: { [DE]: ['pz1b', 'pz2c', 'pz2c', 'pz4c'], [PL]: ['tks', 'tks'] },
+    // Parked transport: the brigade's lorry, field car and motorcycles at the wood edge (its horses were
+    // led back out of the fire); the German lorries, staff car and sidecar combinations at the assembly area.
+    motorPool: [
+      { faction: PL, id: 'pf621', x: mokraRoadX(pl.z) + 16, z: pl.z + 10, yaw: Math.PI },
+      { faction: PL, id: 'pf508', x: mokraRoadX(pl.z) + 16, z: pl.z + 20, yaw: Math.PI },
+      { faction: PL, id: 'sokol1000', x: mokraRoadX(pl.z) - 14, z: pl.z + 6, yaw: Math.PI },
+      { faction: DE, id: 'opelblitz', x: mokraRoadX(de.z) + 18, z: de.z - 14, yaw: 0 },
+      { faction: DE, id: 'opelblitz', x: mokraRoadX(de.z) + 18, z: de.z - 24, yaw: 0 },
+      { faction: DE, id: 'horch901', x: mokraRoadX(de.z) - 16, z: de.z - 8, yaw: 0 },
+      { faction: DE, id: 'bmwr12', x: mokraRoadX(de.z) - 16, z: de.z - 18, yaw: 0 },
+    ],
+    briefing: {
+      [PL]: 'The Wołyńska Cavalry Brigade of Col. Julian Filipowicz fights on foot. Hold the farms of Mokra III, then the railway embankment and the level crossing, then the church of Mokra II. ' +
+        'The anti-tank rifles stop the panzers; let them come close. The horse artillery and the armoured train Śmiały on the line will support you.',
+      [DE]: 'The 4th Panzer Division attacks south at dawn. Take the farms of Mokra III, cross the railway embankment at the level crossing, then take the church of Mokra II. ' +
+        'The Polish cavalry is dug in with machine guns and anti-tank rifles: keep the infantry with the tanks and do not drive onto the open field in front of the embankment alone.',
+    },
+    historical:
+      'On 1 September 1939 the Wołyńska Cavalry Brigade under Col. Julian Filipowicz, fighting dismounted behind the railway embankment at Mokra near Kłobuck, ' +
+      'held the 4th Panzer Division for the whole day with 37 mm Bofors anti-tank guns, anti-tank rifles, horse artillery and the armoured train "Śmiały", ' +
+      'and withdrew that night. The Germans lost dozens of tanks and armoured cars. The villages are modelled on Mokra I-III; the layout is simplified.',
+  };
 }

@@ -788,6 +788,8 @@ export class Ui {
           const open = isUnlocked(i);
           return `<button class="btn ${open ? '' : 'secondary'}" data-bm="${m.id}" ${open ? '' : 'disabled'}>${esc(m.title)}${done.includes(m.id) ? ' ✓' : open ? '' : ' (locked)'}</button>`;
         }).join('')}</div>` : ''}
+        ${(bt.battles ?? []).length ? `<div class="row" style="margin:6px 0 0">${(bt.battles ?? []).map((id) => allScenarios().find((x) => x.id === id)).filter((x): x is ScenarioDef => !!x)
+          .map((sc) => `<button class="btn" data-bt="${sc.id}">${esc(sc.title)}</button>`).join('')}</div>` : ''}
       </div>`;
     };
     const years = battlesByYear().map(([y, list]) => [y, cf ? list.filter((bt) => bt.matchups.some((mu) => mu.sides.includes(cf))) : list] as const).filter(([, l]) => l.length);
@@ -799,6 +801,10 @@ export class Ui {
     panel.querySelectorAll<HTMLButtonElement>('[data-cty]').forEach((b) => b.addEventListener('click', () => {
       this.storyCountry = (b.dataset.cty || null) as CountryId | null;
       this.storyPanel(panel);
+    }));
+    panel.querySelectorAll<HTMLButtonElement>('[data-bt]').forEach((b) => b.addEventListener('click', () => {
+      const sc = allScenarios().find((x) => x.id === b.dataset.bt);
+      if (sc) this.briefing(sc);
     }));
     panel.querySelectorAll<HTMLButtonElement>('[data-bm]').forEach((b) => b.addEventListener('click', () => this.storyBriefing(findMission(b.dataset.bm!)!)));
   }

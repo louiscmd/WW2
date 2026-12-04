@@ -651,10 +651,131 @@ export const kockTerrain: TerrainDef = {
   lakes: [],
 };
 
+
+// =============================================================================================
+// MOKRA, 1 SEPTEMBER 1939. The Wołyńska Cavalry Brigade's line north of Kłobuck: the farm villages
+// Mokra III, II and Wilkowiecko on a gentle plain of fields and small woods, cut across by the embankment
+// of the Kłobuck-Częstochowa railway. The layout is a compact, fictionalised version of the ground (not a
+// survey). X = east, Z = south: the Germans (4th Panzer Division) come from the north (negative z),
+// across the brook and through Mokra III, to the embankment and Mokra II with its church.
+// =============================================================================================
+export const MOKRA = {
+  germanBase: { x: -130, z: -640 },
+  /** Brigade reserve at the edge of the wood south of Mokra II. */
+  polishBase: { x: 80, z: 600 },
+  /** Mokra III: farms strung along the road north of the railway. */
+  mokra3: { x: -18, z: -250 },
+  /** Mokra II: the village south of the railway, its church on a low rise east of the street. */
+  mokra2: { x: 40, z: 290 },
+  church: { x: 128, z: 300 },
+  /** Wilkowiecko: a hamlet west of Mokra II, on the lane along the embankment. */
+  wilkowiecko: { x: -300, z: 190 },
+  /** Centre line of the railway embankment (z at x). */
+  railZ: (x: number): number => 30 + 0.12 * x,
+  /** The brook between the German assembly area and Mokra III. */
+  streamZ: (x: number): number => -440 + 22 * Math.sin(x / 140) + 8 * Math.sin(x / 47),
+  embankmentH: 3.6,
+  roads: [] as Vec2[][],
+};
+
+const MK_ROADS: Road[] = [
+  // the village road: from the German side over the ford, through Mokra III, over the level crossing,
+  // down the street of Mokra II and on to the wood
+  { kind: 'dirt', width: 4.5, points: pl([-170, -1300], [-130, -640], [-62, -440], [-20, -300], [0, -170], [10, 31], [24, 150], [40, 300], [56, 450], [80, 600], [110, 1300]) },
+  { kind: 'cobble', width: 4.5, points: pl([39, 292], [128, 300]) }, // church lane
+  { kind: 'dirt', width: 3.5, points: pl([22, 140], [-120, 150], [-300, 190], [-520, 240]) }, // lane to Wilkowiecko
+  { kind: 'dirt', width: 3.5, points: pl([12, 48], [90, 58]) }, // track to the halt
+];
+MOKRA.roads = MK_ROADS.map((r) => r.points);
+
+/** x of the Mokra village road at z. */
+export function mokraRoadX(z: number): number {
+  const pts = MK_ROADS[0].points;
+  if (z <= pts[0].z) return pts[0].x;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], c = pts[i + 1];
+    if (z >= a.z && z <= c.z) return a.x + ((c.x - a.x) * (z - a.z)) / (c.z - a.z);
+  }
+  return pts[pts.length - 1].x;
+}
+
+function mokraBase(x: number, z: number): number {
+  return 22 + 9 * fbm(x / 600, z / 600, 171, 4) + 2.5 * fbm(x / 140, z / 140, 173, 3);
+}
+
+export const mokraTerrain: TerrainDef = {
+  id: 'mokra',
+  name: 'Plain north of Kłobuck',
+  minX: -800, maxX: 800, minZ: -800, maxZ: 800,
+  cell: 8,
+  waterLevel: 0,
+  margin: 2400,
+  horizon: 12000,
+  sandyShore: false,
+  height(x, z) {
+    const M = MOKRA;
+    let h = mokraBase(x, z);
+    // the church on its low rise; the villages on level ground
+    h += 4.5 * (1 - smoothstep(25, 120, Math.hypot(x - M.church.x, z - M.church.z)));
+    for (const v of [M.mokra2, M.mokra3]) {
+      const vd = Math.hypot((x - v.x) * 2, z - v.z);
+      h = lerp(h * 0.5 + 11, h, smoothstep(140, 300, vd));
+    }
+    // the brook: a shallow meadow valley, a ford where the road crosses
+    const sd = Math.abs(z - M.streamZ(x));
+    h = lerp(2.2, h, smoothstep(25, 170, sd));
+    if (sd < 8) h = lerp(-1.2, 2.2, smoothstep(3.5, 8, sd));
+    if (Math.abs(x - mokraRoadX(z)) < 7 && sd < 25) h = Math.max(h, lerp(0.35, 2.2, smoothstep(4, 25, sd)));
+    // the railway embankment, with ramps up to the level crossing along the road
+    const rd = Math.abs(z - M.railZ(x));
+    let lift = M.embankmentH * (1 - smoothstep(4, 12, rd));
+    const along = Math.abs(x - mokraRoadX(z));
+    if (along < 9) lift = Math.max(lift, M.embankmentH * (1 - smoothstep(5, 55, rd)) * (1 - smoothstep(5, 9, along)));
+    return h + lift;
+  },
+  surface(x, z, h) {
+    if (h < 0.9) return 'mud';
+    if (roadEdgeDistance(MK_ROADS, x, z).d < 0) return 'road';
+    if (Math.abs(z - MOKRA.railZ(x)) < 3) return 'dirt'; // ballast
+    if (this.forest(x, z) > 0.35) return 'forest';
+    return this.farmland(x, z) > 0.5 ? (fbm(x / 70, z / 70, 177, 2) > 0 ? 'fieldA' : 'fieldB') : 'grass';
+  },
+  forest(x, z) {
+    const M = MOKRA;
+    if (Math.abs(z - M.railZ(x)) < 30 || Math.abs(z - M.streamZ(x)) < 30) return 0;
+    if (roadEdgeDistance(MK_ROADS, x, z).d < 6) return 0;
+    for (const v of [M.mokra2, M.mokra3, M.wilkowiecko, M.church]) if (Math.hypot((x - v.x) * 2.2, z - v.z) < 240) return 0;
+    const n = 0.85 + 0.15 * fbm(x / 200, z / 200, 181, 3);
+    // the big wood south and south-east of Mokra II (the brigade's reserve), a wood west of the Germans,
+    // and a copse by the embankment east of the halt
+    const south = smoothstep(470, 540, z + 0.25 * (x - 80)) * smoothstep(-260, -180, x);
+    const southWest = smoothstep(-380, -460, x) * smoothstep(380, 460, z);
+    const west = smoothstep(-420, -500, x) * smoothstep(-460, -540, z) * 0.9;
+    const copse = 1 - smoothstep(40, 75, Math.hypot((x - 330) * 0.6, z - 150));
+    return clamp(Math.max(south, southWest, west, copse) * n, 0, 1);
+  },
+  farmland(x, z) {
+    const M = MOKRA;
+    if (Math.abs(z - M.streamZ(x)) < 60) return 0;
+    if (Math.abs(z - M.railZ(x)) < 14) return 0;
+    for (const v of [M.mokra2, M.mokra3]) if (Math.hypot((x - v.x) * 2.4, z - v.z) < 170) return 0;
+    return 0.9 * (1 - this.forest(x, z));
+  },
+  urban(x, z) {
+    const M = MOKRA;
+    return 0.25 * Math.max(rectMask(x, z, mokraRoadX(z), M.mokra3.z, 14, 90, 16), rectMask(x, z, mokraRoadX(z), M.mokra2.z, 14, 120, 16));
+  },
+  roads: MOKRA.roads,
+  typedRoads: MK_ROADS,
+  rails: [pl([-900, MOKRA.railZ(-900)], [900, MOKRA.railZ(900)])],
+  lakes: [],
+};
+
 export const TERRAINS: Record<string, TerrainDef> = {
   warsaw: warsawTerrain,
   westerplatte: westerplatteTerrain,
   bzura: bzuraTerrain,
   countryside: countrysideTerrain,
   kock: kockTerrain,
+  mokra: mokraTerrain,
 };

@@ -32,7 +32,7 @@ import { BodyBatches } from '../entities/bodyBatch';
 import type { WeaponState } from '../entities/weapon';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
-import { buildBzura, buildCountryside, buildKock, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps/index';
+import { buildBzura, buildCountryside, buildKock, buildMokra, buildWarsaw, buildWesterplatte, MapLayout } from '../world/maps/index';
 import { World } from '../world/world';
 import { knockBuildingDebris } from '../world/buildingDamage';
 import { BreachSystem, equivalentKg, roomBlastDamage } from '../world/breach';
@@ -231,7 +231,8 @@ export class Battle implements BattleContext {
     this.breach = new BreachSystem(this.world.scene, this.world.col, this.debris.rubble, this.effects);
     this.bodies = new BodyBatches(this.world.scene);
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
-      : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world) : buildCountryside(this.world);
+      : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world)
+      : scenario.map === 'mokra' ? buildMokra(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
     if (kitRequested()) this.placeKitRow();
     void loadEmplacedModels(EMPLACED.map((e) => e.model));

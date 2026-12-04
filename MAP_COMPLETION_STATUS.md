@@ -187,6 +187,11 @@ enterable building entered; AI watched attacking and defending each objective; o
   bigger What's new button; rule: every update gets a src/ui/news.ts entry. Not checked: two players, Last Resistance.
 - **Still open from reaction physics:** roof tiles, debris and rubble, objects with weight, plaster chips (after 5 Dec).
 
+- **4 Dec (not committed):** Mokra, 1 September 1939: map `mokra` (terrain, Polish building kit) and battle
+  `battle-mokra` (Wołyńska Cavalry Brigade vs 4th Panzer Division; extra tanks Pz I, 2x Pz II, Pz IV vs 2 TKS; scripted
+  artillery, Stukas, horse artillery, armoured train Śmiały); Story Mode card "Battle of Mokra" with a Play button
+  (BattleDef `battles`); What's new entry.
+
 ## Left open when the 29 Nov workflow stopped at the weekly usage cap
 
 Its final in-game check found 9 problems; a fix pass was running and may have fixed some of them, but was not
@@ -391,6 +396,21 @@ Westerplatte museum's site plans.
   `src/game/campaign.ts`) if wanted.
 - **Forces:** Independent Operational Group "Polesie" (Gen. Franciszek Kleeberg) against the German 13th and 29th
   Motorized Divisions; the last battle of the campaign.
+
+### Mokra (1 September 1939)
+- **Place:** Mokra (villages Mokra I, II and III) near Kłobuck, north of Częstochowa, on the 1939 border: flat to
+  gently rolling farmland with strip fields, woods to the south, the Kłobuck-Działoszyn railway on a low embankment
+  between Mokra III (north) and Mokra II (south) with a level crossing and a halt; a brook in front of Mokra III;
+  street villages of timber and brick cottages, barns, the church of Mokra II. Map: `mokra` (Germans from the north).
+- **Defenders:** the Wołyńska Cavalry Brigade (Col. Julian Filipowicz), fighting dismounted behind the embankment:
+  37 mm Bofors wz. 36 anti-tank guns, Ur wz. 35 anti-tank rifles, ckm wz. 30, the 2nd Horse Artillery Battalion's
+  75 mm guns, a TK/TKS armoured squadron, and the armoured train No. 53 "Śmiały" on the line.
+- **Attackers:** the 4th Panzer Division (Panzer I, II, a few Panzer IV; motorised rifle regiment), with artillery and
+  Ju 87 support. The brigade held all day and withdrew at night; the Germans lost dozens of tanks and armoured cars.
+- **Battle:** `battle-mokra` (Battle Mode, either side): zones Mokra III farms, the level crossing and halt, Mokra II
+  church; German artillery and Stukas on the embankment, Polish horse artillery on the attackers, Śmiały firing from
+  the line to the east twice a battle (src/game/events.ts `mokraEvents`).
+- **Season and light:** early morning, clear and dry.
 
 ## Work log, 28 November 2026 (day)
 

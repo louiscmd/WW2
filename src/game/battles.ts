@@ -31,6 +31,8 @@ export interface BattleDef {
   status: 'playable' | 'planned';
   /** Story missions that already cover this battle. */
   missions?: string[];
+  /** Battle Mode battles (scenario ids) for it, playable from either side. */
+  battles?: string[];
 }
 
 const m = (a: CountryId, b: CountryId, note?: string, both = true): Matchup => ({ sides: [a, b], both, note });
@@ -40,6 +42,9 @@ export const BATTLES: BattleDef[] = [
   { id: 'poland', year: 1939, dates: '1 September - 6 October 1939', name: 'Invasion of Poland', place: 'Western and central Poland', environment: 'polish-countryside',
     matchups: [m('PL', 'DE')], status: 'playable', missions: ['first-day', 'retreat', 'kock'],
     history: 'Germany invaded on 1 September 1939; the Soviet Union invaded from the east on 17 September. Polish forces fought until early October.' },
+  { id: 'mokra', year: 1939, dates: '1 September 1939', name: 'Battle of Mokra', place: 'Mokra, near Kłobuck', environment: 'polish-countryside',
+    matchups: [m('PL', 'DE')], status: 'playable', battles: ['battle-mokra'],
+    history: 'The Wołyńska Cavalry Brigade, fighting on foot behind a railway embankment with anti-tank guns, horse artillery and the armoured train "Śmiały", held the 4th Panzer Division for a whole day.' },
   { id: 'westerplatte', year: 1939, dates: '1-7 September 1939', name: 'Battle of Westerplatte', place: 'Westerplatte, Free City of Danzig', environment: 'coastal-fortress',
     matchups: [m('PL', 'DE')], status: 'playable', missions: ['westerplatte', 'railway-gate'],
     history: 'About two hundred Polish soldiers held the Military Transit Depot for seven days against naval gunfire, dive bombers and assaults.' },

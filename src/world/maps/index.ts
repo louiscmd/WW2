@@ -6,3 +6,4 @@ export { buildBzura } from './bzura';
 export { buildCountryside } from './countryside';
 export { buildWarsaw } from './warsaw';
 export { buildKock } from './kock';
+export { buildMokra } from './mokra';

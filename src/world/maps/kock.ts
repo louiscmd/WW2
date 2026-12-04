@@ -54,7 +54,7 @@ const fbBarn: Fallback = (b, x, z, yaw) => b.house(x, z, yaw, 14, 8, 4.2, PALETT
 // ------------------------------------------------------------------------------------------- props
 
 /** Sweep well (żuraw): a curb, a forked post and a long counterweighted pole over the shaft. */
-function sweepWell(b: Builder, x: number, z: number, yaw: number): void {
+export function sweepWell(b: Builder, x: number, z: number, yaw: number): void {
   const g = b.ground(x, z);
   b.cylinder(x, g - 0.1, z, 0.62, 0.66, 0.85, 0x6e5b44, 'wood', 10);
   b.cylinder(x, g + 0.74, z, 0.5, 0.5, 0.04, 0x1a1a18, null, 10); // dark water far down
@@ -79,7 +79,7 @@ function sweepWell(b: Builder, x: number, z: number, yaw: number): void {
 }
 
 /** A tall wooden wayside cross with a small roof, at the village ends and crossroads. */
-function waysideCross(b: Builder, x: number, z: number, yaw: number): void {
+export function waysideCross(b: Builder, x: number, z: number, yaw: number): void {
   const g = b.ground(x, z);
   b.box(x, g, z, 0.22, 5.2, 0.22, yaw, 0x3e3226, 'wood');
   b.box(x, g + 3.9, z, 1.8, 0.18, 0.16, yaw, 0x3e3226, null);
@@ -95,7 +95,7 @@ function waysideCross(b: Builder, x: number, z: number, yaw: number): void {
 }
 
 /** Haystack (stóg) on a pole: stops bullets poorly but hides a man. */
-function haystack(b: Builder, x: number, z: number, scale = 1): void {
+export function haystack(b: Builder, x: number, z: number, scale = 1): void {
   const g = b.ground(x, z);
   b.add(new CylinderGeometry(1.7 * scale, 2.2 * scale, 2.6 * scale, 10), mat(0xa8925a), x, g + 1.3 * scale, z);
   b.add(new CylinderGeometry(0.1, 1.75 * scale, 1.9 * scale, 10), mat(0x9a8550), x, g + 3.55 * scale, z);
@@ -104,7 +104,7 @@ function haystack(b: Builder, x: number, z: number, scale = 1): void {
 }
 
 /** Split firewood stacked against a wall: rows of log ends between two posts, boards on top against the rain. */
-function woodpile(b: Builder, x: number, z: number, yaw: number): void {
+export function woodpile(b: Builder, x: number, z: number, yaw: number): void {
   const g = b.ground(x, z);
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const len = 2.6, depth = 0.8, r = 0.1, rows = 5;
@@ -131,7 +131,7 @@ function woodpile(b: Builder, x: number, z: number, yaw: number): void {
  * brick stove with its chimney, blackened at the top. Fallen rafters, ash and the household iron inside.
  * The foundation is low enough to step over (cover for a man lying down); the stove and chimney are solid.
  */
-function burntCottage(b: Builder, x: number, z: number, yaw: number, w: number, d: number): void {
+export function burntCottage(b: Builder, x: number, z: number, yaw: number, w: number, d: number): void {
   b.footprint(x, z, w, d, yaw);
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
@@ -248,7 +248,7 @@ function burntCottage(b: Builder, x: number, z: number, yaw: number, w: number, 
 }
 
 /** Shell crater: a ring of thrown-up earth and a darker bottom. */
-function crater(b: Builder, x: number, z: number, r: number): void {
+export function crater(b: Builder, x: number, z: number, r: number): void {
   const g = b.ground(x, z);
   b.add(new CylinderGeometry(r * 0.75, r * 0.75, 0.05, 12), mat(0x3a3128), x, g + 0.03, z);
   for (let i = 0; i < 8; i++) {
@@ -259,7 +259,7 @@ function crater(b: Builder, x: number, z: number, r: number): void {
 }
 
 /** Foxhole: a horseshoe of earth thrown up toward the threat, with a cover point behind it. */
-function foxhole(b: Builder, x: number, z: number, threat: { x: number; z: number }): void {
+export function foxhole(b: Builder, x: number, z: number, threat: { x: number; z: number }): void {
   const dx = threat.x - x, dz = threat.z - z, l = Math.hypot(dx, dz) || 1;
   const nx = dx / l, nz = dz / l;
   const tx = -nz, tz = nx;
@@ -268,7 +268,7 @@ function foxhole(b: Builder, x: number, z: number, threat: { x: number; z: numbe
 }
 
 /** Pup tent from German shelter quarters (Zeltbahnen): a low ridge tent. */
-function tent(b: Builder, x: number, z: number, yaw: number): void {
+export function tent(b: Builder, x: number, z: number, yaw: number): void {
   const g = b.ground(x, z);
   const c = Math.cos(yaw), s = Math.sin(yaw);
   for (const side of [-1, 1]) {
@@ -279,7 +279,7 @@ function tent(b: Builder, x: number, z: number, yaw: number): void {
 }
 
 /** Field kitchen on two wheels (the German Gulaschkanone or the Polish kuchnia polowa). */
-function fieldKitchen(b: Builder, x: number, z: number, yaw: number, color: number): void {
+export function fieldKitchen(b: Builder, x: number, z: number, yaw: number, color: number): void {
   const g = b.ground(x, z);
   b.cylinder(x, g + 0.55, z, 0.55, 0.55, 1.0, color, 'steel', 12);
   b.cylinder(x, g + 1.55, z, 0.07, 0.07, 1.4, 0x2a2a2a, null, 6); // stovepipe
@@ -291,7 +291,7 @@ function fieldKitchen(b: Builder, x: number, z: number, yaw: number, color: numb
 }
 
 /** Wooden crosses and a few stone tombs in rows (the parish cemetery and the churchyard). */
-function graves(b: Builder, x0: number, z0: number, x1: number, z1: number, keepOut: (x: number, z: number) => boolean): void {
+export function graves(b: Builder, x0: number, z0: number, x1: number, z1: number, keepOut: (x: number, z: number) => boolean): void {
   for (let z = z0; z <= z1; z += 3.2) {
     for (let x = x0; x <= x1; x += 2.4) {
       if (b.rng.next() < 0.3 || keepOut(x, z)) continue;
@@ -309,7 +309,7 @@ function graves(b: Builder, x0: number, z0: number, x1: number, z1: number, keep
 }
 
 /** A cart barricade across the road: two tipped carts, furniture and sacks, cover on the defenders' side. */
-function cartBarricade(b: Builder, x: number, z: number, threat: { x: number; z: number }): void {
+export function cartBarricade(b: Builder, x: number, z: number, threat: { x: number; z: number }): void {
   cart(b, x - 2.2, z, Math.PI / 2 + 0.15, true, true);
   cart(b, x + 2.4, z + 0.6, Math.PI / 2 - 0.2, false, true);
   b.box(x + 0.2, b.ground(x, z) - 0.1, z - 0.2, 1.6, 1.1, 0.6, 0.1, 0x5a4632, 'wood'); // a wardrobe on its side
