@@ -34,7 +34,7 @@ import { bundleMesh, bundleModelReady } from '../entities/grenade';
 // the aimed view is barely magnified (ADS_FOV), so the receiver is a small block under the notch and the field
 // around it stays clear. The sight picture itself is unchanged.
 const EYE_RELIEF: Record<string, number> = {
-  rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085, kb_ppanc_wz35: 0.64, pzb38: 0.66,
+  rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, mors_wz39: 0.36, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085, kb_ppanc_wz35: 0.64, pzb38: 0.66,
 };
 const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.38 : spec.scoped ? 0.085 : 0.22);
 /**

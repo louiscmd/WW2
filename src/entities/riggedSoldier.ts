@@ -160,6 +160,12 @@ export class RiggedSoldier {
   private saved: { b: Bone; p: Vector3; q: Quaternion }[] = [];
   /** Set by the owner: false skips IK (distant soldiers). */
   ik = true;
+  /**
+   * Riding: world positions of the stirrups, set by the owner each frame before animate() (null on foot). The
+   * owner puts the root so the hips sit on the saddle; the legs reach down to the stirrups by IK, knees out
+   * round the horse's barrel.
+   */
+  ride: { footL: Vector3; footR: Vector3 } | null = null;
   /** What the hands are doing besides holding the weapon (third person), and how far through it (0..1). */
   private act: { kind: HandAction; t: number; bolt: boolean } = { kind: 'none', t: 0, bolt: false };
 
@@ -539,7 +545,21 @@ export class RiggedSoldier {
     }
     set('death', 0);
     this.mixer.update(0);
+    if (this.ride) this.seat(this.ride.footL, this.ride.footR);
     this.placeWeapon(aimPitch, sprint, false);
+  }
+
+  /** Astride a horse: each leg from the hip to its stirrup, the knee forward and out over the saddle flap. */
+  private seat(footL: Vector3, footR: Vector3): void {
+    const B = this.bones;
+    this.root.updateMatrixWorld(true);
+    for (const [side, foot, x] of [['L', footL, -1], ['R', footR, 1]] as const) {
+      const th = B[`thigh${side}`], sh = B[`shin${side}`], ft = B[`foot${side}`];
+      if (!th || !sh || !ft) continue;
+      const hip = th.getWorldPosition(new Vector3());
+      const pole = this.root.localToWorld(new Vector3(x * 0.55, this.root.worldToLocal(hip.clone()).y + 0.05, -0.9));
+      twoBoneIK(th, sh, ft, foot, pole);
+    }
   }
 
   /** Reloading, working the bolt or throwing a grenade: set each frame by the owner before animate(). */

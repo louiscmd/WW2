@@ -63,6 +63,7 @@ export const CATALOG: CatalogWeapon[] = [
   { id: 'rkm_wz28', name: 'rkm wz. 28 (Browning)', country: 'PL', kind: 'lmg', from: 1928, cartridge: '7.92x57 mm', inGame: true },
   { id: 'kb_ppanc_wz35', name: 'Karabin przeciwpancerny wz. 35', country: 'PL', kind: 'atRifle', from: 1938, cartridge: '7.92x107 mm', inGame: true },
   { id: 'vis_wz35', name: 'Vis wz. 35', country: 'PL', kind: 'pistol', from: 1935, cartridge: '9x19 mm', inGame: true },
+  { id: 'mors_wz39', name: 'Mors wz. 39', country: 'PL', kind: 'smg', from: 1939, cartridge: '9x19 mm', inGame: true },
   { id: 'sten_pl', name: 'Sten / Błyskawica (Home Army)', country: 'PL', kind: 'smg', from: 1943, cartridge: '9x19 mm' },
   // Germany
   { id: 'kar98k', name: 'Karabiner 98k', country: 'DE', kind: 'rifle', from: 1935, cartridge: '7.92x57 mm', inGame: true },

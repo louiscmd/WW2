@@ -122,3 +122,30 @@ the feedway; it does not follow elevation (small gap at the elevation limits). L
 worn bright and oil in the crevices, the Ur's bolt in the white, oiled stock wood with growth rings, pores and
 handled edges, Bakelite and rubber. The diffuse pass scales the colour of metallic materials by (1 - metallic),
 which made the older blued steel bake almost black; move other weapons to `pbr.py` when they are next rebuilt.
+
+## Animals: `public/models/animals/<id>.glb`, script `tools/blender/horse.py`
+
+List: `public/models/animals/index.json` (`{"ids": ["horse_pl"]}`). Build:
+`blender -b --factory-startup --python tools/blender/horse.py`; check (re-imports the glb, prints bones, clips,
+empties, triangles, and renders side / 3/4 / front / back / close-ups plus walk, trot, canter, gallop and death strips):
+`... --python tools/blender/horse.py -- check <preview_dir>`.
+
+`horse_pl`: Polish cavalry troop horse of 1939 (warmblood, 1.60 m at the withers) with the wz. 25/36 saddle, folded
+blanket, girth, breast collar, stirrups, front and rear saddlebags, greatcoat roll, carbine scabbard (right), sabre
+(left) and a snaffle bridle with reins. The body is a signed distance field (anatomical masses joined by smooth
+unions) polygonised with OpenVDB and decimated; tack is fitted to it by ray casts.
+- Frame like the soldiers: +Y up, faces -Z, metres, origin on the ground between the hooves.
+- Meshes: `horse` (materials `coat`, `mane_hair`, `hoof_horn`, `eye`) and `tack`. `coat` is the only material
+  the game tints; it carries a `COLOR_0` mask (black points on the lower legs, darker muzzle) that multiplies
+  the tint. Do not use `coat|hide|horse|body` in any other material name. LOD0 is about 20k triangles. The
+  separate `horse_pl_lod1.glb` (same rig and clips, about 5k triangles) is not loaded by the game yet.
+- Skeleton: `root`, `spine_01..03`, `neck_01`, `neck_02`, `head`, `tail_01..03`, `leg_{FL,FR,HL,HR}_{upper,lower,
+  cannon,hoof}` (left = -X).
+- Clips (in place, `root` never moves): `idle` 3.0 s, `walk` 0.933 s (1.7 m/s, 4-beat), `trot` 0.667 s (4 m/s,
+  diagonal pairs), `canter` 0.5 s (7 m/s, left lead), `gallop` 0.467 s (12 m/s, transverse, with suspension), all
+  looping; `death` 2.4 s (falls on its left side, ends still). Hooves are planted by IK during stance, so a
+  locomotion clip played at `timeScale = speed / clipSpeed` does not slide.
+- Empties (children of the `spine_02` joint, so they ride the gait): `SADDLE` (rider's hip joints, facing -Z),
+  `STIRRUP_L/R` (top of the stirrup treads), `REINS` (hands), `CAMERA_FP` (rider's eye, 2.34 m).
+- `hitBoxes` extra on the root (`horse_pl` armature node): JSON `[{zone, c, h}]`, centre and half extents in the
+  model frame, zones `body`, `neck`, `head`, `leg_FL/FR/HL/HR`.

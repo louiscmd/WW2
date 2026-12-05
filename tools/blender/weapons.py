@@ -696,6 +696,107 @@ def mp38():
 
 
 # ------------------------------------------------------------------------------------------------
+# Pistolet maszynowy Mors wz. 39: the Polish 9 x 19 mm submachine gun of Piotr Wilniewczyc and Jan Skrzypinski,
+# made at the Panstwowa Fabryka Karabinow (Warsaw). A pilot batch of 36 (some sources about 50) was finished in
+# 1939; they went to the 39th Infantry Division's HQ company, the 3rd Rifle Battalion (Rembertow, defence of
+# Warsaw) and the parachute school in Bydgoszcz, and were used in September 1939.
+# Layout (real sizes): wooden rifle-type stock with a semi-pistol grip and steel butt plate, receiver tube with the
+# cocking handle and ejection port on the right, a perforated cooling jacket round the quick-change 300 mm barrel,
+# a wooden forward pistol grip under the jacket in which the telescoping support (podporka) is stowed, the box
+# magazine inserted from below ahead of the trigger guard, two triggers (front: automatic, rear: single shots) and
+# a Mauser-type tangent rear sight (celownik ramieniowo-krzywiznowy). Overall 970 mm (-0.360 .. 0.610).
+# Assumptions, where the sources disagree or are silent:
+#  - magazine: 24 rounds (most English sources; Polish ones give 25), a straight double-column box with a slight
+#    forward curve, inserted from below;
+#  - the support is shown stowed (only its foot cap shows under the front grip); some sources call it a folding
+#    bipod, the Polish description has a telescoping leg in the front grip;
+#  - front sight: barleycorn between protective ears as on the Polish Mausers (no clear photo of a hood);
+#  - finish: rust-blued steel and oiled beech, as on the other PFK weapons of the time.
+# ------------------------------------------------------------------------------------------------
+def mors():
+    W.reset()
+    wood = []
+    metal = []
+    # Stock (x, top, bottom, width): the Mauser carbine profile with a shorter butt, the semi-pistol grip behind
+    # the triggers, and the fore-end under the receiver tube as far as the magazine housing.
+    stock = [
+        (-0.360, -0.022, -0.148, 0.040), (-0.352, -0.020, -0.148, 0.043), (-0.310, -0.018, -0.139, 0.045),
+        (-0.230, -0.020, -0.116, 0.043), (-0.155, -0.022, -0.094, 0.039), (-0.105, -0.022, -0.081, 0.033),
+        (-0.070, -0.020, -0.083, 0.031), (-0.035, -0.016, -0.090, 0.032), (-0.010, -0.012, -0.086, 0.034),
+        (0.010, -0.008, -0.064, 0.037), (0.035, -0.006, -0.060, 0.039), (0.150, -0.006, -0.058, 0.040),
+        (0.180, -0.006, -0.046, 0.038), (0.192, -0.006, -0.040, 0.036),
+    ]
+    s = W.loft('stock', stock, ring=28, power=2.7)
+    W.add_mods(s, subsurf=1)
+    wood.append(s)
+    metal.append(W.loft('buttplate', [(-0.365, -0.021, -0.149, 0.041), (-0.358, -0.021, -0.149, 0.0435)], ring=28, power=2.7))
+    metal.append(W.torus_arc('swivel_rear', 0.0110, 0.0018, math.radians(180), math.radians(360), (-0.200, 0, -0.121), segs=14, tube=6))
+    # Receiver tube (bolt and recoil spring inside), knurled rear cap, the right-hand cocking slot and the
+    # ejection port
+    metal.append(W.lathe('receiver', [(-0.030, 0), (-0.030, 0.0165), (-0.024, 0.0180), (0.296, 0.0180), (0.300, 0.0170), (0.302, 0)], segs=36))
+    metal.append(W.lathe('rear_cap', [(-0.046, 0), (-0.046, 0.0150), (-0.042, 0.0172), (-0.030, 0.0172), (-0.030, 0)], segs=36))
+    for k in range(12):
+        a = math.radians(k * 30)
+        metal.append(W.box(f'knurl{k}', (0.012, 0.0018, 0.0012), (-0.037, 0.0176 * math.cos(a), 0.0176 * math.sin(a)), bevel=0.0002, rot=(a - math.pi / 2, 0, 0)))
+    metal.append(W.box('cocking_slot', (0.150, 0.0030, 0.0055), (0.125, -0.0172, 0.003), bevel=0.0004))
+    metal.append(W.box('ejection_port', (0.034, 0.0030, 0.0120), (0.272, -0.0172, 0.004), bevel=0.0006))
+    # Barrel inside the perforated cooling jacket, the jacket's front cap, the muzzle with its thread collar
+    metal.append(W.lathe('barrel', [(0.300, 0), (0.300, 0.0120), (0.330, 0.0110), (0.600, 0.0100), (0.610, 0.0095), (0.610, 0)], segs=24))
+    metal.append(W.cyl('bore', 0.0045, 0.003, (0.6105, 0, 0), segs=14))
+    jacket = W.lathe('jacket', [(0.300, 0.0172), (0.300, 0.0200), (0.306, 0.0205), (0.582, 0.0205), (0.588, 0.0195), (0.588, 0.0172), (0.300, 0.0172)], segs=32, closed=False)
+    holes = [(0.372 + i * 0.024, a + (22.5 if i % 2 else 0)) for i in range(8) for a in (0, 45, 90, 135, 180, 225, 270, 315)]
+    perforate(jacket, holes, r=0.0042, stretch_x=1.5)
+    metal.append(jacket)
+    metal.append(W.lathe('jacket_cap', [(0.584, 0.0100), (0.584, 0.0198), (0.592, 0.0190), (0.596, 0.0120), (0.596, 0.0100)], segs=28, closed=False))
+    metal.append(W.cyl('jacket_pin', 0.0030, 0.046, (0.312, 0, -0.006), axis='Y', segs=12))  # quick-change barrel pin
+    # Forward pistol grip on a clamp under the rear of the jacket; the foot cap of the telescoping support at its base
+    metal.append(W.cyl('grip_clamp', 0.0228, 0.032, (0.338, 0, 0), segs=28, bevel=0.0008))
+    metal.append(W.box('grip_lug', (0.034, 0.024, 0.016), (0.338, 0, -0.026), bevel=0.0025))
+    wood.append(W.loft_path('front_grip', [(0.340, -0.030, 0.034, 0.028), (0.338, -0.050, 0.037, 0.031), (0.334, -0.085, 0.037, 0.031), (0.331, -0.112, 0.035, 0.029), (0.330, -0.120, 0.032, 0.027)], ring=20, power=2.7))
+    metal.append(W.cyl('support_cap', 0.0140, 0.010, (0.330, 0, -0.124), axis='Z', segs=20, bevel=0.0012))
+    metal.append(W.torus_arc('swivel_front', 0.0100, 0.0018, math.radians(180), math.radians(360), (0.338, 0.024, -0.012), rot=(math.radians(90), 0, 0), segs=14, tube=6))
+    # Trigger guard and the two triggers (front: automatic fire, rear: single shots)
+    metal.append(W.torus_arc('trigger_guard', 0.028, 0.0028, math.radians(185), math.radians(355), (0.040, 0, -0.058), segs=22, tube=8))
+    metal.append(W.box('guard_plate', (0.066, 0.018, 0.004), (0.040, 0, -0.058), bevel=0.0010))
+    metal.append(W.box('trigger_auto', (0.005, 0.004, 0.022), (0.048, 0, -0.071), bevel=0.0012, rot=(0, math.radians(-15), 0)))
+    metal.append(W.box('trigger_semi', (0.005, 0.004, 0.020), (0.030, 0, -0.070), bevel=0.0012, rot=(0, math.radians(-18), 0)))
+    # Magazine housing ahead of the stock, magazine catch
+    metal.append(W.box('mag_well', (0.042, 0.032, 0.046), (0.215, 0, -0.028), bevel=0.0020))
+    metal.append(W.box('mag_catch', (0.010, 0.012, 0.012), (0.190, 0, -0.050), bevel=0.0012))
+    # The magazine (its own node, `magazine`): 24-round double-column box, a slight forward curve, floor plate
+    mag = [W.loft_path('mag_body', [(0.215, -0.044, 0.034, 0.024), (0.216, -0.100, 0.034, 0.024), (0.220, -0.160, 0.034, 0.024), (0.226, -0.212, 0.034, 0.024)], ring=20, power=6.0)]
+    mag.append(W.box('mag_floor', (0.040, 0.028, 0.006), (0.226, 0, -0.214), bevel=0.0015, rot=(0, math.radians(-6), 0)))
+    for k in range(2):
+        mag.append(W.box(f'mag_rib{k}', (0.004, 0.0250, 0.120), (0.204 + k * 0.024, 0, -0.130), bevel=0.0005, rot=(0, math.radians(-3), 0)))
+    # Cocking handle (the moving `bolt` node): stem and knob out of the slot on the right, bolt forward
+    bolt = [W.rod('cocking_stem', (0.180, -0.012, 0.003), (0.180, -0.030, 0.003), 0.0035, segs=10),
+            W.cyl('cocking_knob', 0.0075, 0.010, (0.180, -0.035, 0.003), axis='Y', segs=24, bevel=0.0018)]
+    # Finishes (PBR): rust-blued steel, oiled beech stock and grip, a separate blued magazine
+    wood_mat = P.gun_wood('wood', light=(0.32, 0.155, 0.060), dark=(0.095, 0.040, 0.014), finish=0.64)
+    steel = P.blued_steel('steel', blue=(0.046, 0.050, 0.062), wear=1.0)
+    mag_steel = P.blued_steel('mag_steel', blue=(0.044, 0.047, 0.056), wear=1.2, rough=0.6)
+    # Sights, line 40 mm above the bore (22 mm over the receiver tube, so that from the cheek the tube stays under
+    # the notch instead of filling the view; the exact height is not documented). Rear: the tangent leaf
+    # (graduated to 500 m, assumed; the Polish description calls it the carbine pattern with its own scale) on
+    # the front of the receiver, ahead of the magazine. Front: barleycorn between ears on a saddle at the front
+    # of the jacket.
+    ZS = 0.0400
+    xr = 0.232
+    sights = tangent_rear(xr, ZS, 0.0180)
+    # The tall sight line puts the leaf high over the tube: a solid base block fills the space between the cheeks.
+    sights.append(prism('rs_base', [(-0.0076, 0.0150), (0.0076, 0.0150), (0.0076, ZS - 0.0090), (-0.0076, ZS - 0.0090)], xr + 0.004, xr + 0.066, 'X', bevel=0.0006))
+    xfs = 0.574
+    sights += mauser_front(xfs, ZS, 0.0205, 'ears')
+    points = {
+        'grip': (-0.002, 0, -0.050), 'support': (0.336, 0, -0.068), 'muzzle': (0.611, 0, 0),
+        'sight_rear': (xr + 0.0013, 0, ZS), 'sight_front': (xfs, 0, ZS), 'ejection': (0.272, -0.019, 0.004),
+        'mag': (0.218, 0, -0.130),
+    }
+    finish('mors_wz39', wood, metal, ('bolt', bolt, steel), points, wood_mat, steel, baker=P.bake,
+           extra=[('sights', sights, P.blued_steel('sight_steel', blue=(0.060, 0.063, 0.072), wear=1.4, rough=0.5)), ('magazine', mag, mag_steel)])
+
+
+# ------------------------------------------------------------------------------------------------
 # Vis wz. 35 pistol
 # ------------------------------------------------------------------------------------------------
 def vis():
@@ -1084,7 +1185,7 @@ BUILD = {
     'kar98k': lambda: mauser('kar98k'), 'kbk_wz29': lambda: mauser('kbk_wz29', polish=True), 'mp38': mp38, 'vis_wz35': vis,
     'gew98': lambda: mauser('gew98', long=True), 'kb_wz98a': lambda: mauser('kb_wz98a', polish=True, long=True),
     'kar98k_zf': lambda: mauser('kar98k_zf', scoped=True), 'kbk_wz29_scoped': lambda: mauser('kbk_wz29_scoped', polish=True, scoped=True),
-    'mg34': mg34, 'rkm_wz28': bar28, 'p08': p08,
+    'mg34': mg34, 'rkm_wz28': bar28, 'p08': p08, 'mors_wz39': mors,
 }
 
 if __name__ == '__main__':

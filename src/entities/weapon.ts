@@ -61,8 +61,12 @@ export class WeaponState {
   fire(): boolean {
     if (!this.canFire()) return false;
     this.ammo--;
-    this.cooldown = fireInterval(this.spec);
-    this.cycleTotal = this.cooldown;
+    const iv = fireInterval(this.spec);
+    // Held trigger: carry the part of the frame already past the last cycle so the cyclic rate holds
+    // whatever the frame rate (a fresh pull starts clean).
+    const carry = this.cooldown < 0 && this.sinceShot < iv * 1.5 ? Math.max(this.cooldown, -iv * 0.5) : 0;
+    this.cooldown = iv + carry;
+    this.cycleTotal = iv;
     this.sinceShot = 0;
     return true;
   }
@@ -77,7 +81,7 @@ export class WeaponState {
   }
 
   update(dt: number): void {
-    this.cooldown = Math.max(0, this.cooldown - dt);
+    this.cooldown = Math.max(-0.25, this.cooldown - dt);
     this.sinceShot += dt;
     if (this.reloadTimer > 0) {
       this.reloadTimer -= dt;

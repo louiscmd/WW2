@@ -239,7 +239,7 @@ export class TankAI {
     let best: Combatant | null = null;
     let bestScore = Infinity;
     for (const c of ctx.combatants()) {
-      if (!c.alive || c.faction === me.faction || c.kind === 'aircraft') continue;
+      if (!c.alive || c.faction === me.faction || c.kind === 'aircraft' || c.kind === 'horse') continue;
       const d = c.center.distanceTo(eye);
       if (d > (c.kind === 'tank' ? 1100 : 450)) continue;
       if (!ctx.world.col.lineOfSight(eye, c.center)) continue;

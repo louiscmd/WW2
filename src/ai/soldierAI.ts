@@ -60,6 +60,7 @@ const RESUPPLY_RANGE = 40;
  * whole belts high over the heads of the men who are the real enemy).
  */
 export function isThreat(c: Combatant): boolean {
+  if (c.kind === 'horse') return false; // the rider is the threat (he is a combatant himself); a horse is no target
   if (c.kind !== 'vehicle') return true;
   const seats = (c as { seats?: readonly unknown[] }).seats;
   return !seats || seats.some((o) => o !== null && o !== false);

@@ -51,6 +51,8 @@ import { ScenarioDef, SpawnDef } from './scenarios';
 import { barrage, EventDirector, eventsFor, raid, withAirSupport } from './events';
 import { Builder } from '../world/builder';
 import { buildingAsset, buildingIds } from '../world/models';
+import { Cavalry } from './cavalry';
+import type { Horse } from '../entities/horse';
 
 /** Dev check of the authored building kit: `?kit=1` in the page URL (docs/ASSET_PIPELINE.md). */
 /** Dev check of the emplaced machine guns: `?hmg=1` places one of each near the first spawn. */
@@ -131,6 +133,8 @@ export class Battle implements BattleContext {
   aircraft: Aircraft[] = [];
   vehicles: WheeledVehicle[] = [];
   readonly convoyAI = new Map<WheeledVehicle, ConvoyAI>();
+  /** Polish riding horses at the spawns, their AI riders (cavalry.ts). */
+  readonly cavalry: Cavalry;
   readonly soldierAI = new Map<Soldier, SoldierAI>();
   readonly squads: Squad[] = [];
   private squadCount: Record<number, number> = { [Faction.Poland]: 0, [Faction.Germany]: 0 };
@@ -249,12 +253,15 @@ export class Battle implements BattleContext {
     if (scenario.mode === 'tank') this.mission.addDestroy('armour', 'Knock out 4 enemy tanks', scenario.attacker, 4);
     for (const p of scenario.protect ?? []) this.mission.addProtect(p.id, p.label, p.side, p.maxLosses);
     this.setupSpawns();
+    this.cavalry = new Cavalry(this);
+    this.cavalry.init();
     this.net = room ? new NetSync(this, room) : null;
     // Online clients get soldiers, vehicles and events from the host.
     if (!this.netClient) {
       this.populate();
       this.populateVehicles();
       this.stockBikes();
+      this.cavalry.stock();
     }
     this.events = new EventDirector(this.netClient ? [] : withAirSupport(this, [...(scenario.baseEvents === false ? [] : eventsFor(this)), ...(scenario.extraEvents ?? [])]));
     const up = new Vector3(0, 0.4, 0);
@@ -271,6 +278,7 @@ export class Battle implements BattleContext {
     for (const a of this.aircraft) yield a;
     for (const g of this.aaGuns) yield g;
     for (const v of this.vehicles) yield v;
+    for (const h of this.cavalry.horses) if (h.alive) yield h;
   }
 
   fire(p: ProjectileSpawn): void {
@@ -582,7 +590,7 @@ export class Battle implements BattleContext {
     const me = this.playerSoldier?.alive && !this.playerSoldier.inVehicle ? this.playerSoldier.eye() : this.playerTank?.alive ? this.playerTank.center.clone().setY(this.playerTank.center.y + 1.5) : null;
     if (me) {
       for (const c of this.combatants()) {
-        if (!c.alive || c.faction === f || c.kind === 'aircraft' || set.has(c)) continue;
+        if (!c.alive || c.faction === f || c.kind === 'aircraft' || c.kind === 'horse' || set.has(c)) continue;
         const d = c.center.distanceTo(me);
         if (d < 400 && this.world.col.lineOfSight(me, c.center)) set.set(c, { pos: c.center.clone(), age: 0 });
       }
@@ -1546,13 +1554,14 @@ export class Battle implements BattleContext {
     if (this.bikeCheckT <= 0 && !this.netClient) {
       this.bikeCheckT = 10;
       this.stockBikes();
+      this.cavalry.stock();
     }
     this.hitMarker = Math.max(0, this.hitMarker - dt);
     const sc = this.scenario;
 
     // AI
     this.updateSquads(dt);
-    for (const [s, ai] of this.soldierAI) if (s.alive && !this.crews.busy(s)) ai.update(dt, this);
+    for (const [s, ai] of this.soldierAI) if (s.alive && !s.mount && !this.crews.busy(s) && !this.cavalry.busy(s)) ai.update(dt, this);
     // crews of the emplaced weapons (their men are left alone by the infantry AI meanwhile)
     if (this.playerGun && (this.playerGun.gunner !== this.playerSoldier || !this.playerSoldier?.alive)) this.playerGun = null;
     this.crews.update(dt, this, (s) => this.soldierAI.has(s));
@@ -1564,7 +1573,8 @@ export class Battle implements BattleContext {
     // Other players and (on clients) the host's soldiers and vehicles
     this.net?.update(dt);
 
-    // Entities
+    // Entities (the horses first: their riders sit where the horse is this frame)
+    this.cavalry.update(dt);
     for (const s of this.soldiers) s.update(dt, this);
     this.separateSoldiers();
     for (const t of this.tanks) t.update(dt, this);
@@ -1753,7 +1763,7 @@ export class Battle implements BattleContext {
   }
 
   private separateSoldiers(): void {
-    const list = this.soldiers.filter((s) => s.alive && !s.inVehicle);
+    const list = this.soldiers.filter((s) => s.alive && !s.inVehicle && !s.mount);
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
       for (let j = i + 1; j < list.length; j++) {
@@ -1935,6 +1945,7 @@ export class Battle implements BattleContext {
     if (i < 0) return;
     gunOf(s)?.unman(s);
     this.crews.forget(s);
+    this.cavalry.forget(s);
     this.world.scene.remove(s.model.root);
     this.soldiers.splice(i, 1);
     this.bodies.remove(s);
@@ -1973,6 +1984,26 @@ export class Battle implements BattleContext {
     if (i < 0) return;
     this.world.scene.remove(t.model);
     this.tanks.splice(i, 1);
+  }
+
+  /** The player gets up on a horse. Online, a horse simulated elsewhere becomes ours to simulate (netSync settles
+   *  a clash: a ridden horse stays with its rider's machine). */
+  mountHorse(h: Horse): boolean {
+    const s = this.playerSoldier;
+    if (!s || !s.alive || s.inVehicle || this.playerGun || !h.alive || h.rider) return false;
+    if (h.remote) {
+      h.remote = false;
+      h.drive.speed = 0;
+    }
+    return h.mount(s);
+  }
+
+  /** The player gets down from his horse (false if there is no room beside it). */
+  dismountHorse(): boolean {
+    const h = this.playerSoldier?.mount;
+    if (!h) return false;
+    h.drive.speed = Math.min(h.drive.speed, 0.5);
+    return h.dismount(this);
   }
 
   /** Puts the player back on foot beside his vehicle (also when a shared vehicle disappears). */

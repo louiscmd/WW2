@@ -20,6 +20,8 @@ import type { Tank } from '../entities/tank';
 import { Faction, findMunition, zeroElevation } from '../sim/ballistics';
 import { sightFor, SightSpec, sightVerticalFov } from '../ui/gunsight';
 import type { EmplacedGun } from '../entities/emplacedGun';
+import type { Horse } from '../entities/horse';
+import { canFireMounted, gaitForSpeed, shiftGait } from '../sim/horses';
 
 /** Driver's eye: side (fraction of hull width, + right), metres back from the nose, metres below the hull roof.
  *  Pz.Kpfw. I-III drove from the front left; the Vickers E and the 7TP from the front right; the TKS driver sat
@@ -58,6 +60,8 @@ export class PlayerController {
   private kick = 0;
   sightZoom = false;
   interactHint = '';
+  /** In the saddle: gait, stamina and the riding keys (HUD). */
+  rideHint = '';
   /** The F option currently looked at, and the heal/repair (H) option. */
   interaction: InteractOption | null = null;
   healOption: InteractOption | null = null;
@@ -125,6 +129,7 @@ export class PlayerController {
 
   update(dt: number, b: Battle, input: Input): void {
     this.interactHint = '';
+    this.rideHint = '';
     this.interaction = null;
     this.healOption = null;
     this.binocularView = false;
@@ -148,6 +153,10 @@ export class PlayerController {
 
   // -------------------------------------------------------------------------------------------
   private soldier(dt: number, b: Battle, input: Input, s: Soldier): void {
+    if (s.alive && s.mount) {
+      this.riding(dt, b, input, s, s.mount);
+      return;
+    }
     const sens = settings.sensitivity * 0.01 * (this.binocularView ? 0.25 : 1);
     if (s.alive) {
       s.yaw -= input.mouseDX * sens;
@@ -248,6 +257,86 @@ export class PlayerController {
     this.camera.updateProjectionMatrix();
   }
 
+  /**
+   * In the saddle. W / S change the gait (halt, walk, trot, canter, gallop), A / D turn the horse (no strafing: the
+   * radius grows with speed), Shift gallops while held (on the horse's stamina). The mouse looks round freely; the
+   * rider fires a pistol, sub-machine gun or carbine from the saddle with much less accuracy (MOUNTED_SPREAD), not a
+   * machine gun, anti-tank rifle or scoped rifle. F gets down once the horse is nearly stopped.
+   */
+  private riding(dt: number, b: Battle, input: Input, s: Soldier, h: Horse): void {
+    const sens = settings.sensitivity * 0.01 * (this.binocularView ? 0.25 : 1);
+    s.yaw -= input.mouseDX * sens;
+    s.pitch = clamp(s.pitch - input.mouseDY * sens * (settings.invertY ? -1 : 1), -80 * DEG, 70 * DEG);
+    this.viewmodel.addSway(input.mouseDX, input.mouseDY);
+    const w = s.weapon;
+    if (w.sinceShot < this.lastSinceShot) {
+      const r = w.spec.recoilPitchDeg * DEG * (s.aiming ? 0.9 : 1.1);
+      s.pitch += r * 0.55;
+      s.yaw += (Math.random() - 0.5) * w.spec.recoilYawDeg * DEG * 1.5;
+      this.kick = r * 0.6;
+    }
+    this.lastSinceShot = w.sinceShot;
+    this.kick = Math.max(0, this.kick - dt * 6 * Math.max(this.kick, 0.02) * 20);
+    if (s.stance !== 'stand') s.setStance('stand');
+    // the horse
+    if (input.wasPressed(key('forward'))) h.input.gait = shiftGait(h.input.gait, 1);
+    if (input.wasPressed(key('back'))) h.input.gait = shiftGait(h.input.gait, -1);
+    h.input.turn = input.axis(key('left'), key('right'));
+    h.input.gallop = input.isDown(key('sprint')) || input.isDown('ShiftRight');
+    // weapons and kit
+    for (let n = 1; n <= 6; n++) if (input.wasPressed(key(`slot${n}` as Action))) s.selectSlot(n);
+    if (input.wheel !== 0) {
+      const have = [1, 2, 3, 4, 5, 6].filter((n) => this.slotHas(s, n));
+      const i = have.indexOf(s.slot);
+      s.selectSlot(have[(i + (input.wheel > 0 ? 1 : have.length - 1)) % have.length]);
+    }
+    const canFire = s.weaponInHand && canFireMounted(w.spec.category, w.spec.scoped);
+    s.aiming = input.isDown('Mouse2') && s.busy <= 0 && (canFire || s.slot === 6);
+    this.binocularView = s.aiming && s.slot === 6;
+    if (canFire) s.trigger(input.isDown('Mouse0'), b);
+    else {
+      s.trigger(false, b);
+      if (s.weaponInHand && input.wasPressed('Mouse0')) this.note(b, 'Cannot fire that from the saddle');
+      else if (input.wasPressed('Mouse0')) this.useItem(b, s, input);
+    }
+    if (input.wasPressed(key('grenade'))) this.throwFromSlot(b, s, 0.8);
+    if (input.wasPressed(key('reload'))) s.reload();
+    if (input.wasPressed(key('bandage')) && !s.startBandage()) this.note(b, s.bandages === 0 ? 'No bandages left' : s.injury.bleedPerSecond <= 0 ? 'Not bleeding' : '');
+    if (input.wasPressed(key('thirdPerson'))) this.thirdPerson = !this.thirdPerson;
+    if (input.wasPressed(key('map'))) this.request = { kind: 'map' };
+    const slow = h.drive.speed < 2.5;
+    if (input.wasPressed(key('interact'))) {
+      if (!slow) this.note(b, 'Slow down to get off');
+      else if (!b.dismountHorse()) this.note(b, 'No room to get down here');
+    }
+    // HUD
+    const g = gaitForSpeed(h.gait, h.drive.speed, h.drive.speed < 0.2 ? 'idle' : 'walk');
+    const gaitName = g === 'idle' ? 'HALT' : g.toUpperCase();
+    const st = Math.round(h.drive.stamina * 100);
+    this.rideHint = `${gaitName} ${Math.round(h.drive.speed * 3.6)} km/h · STAMINA ${st}%${h.drive.blown ? ' (BLOWN)' : ''}${h.drive.lame ? ' · LAME' : ''}`
+      + ` · ${keyName('forward')}/${keyName('back')} gait · ${keyName('left')}/${keyName('right')} turn · ${keyName('sprint')} gallop`;
+    if (slow) this.interactHint = `[${keyName('interact')}] Dismount`;
+    // Camera: the rider's eye, or behind and above the horse
+    if (this.thirdPerson) {
+      const eye = s.eye();
+      const back = s.lookDir().multiplyScalar(-4.2);
+      const right = new Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw)).multiplyScalar(0.7);
+      this.camera.position.copy(eye).add(back).add(right).setY(eye.y + 0.6 - back.y * 0.4);
+      s.model.root.visible = true;
+    } else {
+      this.camera.position.copy(s.eye());
+      s.model.root.visible = false;
+    }
+    // (the eye is the model's CAMERA_FP: it rises and falls with the horse's own stride, no extra bob)
+    this.camera.quaternion.setFromEuler(new Euler(s.pitch + this.kick, s.yaw, 0, 'YXZ'));
+    const baseFov = settings.fov;
+    let targetFov = g === 'gallop' ? baseFov + 4 : baseFov;
+    if (this.binocularView) targetFov = 9;
+    else if (s.aiming) targetFov = w.spec.scoped ? 15 : Math.min(baseFov, w.spec.aimFov + 10);
+    this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 12));
+    this.camera.updateProjectionMatrix();
+  }
+
   /** Short message above the inventory bar ("No grenades"). */
   private note(b: Battle, text: string): void {
     if (!text) return;
@@ -297,7 +386,7 @@ export class PlayerController {
     let best: Combatant | null = null;
     let bestT = wall ? wall.distance : 1500;
     for (const c of b.combatants()) {
-      if (!c.alive || c.faction === s.faction) continue;
+      if (!c.alive || c.faction === s.faction || c.kind === 'horse') continue;
       // Generous cone: anything within ~0.6 degrees of the view centre.
       const to = c.center.clone().sub(origin);
       const t = to.dot(dir);
@@ -432,6 +521,19 @@ export class PlayerController {
           },
         });
       }
+    }
+    // Polish cavalry horses: get up into the saddle (Polish soldiers only; the Germans had no riding horses here).
+    for (const h of b.cavalry.horses) {
+      if (!h.alive || h.rider || Math.abs(h.pos.x - s.pos.x) > 4 || Math.abs(h.pos.z - s.pos.z) > 4) continue;
+      const ours = h.faction === s.faction;
+      const moving = h.drive.speed > 1;
+      opts.push({
+        label: 'MOUNT HORSE', pos: h.center, range: 2.4, priority: 0.9,
+        enabled: ours && !moving && s.busy <= 0, reason: !ours ? 'Polish cavalry horse' : moving ? 'Horse moving' : 'Busy',
+        run: () => {
+          if (b.mountHorse(h)) safeSound(() => audio.click());
+        },
+      });
     }
     // Heavy machine guns: walk up and man one (an AI gunner of your side makes room and feeds the belts).
     for (const g of b.emplaced) {

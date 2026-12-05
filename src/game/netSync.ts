@@ -31,6 +31,8 @@ import { findWheeled } from '../sim/vehicles';
 import { Soldier } from '../entities/soldier';
 import { Tank } from '../entities/tank';
 import { WheeledVehicle } from '../entities/vehicle';
+import { Horse } from '../entities/horse';
+import { GAITS } from '../sim/horses';
 import { WeaponState } from '../entities/weapon';
 import { TankAI } from '../ai/vehicleAI';
 import { EmplacedGun, gunOf } from '../entities/emplacedGun';
@@ -64,9 +66,16 @@ type Beacon = [string, number, number, number, number, number, FriendKind, strin
  * at the gun and its lay, and keep their own men and player off it.
  */
 type EmState = [number, string, string, number, number, number];
+/**
+ * A horse this machine simulates: [nid, x, y, z, yaw, pitch, speed, gait index (GAITS), alive, rider's network id ('' none),
+ * coat]. Whoever rides a horse simulates it: a player who mounts someone else's horse takes it over (Battle.mountHorse),
+ * and the machine that had it follows his state from then on. Two claims at once: a ridden horse beats an empty one, and
+ * otherwise the lower room id keeps it.
+ */
+type HorseState = [string, number, number, number, number, number, number, number, number, string, number];
 /** `ln`: this machine's tanks lent to other players, [tank network id, borrower's room id]. */
-interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[] }
-interface Me { pl: PlayerState | null; veh: VehState[]; tk?: TankState[]; ev: Events; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[] }
+interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[]; hs?: HorseState[] }
+interface Me { pl: PlayerState | null; veh: VehState[]; tk?: TankState[]; ev: Events; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[]; hs?: HorseState[] }
 
 export type FriendKind = 'foot' | 'car' | 'tank' | 'air';
 /** A real player elsewhere in the room, as the HUD and the tactical map show him. */
@@ -115,6 +124,9 @@ export class NetSync {
   private readonly soldiers = new Map<string, Puppet<Soldier>>();
   private readonly vehicles = new Map<string, Puppet<WheeledVehicle>>();
   private readonly tanks = new Map<string, Puppet<Tank>>();
+  /** Horses simulated elsewhere: where to move them, and whose state they follow. */
+  private readonly horseTgt = new Map<Horse, Target>();
+  private readonly horseSrc = new Map<Horse, string>();
   private readonly lives = new Map<string, number>();
   private readonly corpses: { s: Soldier; at: number }[] = [];
   private readonly nids = new WeakMap<object, string>();
@@ -165,6 +177,7 @@ export class NetSync {
     if (c.kind === 'soldier') id = (c as Soldier).isPlayer ? `p:${me}` : `s:${me}:${c.id}`;
     else if (c.kind === 'vehicle') id = `v:${me}:${c.id}`;
     else if (c.kind === 'tank') id = `t:${me}:${c.id}`;
+    else if (c.kind === 'horse') id = `h:${me}:${c.id}`;
     else id = `x:${me}:${c.id}`;
     this.nids.set(c, id);
     return id;
@@ -252,8 +265,9 @@ export class NetSync {
     }
     const ln = [...this.lent];
     const em = this.ownEmplaced();
-    if (this.host) this.room.send('snap', { ...this.snapshot(), ln, em });
-    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), tk: this.ownTanks(), ev: this.ev, fb: this.beacon(), ln, em } satisfies Me);
+    const hs = this.ownHorses();
+    if (this.host) this.room.send('snap', { ...this.snapshot(), ln, em, hs });
+    else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), tk: this.ownTanks(), ev: this.ev, fb: this.beacon(), ln, em, hs } satisfies Me);
     this.ev = { shots: [], nades: [], booms: [], say: [], kf: [], rel: [] };
     // forget players who left
     const t = performance.now();
@@ -571,6 +585,88 @@ export class NetSync {
     g.unmanAll();
   }
 
+  // ------------------------------------------------------------------------------------------
+  // Horses
+  // ------------------------------------------------------------------------------------------
+  private ownHorses(): HorseState[] {
+    const out: HorseState[] = [];
+    for (const h of this.b.cavalry.horses) {
+      if (h.remote) continue;
+      out.push([this.nidOf(h), round(h.pos.x), round(h.pos.y), round(h.pos.z), round(h.yaw, 1000), round(h.pitch, 1000), round(h.drive.speed),
+        GAITS.indexOf(h.gait), h.alive ? 1 : 0, h.rider ? this.nidOf(h.rider) : '', h.coat]);
+    }
+    return out;
+  }
+
+  private horseByNid(nid: string): Horse | null {
+    for (const h of this.b.cavalry.horses) if (this.nids.get(h) === nid || (!this.nids.has(h) && this.nidOf(h) === nid)) return h;
+    return null;
+  }
+
+  private applyHorses(from: string, list: HorseState[] | undefined): void {
+    const b = this.b;
+    // the sender lists every horse it simulates: one of its horses missing from the list was cleared away there
+    if (list) {
+      const listed = new Set(list.map((st) => st[0]));
+      for (const [h, src] of [...this.horseSrc]) {
+        if (src !== from || !h.remote || listed.has(this.nids.get(h) ?? this.nidOf(h))) continue;
+        this.horseSrc.delete(h);
+        this.horseTgt.delete(h);
+        b.cavalry.remove(h);
+      }
+    }
+    for (const st of list ?? []) {
+      const [nid, x, y, z, yaw, pitch, speed, gait, alive, riderNid, coat] = st;
+      let h = this.horseByNid(nid);
+      if (!h) {
+        h = new Horse(undefined, Faction.Poland, coat);
+        h.remote = true;
+        h.place(x, z, yaw, b);
+        if (!alive) h.killRemote();
+        b.cavalry.adopt(h);
+        this.nids.set(h, nid);
+      }
+      if (!h.remote) {
+        // we simulate it too: settle who keeps it
+        const mine = h.rider;
+        const theirs = riderNid !== '';
+        let yieldIt: boolean;
+        if (mine && mine === b.playerSoldier) yieldIt = theirs && from < this.room.me;
+        else if (mine) yieldIt = theirs;
+        else yieldIt = theirs || from < this.room.me;
+        if (!yieldIt) continue;
+        if (mine) {
+          if (mine === b.playerSoldier) b.dismountHorse();
+          if (h.rider === mine) {
+            h.rider = null;
+            mine.mount = null;
+          }
+        }
+        h.remote = true;
+      }
+      this.horseSrc.set(h, from);
+      const prev = this.horseTgt.get(h);
+      if (!prev) h.pos.set(x, y, z);
+      this.horseTgt.set(h, { x, y, z, yaw, pitch, vx: -Math.sin(yaw) * speed, vz: -Math.cos(yaw) * speed, t: this.now });
+      h.drive.speed = speed;
+      h.input.gait = GAITS[gait] ?? 'idle';
+      h.input.gallop = false;
+      if (!alive && h.alive) h.killRemote();
+      // the rider: one of the other machine's soldiers (a puppet here)
+      const e = riderNid ? this.entity(riderNid) : null;
+      const rider = e && e.kind === 'soldier' && (e as Soldier).remote ? (e as Soldier) : null;
+      if (h.rider !== rider) {
+        if (h.rider && h.rider.mount === h) h.rider.mount = null;
+        h.rider = null;
+        if (rider && h.alive) {
+          if (rider.mount && rider.mount !== h) rider.mount.rider = null;
+          rider.mount = h;
+          h.rider = rider;
+        }
+      }
+    }
+  }
+
   private ownVehicles(): VehState[] {
     return this.b.vehicles.filter((v) => this.owns(v)).map((v) => this.vehState(v));
   }
@@ -613,6 +709,7 @@ export class NetSync {
       this.applyVehicles(m.from, s.veh);
       this.applyTanks(m.from, s.tk);
       this.applyEmplaced(m.from, s.em);
+      this.applyHorses(m.from, s.hs);
       this.applyEvents(s.ev, m.from);
       this.scores = s.sc ?? {};
       this.applyBeacon(m.from, s.fb);
@@ -625,6 +722,7 @@ export class NetSync {
       this.applyVehicles(m.from, d.veh);
       if (d.tk) this.applyTanks(m.from, d.tk);
       this.applyEmplaced(m.from, d.em);
+      this.applyHorses(m.from, d.hs);
       this.applyEvents(d.ev, m.from);
       if (this.host && d.ev.died && d.pl) {
         const victim = this.soldiers.get(`p:${d.pl.id}`)?.e;
@@ -892,7 +990,7 @@ export class NetSync {
     const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
     for (const p of this.soldiers.values()) {
       const s = p.e, t = p.tgt;
-      if (!s.alive || s.inVehicle) continue;
+      if (!s.alive || s.inVehicle || s.mount) continue; // a rider sits where his horse is
       const age = Math.min(0.25, this.now - t.t);
       const px = t.x + t.vx * age, pz = t.z + t.vz * age;
       s.pos.x += (px - s.pos.x) * k;
@@ -927,6 +1025,17 @@ export class NetSync {
       if (t.ty !== undefined) v.turretYaw += wrap(t.ty - v.turretYaw) * k;
       if (t.gp !== undefined) v.gunPitch += (t.gp - v.gunPitch) * k;
     }
+    for (const [h, t] of this.horseTgt) {
+      if (!h.remote || !h.alive) continue;
+      const age = Math.min(0.25, this.now - t.t);
+      const px = t.x + t.vx * age, pz = t.z + t.vz * age;
+      if (Math.hypot(px - h.pos.x, pz - h.pos.z) > 15) h.pos.set(px, t.y, pz);
+      h.pos.x += (px - h.pos.x) * k;
+      h.pos.z += (pz - h.pos.z) * k;
+      h.pos.y += (t.y - h.pos.y) * k;
+      h.yaw += wrap(t.yaw - h.yaw) * k;
+      h.pitch += (t.pitch - h.pitch) * k;
+    }
     // after the puppets have moved: the nameplates sit on them
     for (const f of this.friendTracks.values()) this.placeFriend(f, k);
   }
@@ -958,6 +1067,24 @@ export class NetSync {
       if (this.b.playerVehicle === vp.e) this.b.leaveVehicle();
       this.b.removeVehicle(vp.e);
       this.vehicles.delete(vid);
+    }
+    // horses he simulated: the host looks after them again (his riders' puppets are gone with him)
+    for (const [h, src] of [...this.horseSrc]) {
+      if (src !== id) continue;
+      this.horseSrc.delete(h);
+      // a horse we took over (mounted) is ours already: leave it and its rider alone
+      if (!h.remote) {
+        this.horseTgt.delete(h);
+        continue;
+      }
+      if (!this.host) continue;
+      this.horseTgt.delete(h);
+      if (h.rider) {
+        h.rider.mount = null;
+        h.rider = null;
+      }
+      h.remote = false;
+      h.drive.speed = 0;
     }
     // our tanks he had borrowed come home
     for (const [nid, to] of [...this.lent]) if (to === id) this.reclaim(nid);

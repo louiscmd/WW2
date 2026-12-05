@@ -83,6 +83,7 @@ const WEAPON_NOTES: Record<string, string> = {
   gew98: 'The long Mauser rifle of the First World War, still issued to many German units in 1939.',
   kar98k_zf: 'Kar 98k with a telescopic sight, issued to designated marksmen.',
   p08: 'The Luger pistol, German Army sidearm since 1908, then being replaced by the P 38. Eight-round magazine.',
+  mors_wz39: 'Polish 9 mm submachine gun by Wilniewczyc and Skrzypiński, made at the State Rifle Factory in Warsaw in 1939. Only some three dozen were built; a few fought in September 1939. Wooden stock, perforated barrel jacket, forward grip, two triggers (automatic and single shots). 24-round magazine.',
   mp38: 'German submachine gun with a folding stock, issued from 1938 to section leaders and vehicle crews. 32-round magazine.',
   mg34: 'German general-purpose machine gun fed by 50-round belts. The base of fire of every German infantry section.',
   pzb38: 'German single-shot anti-tank rifle firing the 7.92 mm Patrone 318. Few were in service in 1939.',
@@ -142,8 +143,8 @@ export function compatible(spec: WeaponSpec, munition: string): boolean {
 // ---------------------------------------------------------------------------------------------
 const BASE_STOCK: Record<number, [ItemKind, string, number][]> = {
   [Faction.Poland]: [
-    ['weapon', 'kbk_wz29', 6], ['weapon', 'kb_wz98a', 4], ['weapon', 'rkm_wz28', 1], ['weapon', 'kbk_wz29_scoped', 1], ['weapon', 'kb_ppanc_wz35', 1], ['weapon', 'vis_wz35', 3],
-    ['ammo', '792_s_pl', 40], ['ammo', '9x19', 10], ['ammo', '792_ds', 8],
+    ['weapon', 'kbk_wz29', 6], ['weapon', 'kb_wz98a', 4], ['weapon', 'rkm_wz28', 1], ['weapon', 'kbk_wz29_scoped', 1], ['weapon', 'kb_ppanc_wz35', 1], ['weapon', 'vis_wz35', 3], ['weapon', 'mors_wz39', 2],
+    ['ammo', '792_s_pl', 40], ['ammo', '9x19', 16], ['ammo', '792_ds', 8],
     ['grenade', 'wz33', 10], ['grenade', 'wz24', 8], ['grenade', 'wiazka_wz33', 2],
     ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
   ],

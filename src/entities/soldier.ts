@@ -19,6 +19,8 @@ import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
 import { soldierAsset, weaponModel } from '../world/models';
 import { RiggedSoldier } from './riggedSoldier';
 import type { DeathHit } from './ragdoll';
+import type { Horse } from './horse';
+import { canFireMounted, MOUNTED_SPREAD } from '../sim/horses';
 import { WeaponState } from './weapon';
 
 let nextId = 1;
@@ -376,6 +378,8 @@ export class Soldier implements Combatant {
   /** Recent hits taken (newest last, at most 8): when, from which direction, how much health it cost. The HUD reads it. */
   readonly hitLog: { time: number; dir: Vector3; dmg: number; zone: string; blast: boolean }[] = [];
   inVehicle = false;
+  /** The horse he rides (horse.ts pins him to the saddle; he stays a combatant and can be shot off). */
+  mount: Horse | null = null;
   readonly model: SoldierModel | RiggedSoldier;
   readonly look: SoldierLook;
   readonly center = new Vector3();
@@ -580,6 +584,7 @@ export class Soldier implements Combatant {
   }
 
   eye(out = new Vector3()): Vector3 {
+    if (this.mount && this.alive) return this.mount.eye(out); // in the saddle: the model's CAMERA_FP
     return out.set(this.pos.x, this.pos.y + this.eyeHeight, this.pos.z);
   }
 
@@ -615,6 +620,12 @@ export class Soldier implements Combatant {
 
   move(input: SoldierInput, dt: number, ctx: BattleContext): void {
     if (!this.alive || this.inVehicle) return;
+    if (this.mount) {
+      // in the saddle: the horse carries him (Horse.pinRider)
+      this.sprinting = false;
+      this.updateCenter();
+      return;
+    }
     const col = ctx.world.col;
     if (this.vault) {
       // hands on the top, body over, drop down the far side
@@ -741,6 +752,7 @@ export class Soldier implements Combatant {
     if (this.stance === 'crouch') s *= 0.8;
     if (this.stance === 'prone') s *= 0.6; // rested on the ground
     if (!this.onGround) s *= 3;
+    if (this.mount) s *= MOUNTED_SPREAD; // from the saddle of a moving horse
     return s * aimPenalty(this.injury);
   }
 
@@ -751,6 +763,7 @@ export class Soldier implements Combatant {
     if (!held || !this.alive || this.busy > 0 || this.sprinting || this.inVehicle || !this.weaponInHand || this.vault) return false;
     const w = this.weapon;
     if (!w.spec || (w.spec.mode !== 'auto' && !fresh)) return false;
+    if (this.mount && !canFireMounted(w.spec.category, w.spec.scoped)) return false;
     if (w.ammo <= 0) {
       if (fresh) {
         audio.click();
@@ -769,7 +782,7 @@ export class Soldier implements Combatant {
     dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r + w.zero).normalize();
     const origin = this.eye().addScaledVector(this.lookDir(), 0.4);
     const tracer = w.spec.tracerEvery > 0 && w.ammo % w.spec.tracerEvery === 0;
-    ctx.fire({ origin, velocity: dir.multiplyScalar(w.spec.muzzleVelocity), munition: w.munition, source: this, tracer });
+    ctx.fire({ origin, velocity: dir.multiplyScalar(w.spec.muzzleVelocity), munition: w.munition, source: this, tracer, ignore: this.mount ? [this, this.mount] : undefined });
     const muzzle = this.eye().addScaledVector(this.lookDir(), 1.0).add(right.multiplyScalar(0.12));
     ctx.effects.muzzleFlash(muzzle, this.lookDir(), w.spec.category === 'pistol' ? 0.6 : 1, this.isPlayer);
     audio.shot(SHOT_KIND[w.spec.category] ?? 'rifle', this.eye());
@@ -857,7 +870,19 @@ export class Soldier implements Combatant {
     if (this.frozen) this.thawBody(); // back from the dead (online respawn of a puppet)
     if (!this.inVehicle) {
       this.model.root.position.copy(this.pos);
-      this.model.root.rotation.y = this.yaw;
+      // in the saddle the body faces the horse's way, turning at the waist toward where he looks
+      const m = this.mount;
+      this.model.root.rotation.y = m ? m.yaw + clamp(Math.atan2(Math.sin(this.yaw - m.yaw), Math.cos(this.yaw - m.yaw)), -0.9, 0.9) : this.yaw;
+      if (this.model instanceof RiggedSoldier) {
+        if (m) {
+          const r = this.model.ride ?? { footL: new Vector3(), footR: new Vector3() };
+          m.stirrups(r.footL, r.footR);
+          // STIRRUP is the top of the tread; the ankle sits above it, the ball of the foot on the tread
+          r.footL.y += 0.07;
+          r.footR.y += 0.07;
+          this.model.ride = r;
+        } else this.model.ride = null;
+      }
       this.animAcc += dt;
       const every = this.lod === 0 || this.isPlayer ? 1 : this.lod === 1 ? 2 : 4;
       if (this.model instanceof RiggedSoldier) {
@@ -870,8 +895,13 @@ export class Soldier implements Combatant {
         else this.model.setAction('none', 0, false);
       }
       if (++this.animFrame % every === 0) {
-        this.model.animate(this.animAcc, this.vault ? 1.2 : Math.hypot(this.vel.x, this.vel.z), this.vault ? 'crouch' : this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
+        this.model.animate(this.animAcc, this.mount ? 0 : this.vault ? 1.2 : Math.hypot(this.vel.x, this.vel.z), this.vault ? 'crouch' : this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
         this.animAcc = 0;
+      }
+      if (m && this.model instanceof SoldierModel) {
+        // the box figure astride: thighs forward and apart
+        this.model.legL.rotation.set(1.25, 0, -0.25);
+        this.model.legR.rotation.set(1.25, 0, 0.25);
       }
     }
   }
@@ -990,6 +1020,16 @@ export class Soldier implements Combatant {
   die(killer: Combatant | null, how: string, ctx: BattleContext, hit?: DeathHit): void {
     if (!this.alive) return;
     this.deathHit = hit ?? null;
+    const m = this.mount;
+    if (m) {
+      // shot out of the saddle: he falls off the horse's side (the way the hit pushed him), not into it
+      const right = new Vector3(Math.cos(m.yaw), 0, -Math.sin(m.yaw));
+      const push = hit?.dir ? hit.dir.dot(right) : 0;
+      const side = push > 0.05 ? 1 : push < -0.05 ? -1 : Math.random() < 0.5 ? -1 : 1;
+      this.pos.addScaledVector(right, side * 0.8);
+      if (m.rider === this) m.rider = null;
+      this.mount = null;
+    }
     this.alive = false;
     this.injury.dead = true;
     this.injury.health = 0;

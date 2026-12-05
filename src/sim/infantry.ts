@@ -47,6 +47,10 @@ export const WEAPONS: readonly WeaponSpec[] = [
   W('kb_wz98a', 'Karabin wz. 98a', PL, 'rifle', 'bolt', '792_s_pl', 870, 48, 5, 45, 3.3, 3.2, 0.7, 2.3, 0.05, 55, 4.2, 1.25, 0),
   W('kbk_wz29_scoped', 'Karabinek wz. 29 (scoped)', PL, 'sniper', 'bolt', '792_s_pl', 845, 40, 5, 40, 4.0, 3.6, 0.8, 2.6, 0.035, 15, 4.6, 1.1, 0, true),
   W('vis_wz35', 'Vis wz. 35', PL, 'pistol', 'semi', '9x19', 345, 240, 8, 24, 2.2, 2.4, 0.9, 1.6, 0.3, 65, 1.0, 0.21, 0),
+  // Mors wz. 39: 9 x 19 mm, 24-round magazine (Polish sources give 25), about 400 rpm theoretical in Polish sources
+  // and 500-550 in English ones (480 here), 400 m/s, 4.25 kg empty (one Polish source has 3.25), 970 mm. Only some
+  // three dozen were made; they fought in September 1939 (39th Infantry Division, the Rembertow rifle battalion).
+  W('mors_wz39', 'Mors wz. 39', PL, 'smg', 'auto', '9x19', 400, 480, 24, 120, 3.0, 0.8, 0.45, 2.0, 0.5, 60, 4.25, 0.97, 0),
   W('rkm_wz28', 'Browning wz. 28 (rkm)', PL, 'lmg', 'auto', '792_s_pl', 853, 600, 20, 140, 3.4, 1.5, 0.7, 3.2, 0.28, 55, 9.0, 1.11, 0),
   W('kb_ppanc_wz35', 'Karabin ppanc. wz. 35', PL, 'atRifle', 'bolt', '792_ds', 1275, 25, 4, 16, 4.0, 6.5, 1.0, 3.5, 0.08, 50, 9.5, 1.76, 0),
   W('ckm_wz30', 'ckm wz. 30', PL, 'mg', 'auto', '792_s_pl', 845, 600, 250, 750, 6.0, 0.6, 0.3, 1.0, 0.25, 50, 13.6, 1.22, 4),
@@ -149,7 +153,7 @@ export const LOADOUTS: readonly Loadout[] = [
   L(PL, InfantryClass.Sniper, 'kbk_wz29_scoped', 'vis_wz35', 2, 0, 0, 1.0, 'Scoped rifles were rare in 1939.'),
   L(PL, InfantryClass.Engineer, 'kbk_wz29', undefined, 2, 0, 6, 1.0, 'Saper: repairs vehicles (H near a vehicle).'),
   L(PL, InfantryClass.AntiTank, 'kb_ppanc_wz35', 'vis_wz35', 2, 0, 0, 0.85, 'The "Ur" rifle defeats 1939 light tanks.'),
-  L(PL, InfantryClass.SquadLeader, 'kbk_wz29', 'vis_wz35', 2, 0, 0, 1.0, 'Druzynowy: AI squad follows you.'),
+  L(PL, InfantryClass.SquadLeader, 'mors_wz39', 'vis_wz35', 2, 0, 0, 1.0, 'Druzynowy with the rare Mors wz. 39; AI squad follows you.'),
   L(DE, InfantryClass.Rifleman, 'kar98k', undefined, 2, 0, 0, 1.0, 'Standard German infantry rifle.'),
   L(DE, InfantryClass.Medic, 'p08', undefined, 4, 12, 0, 1.0, 'Sanitaeter: treats wounded comrades (H).'),
   L(DE, InfantryClass.MachineGunner, 'mg34', 'p08', 2, 0, 0, 0.85, 'MG 34 gunner, the squad\'s base of fire.'),
@@ -324,7 +328,7 @@ export function crateOptions(side: Faction, cls: InfantryClass): CrateOptions {
     case InfantryClass.AntiTank:
       return { ...base, primary: [pl ? 'kb_ppanc_wz35' : 'pzb38'], secondary: [pistol], maxGrenades: 2, ammo: [pl ? '792_ds' : '792_p318'] };
     case InfantryClass.SquadLeader:
-      return { ...base, primary: pl ? rifles : ['mp38', 'kar98k'], secondary: [pistol], maxGrenades: 3, binoculars: true, ammo: pl ? [ball] : ['9x19', '792_ss'] };
+      return { ...base, primary: pl ? ['mors_wz39', ...rifles] : ['mp38', 'kar98k'], secondary: [pistol], maxGrenades: 3, binoculars: true, ammo: pl ? ['9x19', ball] : ['9x19', '792_ss'] };
     default:
       return { ...base, maxGrenades: 2 };
   }

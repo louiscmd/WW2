@@ -14,6 +14,7 @@ const WEAPON_FILES: Record<string, string> = {
   kbk_wz29_scoped: 'kbk_wz29_scoped',
   kar98k_zf: 'kar98k_zf',
   mp38: 'mp38',
+  mors_wz39: 'mors_wz39',
   mg34: 'mg34',
   rkm_wz28: 'rkm_wz28',
   vis_wz35: 'vis_wz35',
@@ -23,7 +24,7 @@ const WEAPON_FILES: Record<string, string> = {
 };
 
 /** Models with the physically based finishes of tools/blender/pbr.py (see limitSkyGlare). */
-const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38']);
+const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38', 'mors_wz39']);
 
 const IBL_LINE = 'radiance += iblRadiance;';
 

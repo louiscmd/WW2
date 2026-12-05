@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-05-mors-horses', date: '2026-12-05', title: 'Mors and cavalry horses',
+    text: 'The Polish squad leader now carries the rare Mors wz. 39 sub-machine gun. On the cavalry maps saddled horses wait at the Polish spawns: press F to mount, ride with W/S and A/D, Shift to gallop.',
+    art: { word: 'KAWALERIA', tone: 'olive' }, action: { play: 'battle-mokra' },
+  },
+  {
     id: '2026-12-04-wizna', date: '2026-12-04', title: 'New map: Wizna',
     text: '7-10 September 1939, "the Polish Thermopylae": about 720 men under Capt. Raginis in concrete bunkers above the Narew against the panzer corps of General Guderian. Take or hold the bridgehead, the bunker line and Góra Strękowa.',
     art: { word: 'WIZNA', tone: 'steel' }, action: { play: 'battle-wizna' },

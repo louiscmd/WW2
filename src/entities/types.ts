@@ -8,7 +8,7 @@ import type { World } from '../world/world';
 import type { Collider, RayHit } from '../world/collision';
 import type { Effects } from './effects';
 
-export type EntityKind = 'soldier' | 'tank' | 'aircraft' | 'emplacement' | 'vehicle';
+export type EntityKind = 'soldier' | 'tank' | 'aircraft' | 'emplacement' | 'vehicle' | 'horse';
 
 export interface EntityHit {
   /** Distance along the ray. */

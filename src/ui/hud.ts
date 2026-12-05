@@ -216,6 +216,7 @@ export class Hud {
     this.killNotices(b, promptBottom + 8);
     if (b.time - b.hitTextTime < 1.6 && b.hitText) this.text(b.hitText.toUpperCase(), W / 2, H / 2 + 60, 16, '#f0d38a', 'center', true);
     if (pc.interactHint && !sight) this.text(pc.interactHint, W / 2, H * 0.68, 15, INK, 'center', true);
+    if (pc.rideHint && !sight && !pc.binocularView) this.text(pc.rideHint, W / 2, H * 0.72, 13, INK, 'center', true);
     if (pc.interaction) this.prompt(keyName('interact'), pc.interaction.label, pc.interaction.enabled, pc.interaction.reason, H * 0.66);
     if (pc.healOption) this.prompt(keyName('heal'), pc.healOption.label, pc.healOption.enabled, pc.healOption.reason, H * 0.66 + (pc.interaction ? 38 : 0));
     if (settings.showFps) this.text(`${this.fps.toFixed(0)} FPS  ${b.projectiles.count} proj`, W - 10, H - 14, 12, DIM, 'right');
@@ -810,7 +811,7 @@ export class Hud {
     // Friendly markers (realism option)
     if (settings.realismOptions.friendlyMarkers) {
       for (const c of b.combatants()) {
-        if (!c.alive || c.faction !== b.playerFaction || b.isPlayer(c)) continue;
+        if (!c.alive || c.faction !== b.playerFaction || b.isPlayer(c) || c.kind === 'horse') continue;
         const pp = b.playerPosition();
         if (!pp || c.center.distanceTo(pp) > (c.kind === 'aircraft' ? 4000 : 250)) continue;
         const s = this.project(c.center.clone().setY(c.center.y + (c.kind === 'soldier' ? 1.3 : 3)), cam);
