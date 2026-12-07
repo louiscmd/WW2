@@ -946,6 +946,13 @@ export class NetSync {
     p.seen = this.now;
     p.src = from;
     if (h) p.h = h;
+    // show the owner's damage on our copy, so its health bar and smoke match (values only: the owner simulates it)
+    if (h && p.e.remote && this.b.playerTank !== p.e && h.length === 14 + p.e.ammo.length + p.e.damage.crew.length) {
+      const d = p.e.damage;
+      [d.engine, d.transmission, d.trackL, d.trackR, d.gun, d.turretRing, d.ammoRack, d.fuel, d.structure] = h;
+      d.onFire = !!h[9];
+      for (let i = 0; i < d.crew.length; i++) d.crew[i] = h[14 + p.e.ammo.length + i];
+    }
     p.e.roll = roll;
     if (!alive && p.e.alive && !this.lent.has(st[0])) p.e.alive = false;
     // a tank another player drives cannot be climbed into here (our own seat in a puppet stays ours)

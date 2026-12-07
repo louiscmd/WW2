@@ -9,7 +9,7 @@
 import { CylinderGeometry, Group, Mesh, Object3D, Quaternion, Scene, SphereGeometry, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { GrenadeSpec } from '../sim/infantry';
-import { applyChargeToTank, isAntiTankGrenade, type AntiTankGrenadeSpec } from '../sim/atGrenade';
+import { applyChargeToTank, applyHandGrenadeToTank, isAntiTankGrenade, type AntiTankGrenadeSpec } from '../sim/atGrenade';
 import { mat } from '../world/assets';
 import { AntiTankGrenadiers } from '../ai/atGrenadeAI';
 import type { BattleContext, Combatant } from './types';
@@ -161,14 +161,18 @@ export class GrenadeSystem {
           ctx.explode(g.pos.clone(), at.antiTank.blastKg, g.source);
         } else {
           // Fragmentation grenades: lethal splinters reach much further than the blast itself.
-          ctx.explode(g.pos.clone().setY(g.pos.y + 0.15), g.spec.fragmentation ? g.spec.explosiveKg * 20 : g.spec.explosiveKg * 2.5, g.source);
+          const burst = g.pos.clone().setY(g.pos.y + 0.15);
+          // Tanks nearby take the grenade's own (small) effect here, not the inflated splinter figure below.
+          this.detonateOnTanks(g, burst, tanksNow(), ctx);
+          ctx.explode(burst, g.spec.fragmentation ? g.spec.explosiveKg * 20 : g.spec.explosiveKg * 2.5, g.source);
         }
         continue;
       }
       if (g.rest) continue;
       g.vel.y -= 9.81 * dt;
       const next = g.pos.clone().addScaledVector(g.vel, dt);
-      if (at && this.hitTank(g, next, tanksNow())) continue;
+      // a bundle lands on the deck and stays; a hand grenade too (or bounces off the side and drops beside it)
+      if (this.hitTank(g, next, tanksNow())) continue;
       const step = next.clone().sub(g.pos);
       const len = step.length();
       if (len > 1e-4) {
@@ -237,6 +241,30 @@ export class GrenadeSystem {
       return true;
     }
     return false;
+  }
+
+  /**
+   * An ordinary hand grenade bursting near tanks: its real effect on each (engine deck, tracks, vision
+   * blocks, a commander in his hatch; see applyHandGrenadeToTank). Every tank in reach of the general blast
+   * is told to skip it, so the splinter-scaled charge given to ctx.explode for the infantry does not count
+   * against armour as well.
+   */
+  private detonateOnTanks(g: Live, at: Vector3, tanks: Tank[], ctx: BattleContext): void {
+    for (const t of tanks) {
+      if (!t.alive || t.center.distanceTo(at) > t.boundRadius + 12) continue;
+      if (ctx.ownsDamage && !ctx.ownsDamage(t)) continue;
+      t.skipBlastAt(at);
+      if (t.center.distanceTo(at) > t.boundRadius + 8) continue;
+      const l = toTank(t, at, new Vector3());
+      const res = applyHandGrenadeToTank(t.spec, t.damage, g.spec.explosiveKg, g.spec.fragmentation, l, ctx.rng, t.commanderExposed);
+      if (res.none) continue;
+      if (g.source && g.source !== t) t.lastAttacker = g.source;
+      if (res.effect === 'Commander hit') t.buttonUp();
+      if (t.damage.destroyed) {
+        t.destroy(g.source, ctx);
+        ctx.reportHit(g.source, t, 'Destroyed');
+      } else if (res.effect) ctx.reportHit(g.source, t, res.effect);
+    }
   }
 
   /** Effect of a bundle on every tank close enough to feel it (armour, tracks, crew). */

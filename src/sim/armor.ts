@@ -243,6 +243,13 @@ export interface TankDamage {
   turretRing: number;
   ammoRack: number;
   fuel: number;
+  /**
+   * Glass vision blocks of the driver's visor and the gunner's sight (0..1). Rifle fire aimed at a tank
+   * was aimed at these: a cracked or smeared block leaves the man half blind (the spare blocks were
+   * changed from inside after the fight).
+   */
+  visionDriver: number;
+  visionGunner: number;
   crew: number[]; // health 0..1 per crew member (same order as spec.crew)
   structure: number;
   onFire: boolean;
@@ -251,7 +258,7 @@ export interface TankDamage {
 }
 
 export const newTankDamage = (t: TankSpec): TankDamage => ({
-  engine: 1, transmission: 1, trackL: 1, trackR: 1, gun: 1, turretRing: 1, ammoRack: 1, fuel: 1,
+  engine: 1, transmission: 1, trackL: 1, trackR: 1, gun: 1, turretRing: 1, ammoRack: 1, fuel: 1, visionDriver: 1, visionGunner: 1,
   crew: t.crew.map(() => 1), structure: 1, onFire: false, destroyed: false, cause: '',
 });
 
@@ -333,8 +340,141 @@ export function applyNonPenetration(d: TankDamage, zone: ArmorZone, m: Munition)
   const heavy = m.diameterMm >= 20;
   if (zone === 'trackL' && heavy) d.trackL = Math.max(0, d.trackL - 0.55);
   if (zone === 'trackR' && heavy) d.trackR = Math.max(0, d.trackR - 0.55);
-  d.structure = Math.max(0, d.structure - (heavy ? 0.03 : 0.002));
+  // A rifle-calibre bullet only scars the paint and the plate (a whole belt barely wears it); a 2 cm or
+  // larger shot that does not get through still cracks welds and rivets.
+  d.structure = Math.max(0, d.structure - (heavy ? 0.03 : m.diameterMm >= 12 ? 0.004 : SMALL_ARMS_CHIP));
   checkDestroyed(d, 'structural damage');
+}
+
+// ---------------------------------------------------------------------------------------------
+// Small arms against tanks
+// ---------------------------------------------------------------------------------------------
+/** Structure a rifle or MG bullet stopped by the armour wears away: 500 hits cost about 7 %. */
+export const SMALL_ARMS_CHIP = 0.00015;
+/** Rifle fire alone never breaks a track: it can only chip links and road-wheel rims down to this. */
+const TRACK_FLOOR_SMALL_ARMS = 0.6;
+
+/** Rifle-calibre bullets (ball, AP, AT rifle): everything under 13 mm. */
+export const isSmallArms = (m: Munition): boolean => (m.kind === 'bullet' || m.kind === 'apBullet') && m.diameterMm < 13;
+
+/**
+ * A rifle or MG bullet the armour stopped (or that glanced off). Hardly anything to the hull, but the
+ * realistic weak points take a little: the glass vision blocks of the driver's visor and the gunner's
+ * sight (which infantry aimed at to blind a tank), and the track links and road-wheel rims.
+ */
+export function applySmallArmsHit(d: TankDamage, zone: ArmorZone, rng: Rng): void {
+  if (d.destroyed) return;
+  d.structure = Math.max(0, d.structure - SMALL_ARMS_CHIP);
+  if (zone === 'trackL' || zone === 'trackR') {
+    if (d[zone] > TRACK_FLOOR_SMALL_ARMS) d[zone] = Math.max(TRACK_FLOOR_SMALL_ARMS, d[zone] - 0.002);
+  } else if (zone === 'hullFront') {
+    // the driver's visor is a small part of the front plate
+    if (rng.next() < 0.02) d.visionDriver = Math.max(0, d.visionDriver - 0.35);
+  } else if (zone === 'turretFront') {
+    if (rng.next() < 0.02) d.visionGunner = Math.max(0, d.visionGunner - 0.35);
+  } else if (zone === 'turretSide' || zone === 'hullSide') {
+    // side vision slits
+    if (rng.next() < 0.005) {
+      if (zone === 'hullSide') d.visionDriver = Math.max(0, d.visionDriver - 0.2);
+      else d.visionGunner = Math.max(0, d.visionGunner - 0.2);
+    }
+  }
+  checkDestroyed(d, 'structural damage');
+}
+
+/**
+ * A bullet, splinter or shot reaching the head and shoulders of a commander standing in the open hatch:
+ * rifle fire kills or badly wounds him. Returns true when he is out of action.
+ */
+export function hitExposedCommander(t: TankSpec, d: TankDamage, smallArms: boolean, rng: Rng): boolean {
+  const idx = t.crew.findIndex((r, i) => r === 'commander' && d.crew[i] > 0);
+  if (idx < 0) return false;
+  // a bullet or a splinter: killed or badly wounded; a shell: killed
+  const lethal = smallArms ? 0.75 + 0.5 * rng.next() : 1.5;
+  d.crew[idx] = Math.max(0, d.crew[idx] - lethal);
+  checkDestroyed(d, 'crew knocked out');
+  return d.crew[idx] <= 0;
+}
+
+export type ProjectileHitOutcome = HitOutcome | 'track';
+
+/**
+ * Everything a shot does to the tank where it strikes `zone` at `angleDeg` from the plate normal (the
+ * front-plate slope already included), at `speed`. Ordinary ball (7.92 mm S, s.S., 9 mm) is stopped by
+ * any tank plate of 1939, which was made proof against it; armour-piercing rifle rounds (S.m.K., the
+ * P318 of the PzB 38 and the DS of the wz. 35) go through thin plate and keep their much stronger effect.
+ */
+export function resolveProjectileHit(t: TankSpec, d: TankDamage, zone: ArmorZone, m: Munition, speed: number, angleDeg: number,
+  rng: Rng): { outcome: ProjectileHitOutcome; result: ArmorHitResult | null } {
+  const small = isSmallArms(m);
+  if (zone === 'trackL' || zone === 'trackR') {
+    if (small) applySmallArmsHit(d, zone, rng);
+    else applyNonPenetration(d, zone, m);
+    return { outcome: 'track', result: null };
+  }
+  const thickness = t.armor[zone];
+  const res = evaluateArmorHit(m, speed, thickness, angleDeg, rng.next());
+  if (res.outcome === 'penetrated' && m.kind === 'bullet') {
+    res.outcome = 'blocked';
+    res.residualMm = 0;
+  }
+  if (res.outcome === 'ricochet') {
+    // a glancing bullet still splashes lead over the vision blocks
+    if (small) applySmallArmsHit(d, zone, rng);
+    return { outcome: 'ricochet', result: res };
+  }
+  if (res.outcome === 'blocked') {
+    if (small) applySmallArmsHit(d, zone, rng);
+    else applyNonPenetration(d, zone, m);
+    return { outcome: 'blocked', result: res };
+  }
+  applyPenetration(t, d, zone, m, res.residualMm, rng);
+  return { outcome: 'penetrated', result: res };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Overall condition (health bars)
+// ---------------------------------------------------------------------------------------------
+const MODULE_WEIGHTS: [keyof TankDamage, number][] = [
+  ['engine', 1.2], ['transmission', 0.8], ['trackL', 0.7], ['trackR', 0.7], ['gun', 1], ['turretRing', 0.6],
+  ['ammoRack', 0.6], ['fuel', 0.6], ['visionDriver', 0.25], ['visionGunner', 0.25],
+];
+
+/**
+ * Overall condition of a tank, 0..1, for the health bars: the hull's integrity (`structure`), lowered by
+ * broken modules and wounded crew. A destroyed or knocked-out tank (ammunition, fire, crew lost) is 0.
+ */
+export function tankHealth(_t: TankSpec, d: TankDamage): number {
+  if (d.destroyed || d.structure <= 0) return 0;
+  let w = 0, mods = 0;
+  for (const [k, wt] of MODULE_WEIGHTS) {
+    w += wt;
+    mods += wt * clamp(d[k] as number, 0, 1);
+  }
+  const crew = d.crew.length ? d.crew.reduce((a, c) => a + clamp(c, 0, 1), 0) / d.crew.length : 1;
+  return clamp(d.structure * (0.6 + 0.25 * (mods / w) + 0.15 * crew), 0, 1);
+}
+
+/** Short status for a bar: 'DESTROYED', 'KNOCKED OUT' (crew lost), or null while the tank fights on. */
+export function tankStatus(d: TankDamage): 'DESTROYED' | 'KNOCKED OUT' | null {
+  if (!d.destroyed) return null;
+  return d.structure > 0 && d.cause === 'crew knocked out' ? 'KNOCKED OUT' : 'DESTROYED';
+}
+
+export type ModuleState = 'ok' | 'damaged' | 'out';
+
+/** Module groups for the HUD icons: engine, tracks, gun, crew, optics. */
+export function moduleStates(t: TankSpec, d: TankDamage): { engine: ModuleState; tracks: ModuleState; gun: ModuleState; crew: ModuleState; optics: ModuleState } {
+  const st = (v: number, ok = 0.99): ModuleState => (v <= 0 ? 'out' : v >= ok ? 'ok' : 'damaged');
+  const crewDown = d.crew.filter((c) => c <= 0).length;
+  const crewHurt = d.crew.some((c) => c < 0.99);
+  return {
+    engine: st(Math.min(d.engine, d.transmission, d.fuel > 0 ? 1 : 0.5)),
+    tracks: st(Math.min(d.trackL, d.trackR)),
+    gun: t.gunName ? st(Math.min(d.gun, d.turretRing > 0 ? 1 : 0.5)) : st(d.turretRing > 0 ? 1 : 0.5),
+    crew: crewDown === d.crew.length ? 'out' : crewDown > 0 || crewHurt ? 'damaged' : 'ok',
+    optics: st(Math.min(d.visionDriver, d.visionGunner)),
+  };
 }
 
 /** HE blast near or on the tank: damages tracks, and penetrates thin top armour if large enough. */
@@ -373,7 +513,7 @@ export function tickFire(d: TankDamage, dt: number): void {
 export function fieldRepair(d: TankDamage, amount: number): boolean {
   if (d.destroyed) return false;
   let any = false;
-  for (const k of ['engine', 'transmission', 'trackL', 'trackR', 'gun', 'turretRing'] as const) {
+  for (const k of ['engine', 'transmission', 'trackL', 'trackR', 'gun', 'turretRing', 'visionDriver', 'visionGunner'] as const) {
     if (d[k] < 1) {
       d[k] = Math.min(1, d[k] + amount);
       any = true;

@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-07-tank-health', date: '2026-12-07', title: 'Tank health bars',
+    text: 'Tanks now show a health bar, with engine, track, gun, crew and optics icons for your own. Rifles and machine guns barely scratch armour but can crack vision blocks or hit a commander in his hatch; hand grenades on the engine deck hurt.',
+    art: { word: 'PANZER', tone: 'red' }, action: { open: 'tanks' },
+  },
+  {
     id: '2026-12-05-mors-horses', date: '2026-12-05', title: 'Mors and cavalry horses',
     text: 'The Polish squad leader now carries the rare Mors wz. 39 sub-machine gun. On the cavalry maps saddled horses wait at the Polish spawns: press F to mount, ride with W/S and A/D, Shift to gallop.',
     art: { word: 'KAWALERIA', tone: 'olive' }, action: { play: 'battle-mokra' },

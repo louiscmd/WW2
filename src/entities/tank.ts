@@ -2,14 +2,14 @@
 // armour plates with angle-dependent penetration, ricochets and module/crew damage.
 import {
   Box3, BoxGeometry, CylinderGeometry, Euler, Group, InstancedMesh, LOD, Matrix4, Mesh, MeshStandardMaterial, Object3D, PlaneGeometry, Quaternion,
-  Vector3,
+  SphereGeometry, Vector3,
 } from 'three';
 import { audio, safeSound } from '../core/audio';
 import { clamp, DEG, Rng } from '../core/math';
 import { blastRadius, Faction, findMunition, isExplosive, Munition, zeroElevation } from '../sim/ballistics';
 import {
-  applyBlast, applyNonPenetration, applyPenetration, ArmorZone, canDrive, canFire, DriveState, evaluateArmorHit, fieldRepair,
-  newTankDamage, reloadFactor, stepDrive, TankDamage, TankSpec, tickFire, traverse,
+  applyBlast, ArmorZone, canDrive, canFire, crewAlive, DriveState, fieldRepair, hitExposedCommander, isSmallArms,
+  newTankDamage, reloadFactor, resolveProjectileHit, stepDrive, TankDamage, TankSpec, tankHealth, tickFire, traverse,
 } from '../sim/armor';
 import { findWeapon, WeaponSpec } from '../sim/infantry';
 import { mat, tankCrossMaterial } from '../world/assets';
@@ -26,6 +26,7 @@ const SOFT_OBSTACLE = new Set<SurfaceMaterial>(['sandbag', 'earth', 'sand', 'woo
 const HARD_OBSTACLE = new Set<SurfaceMaterial>(['brick', 'concrete', 'steel', 'glass']);
 
 let nextId = 20000;
+
 
 /** Beyond this camera distance an authored tank shows its `_lod1` meshes instead of the full model. */
 const LOD_DISTANCE = 120;
@@ -273,6 +274,20 @@ export class Tank implements Combatant {
   /** Camouflage scheme index (liveries.ts). */
   readonly camo: number;
 
+  /**
+   * Commander's hatch. In 1939 tank commanders mostly fought standing in the open hatch to see (the
+   * vision slits showed little); under fire they ducked in and closed it. AI tanks open it again after
+   * a quiet spell; for the player's tank the controller may set `playerHatch` (commander's view).
+   */
+  playerHatch = false;
+  /** Seconds since the tank was last struck by anything. */
+  private quiet = 0;
+  private hatchClosed = false;
+  /** A grenade burst already applied to this tank by the grenade system (see skipBlastAt). */
+  private skipBlast: Vector3 | null = null;
+  private commanderFigure: Group | null = null;
+  private readonly headBox: HitBox[];
+
   constructor(spec: TankSpec, faction: Faction, camo = 0) {
     this.spec = spec;
     this.camo = camo;
@@ -296,6 +311,8 @@ export class Tank implements Combatant {
     ];
     const [tw, tl, th] = spec.turret;
     this.turretBoxes = [{ zone: 'turret', c: new Vector3(0, th / 2, 0), h: new Vector3(tw / 2, th / 2, tl / 2) }];
+    // Head and shoulders of a commander standing in the open hatch (turret frame; the hatch is a little aft).
+    this.headBox = [{ zone: 'commanderHead', c: new Vector3(0, th + 0.27, tl * 0.15), h: new Vector3(0.24, 0.29, 0.2) }];
     const authored = tankScene(spec.id);
     if (authored) this.buildAuthored(authored);
     else {
@@ -756,6 +773,29 @@ export class Tank implements Combatant {
     return this.reloadTimer <= 0 ? 1 : 1 - this.reloadTimer / total;
   }
 
+  /** Overall condition 0..1 for the health bars (0 once destroyed or knocked out). */
+  get health(): number {
+    return this.alive ? tankHealth(this.spec, this.damage) : 0;
+  }
+
+  /** The commander stands head and shoulders out of the hatch (a target for rifle fire and splinters). */
+  get commanderExposed(): boolean {
+    if (!this.alive || this.remote || !crewAlive(this.spec, this.damage, 'commander')) return false;
+    if (this.playerControlled) return this.playerHatch;
+    return !this.hatchClosed;
+  }
+
+  /** Under fire: the commander ducks in and closes the hatch; he opens it again after a quiet spell. */
+  buttonUp(): void {
+    this.quiet = 0;
+    this.hatchClosed = true;
+  }
+
+  /** The grenade system has applied a hand-grenade burst at `p` itself: the general blast there is skipped. */
+  skipBlastAt(p: Vector3): void {
+    this.skipBlast = p.clone();
+  }
+
   update(dt: number, ctx: BattleContext): void {
     if (this.remote) {
       this.syncModel();
@@ -764,6 +804,8 @@ export class Tank implements Combatant {
     const col = ctx.world.col;
     tickFire(this.damage, dt);
     if (this.alive && this.damage.destroyed) this.destroy(null, ctx);
+    this.quiet += dt;
+    if (this.hatchClosed && this.quiet > 25) this.hatchClosed = false;
     if (!this.alive) {
       this.syncModel();
       return;
@@ -776,6 +818,11 @@ export class Tank implements Combatant {
     const slope = (hF - hB) / (2 * half);
     const offRoad = ctx.world.terrain.surface(this.pos.x, this.pos.z, this.pos.y) !== 'road';
     stepDrive(this.spec, this.drive, { throttle: this.throttle, steer: this.steer }, clamp(slope, -0.7, 0.7), offRoad, this.damage.engine * Math.min(1, this.damage.transmission + 0.3), mobile, dt);
+    // A smashed visor block: the driver creeps along on what he can see through the cracked glass.
+    if (this.damage.visionDriver < 1) {
+      const cap = (this.spec.maxRoadKmh / 3.6) * (0.55 + 0.45 * this.damage.visionDriver);
+      if (this.drive.speed > cap) this.drive.speed = cap;
+    }
     // Move with collision.
     const newYaw = this.yaw - this.drive.yawRate * dt;
     const nx = this.pos.x + -Math.sin(newYaw) * this.drive.speed * dt;
@@ -871,6 +918,7 @@ export class Tank implements Combatant {
     this.model.quaternion.copy(this.quat);
     this.turret.rotation.y = this.turretYaw;
     this.gun.rotation.x = this.gunPitch;
+    this.showCommander(this.commanderExposed);
     if (this.authored) for (const r of this.recoilParts) r.obj.position.z = r.z + this.recoilAnim * RECOIL_M;
     else this.gun.position.z = -this.spec.turret[1] / 2 + this.recoilAnim * 0.25;
     this.center.copy(this.pos).setY(this.pos.y + this.spec.height / 2);
@@ -918,7 +966,8 @@ export class Tank implements Combatant {
     }
     this.ammo[this.ammoIndex]--;
     const { pos, dir } = this.muzzle();
-    const disp = 0.12 * DEG;
+    // a cracked sight block spoils the gunner's lay
+    const disp = 0.12 * DEG * (1 + 4 * (1 - this.damage.visionGunner));
     dir.x += (this.rng.next() - 0.5) * disp;
     dir.y += (this.rng.next() - 0.5) * disp;
     dir.z += (this.rng.next() - 0.5) * disp;
@@ -952,7 +1001,7 @@ export class Tank implements Combatant {
       const right = new Vector3(1, 0, 0).applyQuaternion(this.quat);
       origin = pos.addScaledVector(dir, -this.spec.barrelLength * 0.7).addScaledVector(right, 0.25);
     }
-    const sp = this.mg.hipSpreadDeg * DEG;
+    const sp = this.mg.hipSpreadDeg * DEG * (1 + 1.5 * (1 - this.damage.visionGunner));
     dir.x += (this.rng.next() - 0.5) * sp;
     dir.y += (this.rng.next() - 0.5) * sp;
     dir.z += (this.rng.next() - 0.5) * sp;
@@ -983,6 +1032,11 @@ export class Tank implements Combatant {
     this.turret.matrixWorld.decompose(tp, tq, new Vector3());
     const tur = rayBoxes(this.turretBoxes, tp, tq, origin, dir, maxDist);
     let best: { t: number; zone: string; n: Vector3 } | null = null;
+    if (this.commanderExposed) {
+      for (const h of rayBoxes(this.headBox, tp, tq, origin, dir, maxDist)) {
+        if (!best || h.t < best.t) best = { t: h.t, zone: 'commanderHead', n: h.nLocal.clone().applyQuaternion(tq) };
+      }
+    }
     for (const h of hull) {
       if (!best || h.t < best.t) {
         let zone = h.zone;
@@ -1010,29 +1064,43 @@ export class Tank implements Combatant {
     if (!this.alive) return { stop: true };
     const speed = velocity.length();
     const dir = velocity.clone().normalize();
+    if (source && source !== this) this.lastAttacker = source;
+    if (hit.zone === 'commanderHead') {
+      // the commander standing in his hatch
+      const out = hitExposedCommander(this.spec, this.damage, isSmallArms(m), this.rng);
+      this.buttonUp();
+      safeSound(() => audio.impact(hit.point, false));
+      if (this.damage.destroyed) {
+        this.destroy(source, ctx);
+        return { stop: true, feedback: 'Destroyed' };
+      }
+      return { stop: true, feedback: out ? 'Commander killed' : 'Commander hit' };
+    }
     const zone = hit.zone as ArmorZone;
     let angle = Math.acos(clamp(-dir.dot(hit.normal), -1, 1)) / DEG;
     if (zone === 'hullFront') angle = Math.acos(Math.cos(angle * DEG) * Math.cos(this.spec.frontSlopeDeg * DEG)) / DEG;
-    if (source && source !== this) this.lastAttacker = source;
     ctx.effects.sparks(hit.point);
-    if (zone === 'trackL' || zone === 'trackR') {
-      applyNonPenetration(this.damage, zone, m);
+    // anything striking the tank sends the commander down into the turret
+    this.buttonUp();
+    const before = { vd: this.damage.visionDriver, vg: this.damage.visionGunner };
+    const r = resolveProjectileHit(this.spec, this.damage, zone, m, speed, angle, this.rng);
+    const small = isSmallArms(m);
+    const visionHit = this.damage.visionDriver < before.vd || this.damage.visionGunner < before.vg;
+    if (r.outcome === 'track') {
       if (this.damage.destroyed) this.destroy(source, ctx);
       return { stop: true, feedback: m.diameterMm >= 20 ? 'Track hit' : undefined };
     }
-    const res = evaluateArmorHit(m, speed, this.armorFor(zone), angle, this.rng.next());
-    if (res.outcome === 'ricochet') {
+    if (r.outcome === 'ricochet') {
       const v = velocity.clone().reflect(hit.normal).multiplyScalar(0.55);
       safeSound(() => audio.ricochet(hit.point));
-      return { stop: false, velocity: v, feedback: m.diameterMm >= 7.9 && m.kind !== 'bullet' ? 'Ricochet' : undefined };
+      if (this.damage.destroyed) this.destroy(source, ctx);
+      return { stop: false, velocity: v, feedback: visionHit ? 'Vision block hit' : m.diameterMm >= 7.9 && m.kind !== 'bullet' ? 'Ricochet' : undefined };
     }
-    if (res.outcome === 'blocked') {
-      applyNonPenetration(this.damage, zone, m);
+    if (r.outcome === 'blocked') {
       safeSound(() => audio.impact(hit.point, true));
       if (this.damage.destroyed) this.destroy(source, ctx);
-      return { stop: true, feedback: m.kind === 'bullet' ? undefined : 'Non-penetration' };
+      return { stop: true, feedback: visionHit ? 'Vision block hit' : small && m.kind === 'bullet' ? undefined : 'Non-penetration' };
     }
-    applyPenetration(this.spec, this.damage, zone, m, res.residualMm, this.rng);
     if (this.damage.destroyed) {
       this.destroy(source, ctx);
       return { stop: true, feedback: 'Destroyed' };
@@ -1042,11 +1110,61 @@ export class Tank implements Combatant {
 
   onBlast(center: Vector3, explosiveKg: number, source: Combatant | null, ctx: BattleContext): void {
     if (!this.alive) return;
+    // a hand grenade the grenade system has already applied (see GrenadeSystem.detonateOnTanks)
+    const skip = this.skipBlast;
+    this.skipBlast = null;
+    if (skip && skip.distanceToSquared(center) < 1e-4) return;
     const d = Math.max(0, center.distanceTo(this.center) - this.spec.width * 0.4);
-    if (d > blastRadius(explosiveKg) * 1.5) return;
+    const reach = blastRadius(explosiveKg);
+    if (d > reach * 1.5) return;
+    // splinters and blast reach a commander standing in his hatch
+    if (this.commanderExposed) {
+      const head = this.turret.localToWorld(new Vector3(0, this.spec.turret[2] + 0.35, this.spec.turret[1] * 0.15));
+      const hd = head.distanceTo(center);
+      if (hd < reach && this.rng.next() < 1 - hd / reach) hitExposedCommander(this.spec, this.damage, true, this.rng);
+      this.buttonUp();
+    } else if (d < reach) this.buttonUp();
     applyBlast(this.spec, this.damage, explosiveKg, d, this.rng);
     if (source && source !== this) this.lastAttacker = source;
     if (this.damage.destroyed) this.destroy(source, ctx);
+  }
+
+  /** Head and shoulders of the commander in his hatch: simple shapes, dark Panzer black or the Polish leather helmet. */
+  private showCommander(on: boolean): void {
+    if (!on) {
+      if (this.commanderFigure) this.commanderFigure.visible = false;
+      return;
+    }
+    if (!this.commanderFigure) {
+      const g = new Group();
+      const de = this.faction === Faction.Germany;
+      // Panzer crews: black wrap jacket and the padded black beret (Schutzmütze); Polish armoured troops:
+      // leather jacket and the French-pattern padded leather helmet.
+      const coat = mat(de ? 0x1d1e21 : 0x4a3a2a);
+      const skin = mat(0xc9a184);
+      const hat = mat(de ? 0x141416 : 0x3b2c1f);
+      const body = new Mesh(new CylinderGeometry(0.17, 0.2, 0.42, 10), coat);
+      body.position.y = 0.17;
+      const shoulders = new Mesh(new BoxGeometry(0.44, 0.13, 0.24), coat);
+      shoulders.position.y = 0.34;
+      const head = new Mesh(new SphereGeometry(0.1, 12, 10), skin);
+      head.position.y = 0.5;
+      const cap = new Mesh(de ? new CylinderGeometry(0.135, 0.11, 0.08, 14) : new SphereGeometry(0.112, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hat);
+      cap.position.y = de ? 0.585 : 0.52;
+      for (const m of [body, shoulders, head, cap]) {
+        m.castShadow = true;
+        g.add(m);
+      }
+      this.commanderFigure = g;
+    }
+    const f = this.commanderFigure;
+    if (f.parent !== this.turret) {
+      this.turret.add(f);
+      f.position.set(0, this.spec.turret[2] - 0.08, this.spec.turret[1] * 0.15);
+    }
+    f.visible = true;
+    // he looks where the gun points, a little to the side now and then
+    f.rotation.y = Math.sin(this.quiet * 0.4) * 0.5;
   }
 
   destroy(killer: Combatant | null, ctx: BattleContext): void {

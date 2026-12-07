@@ -4,11 +4,12 @@ import { PerspectiveCamera, Vector3 } from 'three';
 import { clamp, compassHeadingDeg, DEG, pitchDeg, bankDeg } from '../core/math';
 import { keyName, settings } from '../core/settings';
 import { Faction } from '../sim/ballistics';
-import { canDrive, canFire, crewAlive } from '../sim/armor';
+import { canDrive, canFire, crewAlive, moduleStates, tankHealth, tankStatus, type ModuleState } from '../sim/armor';
 import type { Battle } from '../game/battle';
 import type { PlayerController } from '../game/player';
 import type { Soldier } from '../entities/soldier';
 import type { Combatant } from '../entities/types';
+import type { Tank } from '../entities/tank';
 import type { KillEvent } from '../game/battle';
 import { factionName } from '../sim/ballistics';
 import { findGrenade, rankName } from '../sim/infantry';
@@ -199,6 +200,7 @@ export class Hud {
       // land on one is moved clear of it.
       this.labelBoxes.length = 0;
       this.friendNames(b, cam);
+      this.tankBars(b, cam);
       this.objectives(b, cam);
     }
     this.killFeed(b);
@@ -1071,6 +1073,162 @@ export class Hud {
     this.healthBlock(b, s);
   }
 
+  /** Colour of a condition bar: green, amber, red as it runs down. */
+  private conditionColour(h: number): string {
+    return h > 0.6 ? '#8fb98f' : h > 0.3 ? '#e0b060' : RED;
+  }
+
+  /** The player's tank: overall condition bar with a row of module icons (engine, tracks, gun, crew, optics). */
+  private tankCondition(t: Tank, x: number, y: number): void {
+    const d = t.damage;
+    const h = t.alive ? tankHealth(t.spec, d) : 0;
+    const status = t.alive ? tankStatus(d) : tankStatus(d) ?? 'DESTROYED';
+    this.text('CONDITION', x, y, 11, DIM);
+    this.text(status ?? `${Math.round(h * 100)}%`, x + 200, y, 11, status ? RED : INK, 'right', true);
+    this.bar(x, y + 8, 200, 8, h, this.conditionColour(h));
+    const ms = moduleStates(t.spec, d);
+    const col = (st: ModuleState): string => (st === 'ok' ? 'rgba(143,185,143,0.9)' : st === 'damaged' ? '#e0b060' : RED);
+    const icons: [ModuleState, (cx: number, cy: number) => void][] = [
+      [ms.engine, (cx, cy) => this.iconEngine(cx, cy)],
+      [ms.tracks, (cx, cy) => this.iconTracks(cx, cy)],
+      [ms.gun, (cx, cy) => this.iconTankGun(cx, cy)],
+      [ms.crew, (cx, cy) => this.iconCrew(cx, cy)],
+      [ms.optics, (cx, cy) => this.iconOptics(cx, cy)],
+    ];
+    const g = this.g;
+    icons.forEach(([st, draw], i) => {
+      const cx = x + 12 + i * 30, cy = y + 32;
+      g.fillStyle = 'rgba(0,0,0,0.4)';
+      g.fillRect(cx - 12, cy - 10, 24, 20);
+      g.strokeStyle = col(st);
+      g.fillStyle = col(st);
+      g.lineWidth = 1.5;
+      draw(cx, cy);
+      if (st === 'out') {
+        g.strokeStyle = RED;
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(cx - 10, cy + 8);
+        g.lineTo(cx + 10, cy - 8);
+        g.stroke();
+      }
+      g.lineWidth = 1;
+    });
+  }
+
+  private iconEngine(cx: number, cy: number): void {
+    const g = this.g;
+    g.strokeRect(cx - 7, cy - 4, 12, 9);
+    g.fillRect(cx - 5, cy - 7, 4, 3);
+    g.fillRect(cx + 5, cy - 1, 3, 3);
+    g.beginPath();
+    g.moveTo(cx - 9, cy);
+    g.lineTo(cx - 7, cy);
+    g.stroke();
+  }
+
+  private iconTracks(cx: number, cy: number): void {
+    const g = this.g;
+    g.beginPath();
+    g.roundRect(cx - 9, cy - 4, 18, 9, 4);
+    g.stroke();
+    for (const dx of [-5, 0, 5]) {
+      g.beginPath();
+      g.arc(cx + dx, cy + 0.5, 1.6, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+
+  private iconTankGun(cx: number, cy: number): void {
+    const g = this.g;
+    g.beginPath();
+    g.arc(cx - 3, cy + 3, 5, Math.PI, 0);
+    g.closePath();
+    g.stroke();
+    g.fillRect(cx + 1, cy - 2, 9, 2);
+    g.fillRect(cx - 9, cy + 3, 13, 2);
+  }
+
+  private iconCrew(cx: number, cy: number): void {
+    const g = this.g;
+    g.beginPath();
+    g.arc(cx, cy - 3, 3, 0, Math.PI * 2);
+    g.fill();
+    g.beginPath();
+    g.arc(cx, cy + 7, 6, Math.PI, 0);
+    g.fill();
+  }
+
+  private iconOptics(cx: number, cy: number): void {
+    const g = this.g;
+    g.beginPath();
+    g.ellipse(cx, cy, 8, 4.5, 0, 0, Math.PI * 2);
+    g.stroke();
+    g.beginPath();
+    g.arc(cx, cy, 2.2, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  /** Line-of-sight cache for the world tank bars (tank id -> [time checked, visible]). */
+  private readonly barSight = new Map<number, [number, boolean]>();
+
+  /**
+   * A small condition bar over every other tank the player can see within 150 m: friendly ones in the
+   * team colour, the enemy's red. Hidden behind cover, farther off, or over the player's own tank; faded
+   * near the crosshair while aiming so it never sits on the target.
+   */
+  private tankBars(b: Battle, cam: PerspectiveCamera): void {
+    const g = this.g;
+    const W = this.w, H = this.h;
+    const from = cam.position;
+    const ps = b.playerSoldier;
+    const aiming = !!ps && ps.alive && !ps.inVehicle && ps.aiming;
+    const top = new Vector3();
+    const MAX = 150;
+    for (const t of b.tanks) {
+      if (!t.alive || t === b.playerTank) continue;
+      top.copy(t.pos).setY(t.pos.y + t.spec.height + (t.commanderExposed ? 0.9 : 0.45));
+      const dist = top.distanceTo(from);
+      if (dist > MAX || dist < 3) continue;
+      const s = this.project(top, cam);
+      if (s.behind || s.x < 0 || s.x > W || s.y < 50 || s.y > H) continue;
+      // line of sight, checked a few times a second per tank
+      const now = b.time;
+      let seen = this.barSight.get(t.id);
+      if (!seen || now - seen[0] > 0.3 || now < seen[0]) {
+        const mid = t.center.clone().setY(t.pos.y + t.spec.height * 0.8);
+        const vis = b.world.col.lineOfSight(from, mid) || b.world.col.lineOfSight(from, t.center);
+        seen = [now, vis];
+        this.barSight.set(t.id, seen);
+      }
+      if (!seen[1]) continue;
+      let alpha = clamp((MAX - dist) / 30, 0, 1);
+      if (aiming) {
+        const dx = Math.max(0, Math.abs(s.x - W / 2) - 30);
+        const dy = Math.max(0, Math.abs(s.y - H / 2) - 10);
+        alpha *= clamp((Math.hypot(dx, dy) - 20) / 30, 0.15, 1);
+      }
+      if (alpha <= 0.02) continue;
+      const friend = t.faction === b.playerFaction;
+      const h = tankHealth(t.spec, t.damage);
+      const w = Math.round(clamp(64 - dist * 0.25, 34, 60));
+      const bh = 5;
+      const x0 = s.x - w / 2;
+      const nameSize = 10;
+      const name = t.spec.name.replace(/ \(.*\)$/, '').replace(' tankette', '').toUpperCase();
+      const boxH = bh + nameSize + 4;
+      const dy = this.placeLabel(x0, s.y - boxH, w, boxH, [-1]);
+      const y = s.y - bh + dy;
+      g.globalAlpha = alpha;
+      g.fillStyle = 'rgba(0,0,0,0.55)';
+      g.fillRect(x0 - 1, y - 1, w + 2, bh + 2);
+      g.fillStyle = friend ? FRIEND : RED;
+      g.fillRect(x0, y, w * clamp(h, 0, 1), bh);
+      if (dist < 90) this.text(name, s.x, y - 7, nameSize, friend ? FRIEND : '#e08a80', 'center', true);
+      g.globalAlpha = 1;
+    }
+  }
+
   private tankHud(b: Battle, pc: PlayerController): void {
     const t = b.playerTank!;
     const g = this.g;
@@ -1113,6 +1271,8 @@ export class Hud {
       g.fillStyle = 'rgba(236,228,204,0.6)';
       g.fillRect(W / 2 - 1, H / 2 - 1, 2, 2);
     }
+    // Overall condition and module icons
+    this.tankCondition(t, 24, H - 180);
     // Info panel
     this.text(t.spec.name.toUpperCase(), 24, H - 120, 14, INK, 'left', true);
     this.text(`${Math.round(Math.abs(t.drive.speed) * 3.6)} km/h${t.drive.speed < -0.2 ? ' R' : ''}`, 24, H - 100, 13, INK);

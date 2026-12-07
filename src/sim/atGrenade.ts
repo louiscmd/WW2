@@ -88,6 +88,113 @@ function hurtCrew(t: TankSpec, d: TankDamage, role: CrewRole, amount: number): v
   if (i >= 0) d.crew[i] = Math.max(0, d.crew[i] - amount);
 }
 
+/** Where a charge lies against the tank: which face, the gap to it, and whether it is on the deck, the turret roof or under the belly. */
+function chargePlacement(t: TankSpec, local: { x: number; y: number; z: number }): { face: ChargeFace; standoff: number; onTop: boolean; onTurret: boolean; under: boolean } {
+  const hw = t.width / 2, hl = t.length / 2;
+  const hullTop = Math.max(0.95, t.height - t.turret[2]);
+  const ox = Math.max(0, Math.abs(local.x) - hw);
+  const oz = Math.max(0, Math.abs(local.z) - hl);
+  const oyTop = Math.max(0, local.y - hullTop);
+  const onTop = ox < 0.05 && oz < 0.05 && local.y >= hullTop - 0.25;
+  const onTurret = Math.abs(local.x) < t.turret[0] / 2 && Math.abs(local.z + t.turretForward) < t.turret[1] / 2;
+  const under = !onTop && ox < 0.05 && oz < 0.05 && local.y < 0.4;
+  let standoff: number;
+  if (onTop) standoff = Math.max(0, oyTop - (onTurret ? t.turret[2] : 0));
+  else if (under) standoff = Math.max(0, 0.4 - local.y);
+  else standoff = Math.hypot(ox, oz, Math.max(0, local.y - hullTop), Math.max(0, 0.55 - local.y));
+  const face: ChargeFace = onTop ? 'top' : under ? 'belly' : ox >= oz ? 'side' : local.z > 0 ? 'rear' : 'front';
+  return { face, standoff, onTop, onTurret, under };
+}
+
+export interface HandGrenadeResult {
+  face: ChargeFace;
+  standoff: number;
+  /** Too far from the tank to do anything to it. */
+  none: boolean;
+  /** What it did, for the hit text: '' when it only scorched the paint. */
+  effect: '' | 'Engine damaged' | 'Track damaged' | 'Vision block smashed' | 'Commander hit';
+}
+
+/**
+ * An ordinary hand grenade (Stielhandgranate 24, wz. 24, wz. 33) bursting on or beside a tank, `local`
+ * in the tank's frame as for applyChargeToTank. 60-170 g of explosive cannot break any tank plate: on
+ * the engine deck it can wreck the louvres, radiator or carburettor and now and then light the fuel;
+ * under or against a track it can crack a link or a road wheel; against the hull it scratches the paint
+ * and cracks a vision block. The splinters of the iron wz. 33 cut down a commander standing in his hatch.
+ * Far less than an anti-tank bundle.
+ */
+export function applyHandGrenadeToTank(t: TankSpec, d: TankDamage, explosiveKg: number, fragmentation: boolean,
+  local: { x: number; y: number; z: number }, rng: Rand, commanderExposed = false): HandGrenadeResult {
+  const p = chargePlacement(t, local);
+  const res: HandGrenadeResult = { face: p.face, standoff: p.standoff, none: false, effect: '' };
+  // the exposed commander's head is above the turret roof: splinters reach him from several metres
+  const head = { x: 0, y: t.height + 0.45, z: t.turret[1] * 0.15 - t.turretForward };
+  const headDist = Math.hypot(local.x - head.x, local.y - head.y, local.z - head.z);
+  const reachHead = commanderExposed && headDist < (fragmentation ? 8 : 4);
+  if (d.destroyed || (p.standoff > 1.5 && !reachHead)) {
+    res.none = !reachHead;
+    return res;
+  }
+  // 1 for the Stielhandgranate 24 (170 g); the wz. 33 (60 g) and wz. 24 (100 g) are a little weaker.
+  const k = Math.cbrt(Math.max(0, explosiveKg) / 0.17);
+  // blast against steel falls off fast with any gap
+  const near = 1 / (1 + 4 * p.standoff);
+  if (reachHead) {
+    const i = t.crew.findIndex((r, n) => r === 'commander' && d.crew[n] > 0);
+    const chance = (fragmentation ? 0.85 : 0.6) * Math.max(0, 1 - headDist / (fragmentation ? 8 : 4));
+    if (i >= 0 && rng.next() < chance + 0.2) {
+      d.crew[i] = Math.max(0, d.crew[i] - (0.5 + 0.6 * rng.next()) * (fragmentation ? 1.2 : 1));
+      res.effect = 'Commander hit';
+    }
+  }
+  if (p.standoff <= 1.5) {
+    const rearHalf = local.z > 0;
+    const engineDeck = (p.onTop && rearHalf && !p.onTurret) || (p.face === 'rear' && local.y > 0.6);
+    if (engineDeck) {
+      // engine-deck louvres, radiator, carburettor; a small chance of a fuel fire
+      d.engine = Math.max(0, d.engine - (0.12 + 0.1 * rng.next()) * k * near);
+      if (rng.next() < 0.3 * near) d.fuel = Math.max(0, d.fuel - 0.1 * k);
+      if (rng.next() < 0.04 * k * near) d.onFire = true;
+      d.structure = Math.max(0, d.structure - 0.025 * k * near);
+      res.effect ||= 'Engine damaged';
+    } else if (p.onTop) {
+      // turret roof or the deck over the fighting compartment: shock, splinters at the vision blocks
+      if (rng.next() < 0.4 * near) d.visionGunner = Math.max(0, d.visionGunner - 0.5);
+      if (rng.next() < 0.25 * near) d.turretRing = Math.max(0, d.turretRing - 0.08 * k);
+      for (let i = 0; i < d.crew.length; i++) if (d.crew[i] > 0 && rng.next() < 0.15 * near) d.crew[i] = Math.max(0, d.crew[i] - 0.06 * k);
+      d.structure = Math.max(0, d.structure - 0.015 * k * near);
+      if (!res.effect && d.visionGunner < 1) res.effect = 'Vision block smashed';
+    } else {
+      d.structure = Math.max(0, d.structure - 0.008 * k * near);
+      if (p.face === 'front' && local.y > 0.6 && rng.next() < 0.3 * near) {
+        d.visionDriver = Math.max(0, d.visionDriver - 0.5);
+        res.effect ||= 'Vision block smashed';
+      }
+    }
+    // low down against or under the running gear: a cracked link or road wheel (several grenades to break it)
+    const hw = t.width / 2;
+    if (!p.onTop && local.y < 0.9 && Math.abs(local.z) < t.length / 2 + 0.4) {
+      const gap = Math.max(0, Math.abs(local.x) - (hw - 0.45));
+      const hit = Math.max(0, 1 - gap / 0.8);
+      if (hit > 0) {
+        const key = local.x < 0 ? 'trackL' : 'trackR';
+        d[key] = Math.max(0, d[key] - (0.1 + 0.12 * rng.next()) * k * hit);
+        res.effect ||= 'Track damaged';
+      }
+    }
+  }
+  if (!d.destroyed) {
+    if (d.structure <= 0) {
+      d.destroyed = true;
+      d.cause = 'blast';
+    } else if (d.crew.every((c) => c <= 0)) {
+      d.destroyed = true;
+      d.cause = 'crew knocked out';
+    }
+  }
+  return res;
+}
+
 /**
  * Effect of an anti-tank bundle going off at `local`, a point in the tank's own frame (metres; x to the
  * right, y up from the bottom of the tracks, -z forward). Changes `d`; the caller destroys the tank
