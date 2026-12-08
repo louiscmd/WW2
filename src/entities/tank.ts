@@ -829,7 +829,10 @@ export class Tank implements Combatant {
     const nz = this.pos.z + -Math.cos(newYaw) * this.drive.speed * dt;
     // Low obstacles (sandbag piles, fences, timber, rubble, the stump of a wall) are pushed over or climbed, as real
     // tanks did; walls and buildings still stop it.
-    const blocked = this.footprintBlocked(col, nx, nz, newYaw)
+    // A hull that has settled into an obstacle (it slid down into a ditch against the revetment, so the
+    // timber now stands above its tracks) may back out of it: reversing is never blocked by what it already touches.
+    const wedged = this.drive.speed < 0 && this.footprintBlocked(col, this.pos.x, this.pos.z, this.yaw);
+    const blocked = (!wedged && this.footprintBlocked(col, nx, nz, newYaw))
       || col.groundAt(nx, nz, this.pos.y + 1.2) < ctx.world.terrain.waterLevel - 0.8 // deep water, not a bridge deck
       || this.blockedByVehicle(nx, nz, ctx);
     if (blocked) {

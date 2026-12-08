@@ -6,6 +6,9 @@ import { Faction } from '../sim/ballistics';
 import { Vector3 } from 'three';
 import { BZURA, COUNTRYSIDE, KOCK, kockRoadX, MOKRA, mokraRoadX, WARSAW, WESTERPLATTE, WIZNA, wiznaRoadX } from '../sim/terrain';
 import { barrage, distantGuns, ScriptedEvent, smoke } from './events';
+import { jordanowBattle } from './battles/jordanow';
+import { mlawaBattle } from './battles/mlawa';
+import { tomaszowBattle } from './battles/tomaszow';
 import { AFTERNOON, DAWN, findScenario, OVERCAST, ScenarioDef, SMOKE } from './scenarios';
 
 const PL = Faction.Poland;
@@ -573,6 +576,9 @@ export function battleModeScenarios(): ScenarioDef[] {
     }),
     mokraBattle(),
     wiznaBattle(),
+    jordanowBattle(),
+    mlawaBattle(),
+    tomaszowBattle(),
   ];
 }
 

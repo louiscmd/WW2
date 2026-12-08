@@ -8,3 +8,6 @@ export { buildWarsaw } from './warsaw';
 export { buildKock } from './kock';
 export { buildMokra } from './mokra';
 export { buildWizna } from './wizna';
+export { buildJordanow } from './jordanow';
+export { buildMlawa } from './mlawa';
+export { buildTomaszow } from './tomaszow';

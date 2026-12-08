@@ -227,6 +227,11 @@ export class TankAI {
   private stuck = 0;
   private reverse = 0;
   private lastPos = new Vector3();
+  private lastYaw = 0;
+  /** Seconds of full throttle left: the driver opens up when the tank labours on a climb. */
+  private boost = 0;
+  /** Seconds spent in the current short halt; a halt that brings no shot (no clear line) is given up for a while. */
+  private halted = 0;
   private fireDelay = 0;
 
   constructor(t: Tank) {
@@ -240,6 +245,8 @@ export class TankAI {
     let bestScore = Infinity;
     for (const c of ctx.combatants()) {
       if (!c.alive || c.faction === me.faction || c.kind === 'aircraft' || c.kind === 'horse') continue;
+      // a parked, empty lorry or motorcycle is not worth a shell while there are tanks and men about
+      if (c.kind === 'vehicle' && !(c as { seats?: unknown[] }).seats?.some(Boolean)) continue;
       const d = c.center.distanceTo(eye);
       if (d > (c.kind === 'tank' ? 1100 : 450)) continue;
       if (!ctx.world.col.lineOfSight(eye, c.center)) continue;
@@ -251,6 +258,23 @@ export class TankAI {
     }
     if (best !== this.target) this.fireDelay = 1.2 + Math.random();
     this.target = best;
+  }
+
+  /** Whether a friendly soldier or vehicle stands within a few metres of the line of fire (or of the burst). */
+  private friendlyInLine(ctx: BattleContext, from: Vector3, to: Vector3): boolean {
+    const dx = to.x - from.x, dz = to.z - from.z;
+    const len2 = dx * dx + dz * dz;
+    if (len2 < 1) return false;
+    for (const c of ctx.combatants()) {
+      if (!c.alive || c === this.t || c.faction !== this.t.faction || c.kind === 'aircraft') continue;
+      const px = c.center.x - from.x, pz = c.center.z - from.z;
+      const u = (px * dx + pz * dz) / len2;
+      if (u < 0 || u > 1.05) continue;
+      const ox = px - u * dx, oz = pz - u * dz;
+      const clear = c.kind === 'soldier' || c.kind === 'horse' ? 3 : 4.5;
+      if (ox * ox + oz * oz < clear * clear) return true;
+    }
+    return false;
   }
 
   update(dt: number, ctx: BattleContext): void {
@@ -265,6 +289,7 @@ export class TankAI {
     }
     // Weapons
     me.mgTrigger = false;
+    let shortHalt = false;
     if (this.target) {
       const tgt = this.target;
       const aim = tgt.center.clone();
@@ -279,10 +304,20 @@ export class TankAI {
       const want = aim.clone().sub(pos).normalize();
       const err = Math.acos(clamp(dir.dot(want), -1, 1));
       const dist = aim.distanceTo(pos);
-      if (err < 1.5 * DEG && this.fireDelay <= 0 && Math.abs(me.drive.speed) < 3) {
-        if (me.fireMain(ctx)) this.fireDelay = 0.5 + Math.random();
+      // a short halt to fire at a tank once the gun is nearly on it (nobody hit anything on the move in 1939)
+      // below a crest the commander may see what the gun can not: no halt and no shot into the slope
+      const clearShot = err < 5 * DEG && ctx.world.col.lineOfSight(pos, aim);
+      shortHalt = tgt.kind === 'tank' && clearShot && me.reloadTimer <= 0 && this.fireDelay <= 0.6 && this.halted >= 0;
+      this.halted = shortHalt ? this.halted + dt : Math.min(0, this.halted + dt);
+      if (this.halted > 4) this.halted = -6; // drive on for six seconds and find another angle
+      if (err < 1.5 * DEG && clearShot && this.fireDelay <= 0 && Math.abs(me.drive.speed) < 3) {
+        if (this.friendlyInLine(ctx, pos, aim)) this.fireDelay = 0.6;
+        else if (me.fireMain(ctx)) {
+          this.fireDelay = 0.5 + Math.random();
+          this.halted = 0;
+        }
       }
-      if (tgt.kind === 'soldier' && dist < 350 && err < 4 * DEG) me.mgTrigger = Math.random() < 0.85;
+      if (tgt.kind === 'soldier' && dist < 350 && err < 4 * DEG) me.mgTrigger = Math.random() < 0.85 && !this.friendlyInLine(ctx, pos, aim);
     } else {
       me.hasAim = false;
     }
@@ -307,7 +342,18 @@ export class TankAI {
         steer = clamp(-diff * 2, -1, 1);
         throttle = Math.abs(diff) > 0.8 ? 0.15 : clamp(Math.cos(diff), 0.3, 1) * (this.target ? 0.6 : 1);
         const moved = me.pos.distanceTo(this.lastPos);
-        if (moved < 0.4 * dt && throttle > 0.3) this.stuck += dt;
+        // crawling on an upgrade at part throttle (a 7TP at 0.6 can not climb a 1-in-4 field): open up for a while
+        this.boost -= dt;
+        if (throttle > 0.3 && moved < 1 * dt && this.boost < -1) this.boost = 4;
+        if (this.boost > 0 && throttle > 0.3) throttle = 1;
+        if (shortHalt) {
+          throttle = 0;
+          steer = 0;
+        }
+        // a blocked pivot (turning on the spot against a wall or a ditch side) counts as stuck too
+        const turned = Math.abs(wrapRad(me.yaw - this.lastYaw));
+        const pivotBlocked = !shortHalt && throttle > 0 && throttle <= 0.3 && Math.abs(steer) > 0.5 && turned < 0.05 * dt;
+        if (moved < 0.4 * dt && (throttle > 0.3 || pivotBlocked)) this.stuck += dt;
         else this.stuck = Math.max(0, this.stuck - dt);
         if (this.stuck > 3) {
           this.stuck = 0;
@@ -322,6 +368,7 @@ export class TankAI {
       }
     }
     this.lastPos.copy(me.pos);
+    this.lastYaw = me.yaw;
     me.throttle = throttle;
     me.steer = steer;
   }

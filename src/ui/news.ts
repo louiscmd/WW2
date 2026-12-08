@@ -19,6 +19,26 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-08-tank-ai', date: '2026-12-08', title: 'Smarter tank crews',
+    text: 'AI tanks no longer shoot their own men or empty vehicles, stop briefly to fire at enemy tanks, back out when stuck, and climb steep fields. Defenders fall back to the next position when one is lost.',
+    art: { word: 'CREWS', tone: 'steel' }, action: { open: 'tanks' },
+  },
+  {
+    id: '2026-12-07-tomaszow', date: '2026-12-07', title: 'New map: Tomaszów Lubelski',
+    text: '17-20 September 1939: lead Col. Rowecki\'s 7TP tanks out of the Roztocze forest, take the German outpost at the forester\'s lodge, the hill north of the town and the market square in the largest Polish tank battle of the campaign. Or hold the town for Germany.',
+    art: { word: 'TOMASZÓW', tone: 'paper' }, action: { play: 'battle-tomaszow' },
+  },
+  {
+    id: '2026-12-07-mlawa', date: '2026-12-07', title: 'New map: Mława',
+    text: '1-3 September 1939: storm or hold the Uniszki bunkers behind rows of rails and an anti-tank ditch that stop the panzers. German pioneers can blow the roadblock on the road to let the tanks through.',
+    art: { word: 'MŁAWA', tone: 'steel' }, action: { play: 'battle-mlawa' },
+  },
+  {
+    id: '2026-12-07-jordanow', date: '2026-12-07', title: 'New map: Jordanów',
+    text: '1-2 September 1939: hold the Wysoka pass, the wooded Wysoka hill and Jordanów\'s market square with Maczek\'s motorised 10th Cavalry Brigade, or break through with the 2nd Panzer Division coming up from Slovakia.',
+    art: { word: 'JORDANÓW', tone: 'olive' }, action: { play: 'battle-jordanow' },
+  },
+  {
     id: '2026-12-07-tank-health', date: '2026-12-07', title: 'Tank health bars',
     text: 'Tanks now show a health bar, with engine, track, gun, crew and optics icons for your own. Rifles and machine guns barely scratch armour but can crack vision blocks or hit a commander in his hatch; hand grenades on the engine deck hurt.',
     art: { word: 'PANZER', tone: 'red' }, action: { open: 'tanks' },

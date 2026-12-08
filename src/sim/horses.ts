@@ -37,7 +37,7 @@ export const HORSE_PL: HorseSpec = {
 };
 
 /** Maps where Polish cavalry fought in September 1939: horses wait at every Polish spawn there. */
-export const CAVALRY_MAPS: readonly MapId[] = ['mokra', 'bzura', 'kock', 'wizna', 'countryside'];
+export const CAVALRY_MAPS: readonly MapId[] = ['mokra', 'bzura', 'kock', 'wizna', 'countryside', 'mlawa', 'tomaszow'];
 
 export function horsesOnMap(map: MapId, mode: string): boolean {
   return mode === 'infantry' && CAVALRY_MAPS.includes(map);

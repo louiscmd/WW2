@@ -3,6 +3,9 @@
 // Height functions are defined everywhere (not only inside the playable area) so the visible world
 // continues naturally to the horizon instead of ending in a square island.
 import { clamp, fbm, lerp, smoothstep, valueNoise } from '../core/math';
+import { jordanowTerrain } from './terrains/jordanow';
+import { mlawaTerrain } from './terrains/mlawa';
+import { tomaszowTerrain } from './terrains/tomaszow';
 
 export type Surface = 'sand' | 'grass' | 'forest' | 'dirt' | 'road' | 'fieldA' | 'fieldB' | 'fieldC' | 'mud' | 'concrete';
 
@@ -136,12 +139,12 @@ export function surfaceWeights(t: TerrainDef, x: number, z: number, h: number, o
   out[0] += rest;
 }
 
-function pl(...pts: [number, number][]): Vec2[] {
+export function pl(...pts: [number, number][]): Vec2[] {
   return pts.map(([x, z]) => ({ x, z }));
 }
 
 /** Smooth rectangle mask (1 inside), rotated by angle. */
-function rectMask(x: number, z: number, cx: number, cz: number, hx: number, hz: number, feather: number, angle = 0): number {
+export function rectMask(x: number, z: number, cx: number, cz: number, hx: number, hz: number, feather: number, angle = 0): number {
   const c = Math.cos(angle), s = Math.sin(angle);
   const dx = x - cx, dz = z - cz;
   const lx = Math.abs(dx * c - dz * s), lz = Math.abs(dx * s + dz * c);
@@ -1004,4 +1007,9 @@ export const TERRAINS: Record<string, TerrainDef> = {
   kock: kockTerrain,
   mokra: mokraTerrain,
   wizna: wiznaTerrain,
+  // the maps in ./terrains import helpers from this file: getters, so whichever module loads first, no
+  // terrain is read before both modules have finished evaluating
+  get jordanow() { return jordanowTerrain; },
+  get mlawa() { return mlawaTerrain; },
+  get tomaszow() { return tomaszowTerrain; },
 };

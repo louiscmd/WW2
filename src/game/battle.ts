@@ -32,7 +32,7 @@ import { BodyBatches } from '../entities/bodyBatch';
 import type { WeaponState } from '../entities/weapon';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
-import { buildBzura, buildCountryside, buildKock, buildMokra, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
+import { buildBzura, buildCountryside, buildJordanow, buildKock, buildMlawa, buildMokra, buildTomaszow, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
 import { World } from '../world/world';
 import { knockBuildingDebris } from '../world/buildingDamage';
 import { BreachSystem, equivalentKg, roomBlastDamage } from '../world/breach';
@@ -237,7 +237,10 @@ export class Battle implements BattleContext {
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
       : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world)
       : scenario.map === 'mokra' ? buildMokra(this.world)
-      : scenario.map === 'wizna' ? buildWizna(this.world) : buildCountryside(this.world);
+      : scenario.map === 'wizna' ? buildWizna(this.world)
+      : scenario.map === 'jordanow' ? buildJordanow(this.world)
+      : scenario.map === 'mlawa' ? buildMlawa(this.world)
+      : scenario.map === 'tomaszow' ? buildTomaszow(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
     if (kitRequested()) this.placeKitRow();
     void loadEmplacedModels(EMPLACED.map((e) => e.model));
@@ -1634,8 +1637,12 @@ export class Battle implements BattleContext {
     if (this.mission.activeCapture !== prevActive) {
       for (const ai of this.soldierAI.values()) this.assignOrder(ai);
       const zone = this.mission.activeCapture?.zone?.def;
+      const lost = prevActive?.zone?.def;
       if (zone) for (const [t, ai] of this.tankAI) {
-        if (t.faction === sc.attacker || this.rng.next() < 0.5) ai.objective = { x: zone.x + this.rng.range(-25, 25), z: zone.z + this.rng.range(-25, 25) };
+        // a defending tank still sent to the objective just lost falls back to the next one (it would otherwise
+        // drive into the attackers' new forward spawn); the others hold where they are half the time
+        const toLost = !!lost && !!ai.objective && Math.hypot(ai.objective.x - lost.x, ai.objective.z - lost.z) < lost.radius + 40;
+        if (t.faction === sc.attacker || toLost || this.rng.next() < 0.5) ai.objective = { x: zone.x + this.rng.range(-25, 25), z: zone.z + this.rng.range(-25, 25) };
       }
     }
 

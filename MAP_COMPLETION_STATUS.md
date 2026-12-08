@@ -139,6 +139,15 @@ enterable building entered; AI watched attacking and defending each objective; o
 4. Battles 4-27 in historical order, each finished before the next starts.
 
 
+## Work log, 7-8 December 2026 (not yet committed)
+
+- **Tank health (f19b3ed, pushed):** health bars over tanks and a condition panel for the player's tank; ball rounds
+  barely scratch armour (vision blocks, exposed commanders), hand grenades on the engine deck or under a track hurt.
+- **New maps:** Jordanów (`jordanow`), Mława (`mlawa`), Tomaszów Lubelski (`tomaszow`): wired into MapId, TERRAINS,
+  the map builder switch, Battle Mode, Story Mode cards, events and air support; horses on Mława and Tomaszów (not on
+  Jordanów: the 10th Cavalry Brigade was motorised). Reference sheets below. Open: multiplayer sync of tank damage
+  for remote puppets, vision blocks and hatch state (src/net/netSync.ts); the player's own hatch (`playerHatch`).
+
 ## Work log, 29-30 November 2026 (all pushed to main)
 
 - **Done and live:** bodies stay for the whole battle; picking up enemy weapons and ammunition; bullet holes in
@@ -428,6 +437,45 @@ Westerplatte museum's site plans.
   `gora` (Góra Strękowa r40); spawns de_base, de_fob, de_fob2, pl_base, pl_bunkers, pl_gora, pl_bank; script in
   src/game/events.ts `wiznaEvents`.
 - **Season and light:** September morning, mostly overcast.
+
+### Jordanów (1-2 September 1939)
+- **Place:** Jordanów in the Beskid foothills on the Kraków-Chabówka road: the Wysoka heights south of the town
+  (the pass on the road and the wooded Wysoka hill), strip fields and copses on the slopes, the Skawa west of the town,
+  the Chabówka-Sucha railway with the station north of the market square. Map: `jordanow` (Germans from the south).
+- **Defenders:** Col. Stanisław Maczek's 10th Cavalry Brigade, the army's only motorised brigade ("Black Brigade"):
+  motorised rifles and dragoons, 37 mm Bofors wz. 36 anti-tank guns, ckm wz. 30, 75 mm guns, Vickers E and TKS tanks.
+  No horses (motorised brigade).
+- **Attackers:** the 2nd Panzer Division (Panzer I, II, IV) coming up from Slovakia, with artillery and Ju 87s. The
+  brigade held the heights for two days before withdrawing; the town changed hands.
+- **Battle:** `battle-jordanow` (Battle Mode, either side): zones `pass` (40,250 r45), `hill` (-250,40 r45), `town`
+  (40,-410 r40); src/game/battles/jordanow.ts, src/sim/terrains/jordanow.ts, src/world/maps/jordanow.ts.
+- **Season and light:** early morning, clear.
+
+### Mława (1-3 September 1939)
+- **Place:** the fortified position north of Mława, northern Mazovia: the Uniszki and Rzęgnowo hills with concrete
+  bunkers, rows of rails driven into the ground and an anti-tank ditch in front, a brook and wet meadows to the north,
+  Uniszki Zawadzkie farms as outposts, the town edge and station to the south. Map: `mlawa` (Germans from the north).
+- **Defenders:** the 20th Infantry Division (Col. Wilhelm Liszka-Lawicz) with the Nowogródzka Cavalry Brigade on the
+  flank: ckm in bunkers, 75 mm guns, anti-tank guns, a few TKS.
+- **Attackers:** Panzer Division Kempf and the I Army Corps (3rd Army), Ju 87 and Do 17. The tank attacks of
+  1 September broke on the rails and ditch; the line held three days until outflanked from the east.
+- **Battle:** `battle-mlawa` (Battle Mode, either side): zones `outposts` (-40,-190 r45), `uniszki` (-70,95 r50),
+  `redoubt` (160,370 r42); German pioneers can blow the roadblock (`openMlawaRoadblock`); src/game/battles/mlawa.ts.
+- **Season and light:** dawn with mist that burns off.
+
+### Tomaszów Lubelski (17-20 September 1939)
+- **Place:** Tomaszów Lubelski in Roztocze: pine forest north of the town, open strip fields, a bare sandy hill north
+  of the town, a wet meadow dip, wooden houses on five streets and a brick market square with the church to the east.
+  Map: `tomaszow` (Poles attack from the north).
+- **Attackers:** Armies Kraków and Lublin breaking south; Col. Stefan Rowecki's Warsaw Armoured-Motorised Brigade led
+  with its 7TP tanks, the largest Polish tank battle of the campaign; short of fuel and ammunition.
+- **Defenders:** German VII Corps and 4th Light / 27th Infantry Divisions holding the ring, with artillery and Ju 87s.
+  The breakouts failed; Army Kraków capitulated on 20 September.
+- **Battle:** `battle-tomaszow` (Battle Mode, either side; Poland attacks): zones `forest_edge` (-140,-385 r45), `hill`
+  (40,-85 r50), `town` (70,300 r45); src/game/battles/tomaszow.ts.
+- **Departures:** the real larch-wood church is shown with the kit's brick `pl_church`; the hill's anti-tank guns are
+  MG 34 nests. No Polish aircraft (none left by 18 September).
+- **Season and light:** overcast morning.
 
 ## Work log, 28 November 2026 (day)
 

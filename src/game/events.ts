@@ -11,6 +11,9 @@ import type { Battle } from './battle';
 import { bombStick, Contact, headingDir, jitterStart, pickTarget, planBarrage, rand, RandomSource, scheduleSorties, Sortie, SortiePlan, XZ } from './fireplan';
 import { DIVE, LEVEL_LOW, LEVEL_MEDIUM, RaidPilotAI, RaidPlan } from '../ai/raidPilot';
 import { findAircraft } from '../sim/flight';
+import { jordanowEvents } from './battles/jordanow';
+import { mlawaEvents } from './battles/mlawa';
+import { tomaszowEvents } from './battles/tomaszow';
 
 export interface ScriptedEvent {
   id: string;
@@ -305,6 +308,18 @@ export function airSupportFor(map: string): AirSupport[] {
     case 'wizna':
       // Wizna, 7-10 September: Ju 87s were sent against the bunkers (the scripted 'stuka-raid' counts toward these)
       return [{ side: DE, chance: 1, min: 1, max: 2, firstAfter: 240, types: [['ju87b1', 1]], count: [3, 3] }];
+    case 'jordanow':
+      // Jordanów, 1-2 September: Ju 87s over the Wysoka heights and the town (the scripted 'stuka-raid' counts)
+      return [{ side: DE, chance: 1, min: 1, max: 2, firstAfter: 220, types: [['ju87b1', 1]], count: [3, 3] }];
+    case 'mlawa':
+      // Mława, 1-3 September: Ju 87s and Do 17s on the bunker line; the Bomber Brigade's Karaś struck Kempf's columns
+      return [
+        { side: DE, chance: 1, min: 1, max: 2, firstAfter: 220, types: [['ju87b1', 3], ['do17z', 1]], count: [3, 3] },
+        { side: PL, chance: 0.4, min: 1, max: 1, firstAfter: 260, types: [['pzl_23b', 1]], count: [2, 3] },
+      ];
+    case 'tomaszow':
+      // Tomaszów Lubelski, 17-20 September: Ju 87s over the town; no Polish aviation left by then
+      return [{ side: DE, chance: 1, min: 1, max: 2, firstAfter: 200, types: [['ju87b1', 1]], count: [3, 3] }];
     default:
       return [];
   }
@@ -464,6 +479,9 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
   }
   if (map === 'mokra') return mokraEvents();
   if (map === 'wizna') return wiznaEvents();
+  if (map === 'jordanow') return jordanowEvents();
+  if (map === 'mlawa') return mlawaEvents();
+  if (map === 'tomaszow') return tomaszowEvents();
   // Air theatre
   return [
     { id: 'distant-guns', at: 60, repeat: 60, run: (bb) => distantGuns(bb, rand(bb.rng, 250, 310), 8000) },
