@@ -40,17 +40,18 @@ describe('tank health bar', () => {
 
 describe('rifle and MG fire against tanks', () => {
   for (const id of ['7tp', 'tks', 'pz1b', 'pz2c']) {
-    it(`500 rifle and MG hits leave the ${id} above 85 % and still running`, () => {
+    it(`250 rifle and MG hits wear the ${id} down noticeably but do not destroy it`, () => {
       const t = findTank(id);
       const d = newTankDamage(t);
       const rng = new Rng(7);
       const ball = [findMunition('792_s_pl'), findMunition('792_ss')];
-      for (let i = 0; i < 500; i++) {
+      for (let i = 0; i < 250; i++) {
         const zone = ZONES[i % ZONES.length];
         resolveProjectileHit(t, d, zone, ball[i % 2], 780, rng.next() * 60, rng);
       }
       expect(d.destroyed).toBe(false);
-      expect(tankHealth(t, d)).toBeGreaterThan(0.85);
+      expect(tankHealth(t, d)).toBeGreaterThan(0.3);
+      expect(tankHealth(t, d)).toBeLessThan(0.95);
       expect(canDrive(t, d)).toBe(true);
       // the tracks are only chipped, never broken by bullets
       expect(Math.min(d.trackL, d.trackR)).toBeGreaterThanOrEqual(0.6);

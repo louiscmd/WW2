@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-08-small-arms-tanks', date: '2026-12-08', title: 'Rifles and grenades wear tanks down',
+    text: 'Ordinary rifles, machine guns, pistols and hand grenades now visibly damage tanks: a full MG belt takes about half the health of a TKS or Panzer I, less against the thick front of a Panzer III or IV.',
+    art: { word: 'ARMOUR', tone: 'red' }, action: { open: 'tanks' },
+  },
+  {
     id: '2026-12-08-armour-hit-marker', date: '2026-12-08', title: 'Hit markers on tanks',
     text: 'Every hit on an enemy tank now shows on the crosshair: a grey marker and a metal clink when rifle or machine-gun rounds bounce off the armour, and the normal marker with a short note for grenades, bundles and shells.',
     art: { word: 'CLINK', tone: 'steel' }, action: { open: 'tanks' },
