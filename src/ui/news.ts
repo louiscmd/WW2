@@ -20,7 +20,7 @@ export interface NewsItem {
 export const NEWS: NewsItem[] = [
   {
     id: '2026-12-08-armour-hit-marker', date: '2026-12-08', title: 'Hit markers on tanks',
-    text: 'Every hit on an enemy tank now shows on the crosshair: a grey marker and a metal clink when rifle or machine-gun rounds bounce off the armour, and the normal marker with a short note for grenades, bundles and shells.',
+    text: 'Every hit on an enemy tank now shows on the crosshair like a hit on a soldier, with a metal clink and a "Tank hit" note when rifle or machine-gun rounds bounce off the armour. Grenades, bundles and shells show what they did.',
     art: { word: 'CLINK', tone: 'steel' }, action: { open: 'tanks' },
   },
   {

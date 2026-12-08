@@ -345,9 +345,14 @@ export class Battle implements BattleContext {
   reportHit(source: Combatant | null, victim: Combatant, feedback: string): void {
     if (!this.isPlayer(source) || victim.faction === this.playerFaction) return;
     this.hitMarker = 0.25;
-    this.hitArmour = feedback === 'Armour hit';
-    if (this.hitArmour) {
+    // a round that only struck a tank's armour: the same crosshair as a hit on a man, a metallic clink and
+    // a 'Tank hit' note, so it is plain that the shot landed even though it did almost nothing
+    this.hitArmour = false;
+    if (feedback === 'Armour hit') {
+      this.hitText = 'Tank hit';
+      this.hitTextTime = this.time;
       audio.armourHit();
+      audio.hitMarker();
       return;
     }
     if (feedback !== 'hit' && feedback !== 'kill') {
