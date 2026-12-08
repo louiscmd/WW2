@@ -155,17 +155,17 @@ export function applyHandGrenadeToTank(t: TankSpec, d: TankDamage, explosiveKg: 
       d.engine = Math.max(0, d.engine - (0.12 + 0.1 * rng.next()) * k * near);
       if (rng.next() < 0.3 * near) d.fuel = Math.max(0, d.fuel - 0.1 * k);
       if (rng.next() < 0.04 * k * near) d.onFire = true;
-      d.structure = Math.max(0, d.structure - 0.09 * k * near);
+      d.structure = Math.max(0, d.structure - 0.025 * k * near);
       res.effect ||= 'Engine damaged';
     } else if (p.onTop) {
       // turret roof or the deck over the fighting compartment: shock, splinters at the vision blocks
       if (rng.next() < 0.4 * near) d.visionGunner = Math.max(0, d.visionGunner - 0.5);
       if (rng.next() < 0.25 * near) d.turretRing = Math.max(0, d.turretRing - 0.08 * k);
       for (let i = 0; i < d.crew.length; i++) if (d.crew[i] > 0 && rng.next() < 0.15 * near) d.crew[i] = Math.max(0, d.crew[i] - 0.06 * k);
-      d.structure = Math.max(0, d.structure - 0.06 * k * near);
+      d.structure = Math.max(0, d.structure - 0.015 * k * near);
       if (!res.effect && d.visionGunner < 1) res.effect = 'Vision block smashed';
     } else {
-      d.structure = Math.max(0, d.structure - 0.035 * k * near);
+      d.structure = Math.max(0, d.structure - 0.008 * k * near);
       if (p.face === 'front' && local.y > 0.6 && rng.next() < 0.3 * near) {
         d.visionDriver = Math.max(0, d.visionDriver - 0.5);
         res.effect ||= 'Vision block smashed';

@@ -349,17 +349,8 @@ export function applyNonPenetration(d: TankDamage, zone: ArmorZone, m: Munition)
 // ---------------------------------------------------------------------------------------------
 // Small arms against tanks
 // ---------------------------------------------------------------------------------------------
-/**
- * Structure a rifle or MG bullet stopped by the armour wears away on 13 mm plate (owner's choice for gameplay:
- * ordinary soldiers' weapons should visibly wear a tank down). Scaled by the plate it strikes: a 250-round MG
- * belt takes roughly 40 % off a Panzer I, about half off a TKS and under 20 % off the 30 mm front of a Panzer III/IV.
- */
-export const SMALL_ARMS_CHIP = 0.0016;
-/** Chip for one small-arms hit on `plateMm` of armour by a round of `caliberMm` (pistol 9 mm rounds do less). */
-export function smallArmsChip(plateMm: number, caliberMm: number): number {
-  const plate = Math.max(0.35, Math.min(1.3, 13 / Math.max(3, plateMm)));
-  return SMALL_ARMS_CHIP * plate * (caliberMm >= 9 ? 0.6 : 1);
-}
+/** Structure a rifle or MG bullet stopped by the armour wears away: 500 hits cost about 7 %. */
+export const SMALL_ARMS_CHIP = 0.00015;
 /** Rifle fire alone never breaks a track: it can only chip links and road-wheel rims down to this. */
 const TRACK_FLOOR_SMALL_ARMS = 0.6;
 
@@ -371,9 +362,9 @@ export const isSmallArms = (m: Munition): boolean => (m.kind === 'bullet' || m.k
  * realistic weak points take a little: the glass vision blocks of the driver's visor and the gunner's
  * sight (which infantry aimed at to blind a tank), and the track links and road-wheel rims.
  */
-export function applySmallArmsHit(d: TankDamage, zone: ArmorZone, rng: Rng, chip = SMALL_ARMS_CHIP): void {
+export function applySmallArmsHit(d: TankDamage, zone: ArmorZone, rng: Rng): void {
   if (d.destroyed) return;
-  d.structure = Math.max(0, d.structure - chip);
+  d.structure = Math.max(0, d.structure - SMALL_ARMS_CHIP);
   if (zone === 'trackL' || zone === 'trackR') {
     if (d[zone] > TRACK_FLOOR_SMALL_ARMS) d[zone] = Math.max(TRACK_FLOOR_SMALL_ARMS, d[zone] - 0.002);
   } else if (zone === 'hullFront') {
@@ -416,9 +407,8 @@ export type ProjectileHitOutcome = HitOutcome | 'track';
 export function resolveProjectileHit(t: TankSpec, d: TankDamage, zone: ArmorZone, m: Munition, speed: number, angleDeg: number,
   rng: Rng): { outcome: ProjectileHitOutcome; result: ArmorHitResult | null } {
   const small = isSmallArms(m);
-  const chip = (z: ArmorZone): number => smallArmsChip(z === 'trackL' || z === 'trackR' ? t.armor.hullSide : t.armor[z], m.diameterMm);
   if (zone === 'trackL' || zone === 'trackR') {
-    if (small) applySmallArmsHit(d, zone, rng, chip(zone));
+    if (small) applySmallArmsHit(d, zone, rng);
     else applyNonPenetration(d, zone, m);
     return { outcome: 'track', result: null };
   }
@@ -430,11 +420,11 @@ export function resolveProjectileHit(t: TankSpec, d: TankDamage, zone: ArmorZone
   }
   if (res.outcome === 'ricochet') {
     // a glancing bullet still splashes lead over the vision blocks
-    if (small) applySmallArmsHit(d, zone, rng, chip(zone));
+    if (small) applySmallArmsHit(d, zone, rng);
     return { outcome: 'ricochet', result: res };
   }
   if (res.outcome === 'blocked') {
-    if (small) applySmallArmsHit(d, zone, rng, chip(zone));
+    if (small) applySmallArmsHit(d, zone, rng);
     else applyNonPenetration(d, zone, m);
     return { outcome: 'blocked', result: res };
   }
