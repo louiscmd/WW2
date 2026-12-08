@@ -1091,18 +1091,18 @@ export class Tank implements Combatant {
     const visionHit = this.damage.visionDriver < before.vd || this.damage.visionGunner < before.vg;
     if (r.outcome === 'track') {
       if (this.damage.destroyed) this.destroy(source, ctx);
-      return { stop: true, feedback: m.diameterMm >= 20 ? 'Track hit' : undefined };
+      return { stop: true, feedback: m.diameterMm >= 20 ? 'Track hit' : 'Armour hit' };
     }
     if (r.outcome === 'ricochet') {
       const v = velocity.clone().reflect(hit.normal).multiplyScalar(0.55);
       safeSound(() => audio.ricochet(hit.point));
       if (this.damage.destroyed) this.destroy(source, ctx);
-      return { stop: false, velocity: v, feedback: visionHit ? 'Vision block hit' : m.diameterMm >= 7.9 && m.kind !== 'bullet' ? 'Ricochet' : undefined };
+      return { stop: false, velocity: v, feedback: visionHit ? 'Vision block hit' : m.diameterMm >= 7.9 && m.kind !== 'bullet' ? 'Ricochet' : 'Armour hit' };
     }
     if (r.outcome === 'blocked') {
       safeSound(() => audio.impact(hit.point, true));
       if (this.damage.destroyed) this.destroy(source, ctx);
-      return { stop: true, feedback: visionHit ? 'Vision block hit' : small && m.kind === 'bullet' ? undefined : 'Non-penetration' };
+      return { stop: true, feedback: visionHit ? 'Vision block hit' : small && m.kind === 'bullet' ? 'Armour hit' : 'Non-penetration' };
     }
     if (this.damage.destroyed) {
       this.destroy(source, ctx);
@@ -1127,9 +1127,16 @@ export class Tank implements Combatant {
       if (hd < reach && this.rng.next() < 1 - hd / reach) hitExposedCommander(this.spec, this.damage, true, this.rng);
       this.buttonUp();
     } else if (d < reach) this.buttonUp();
+    const before = this.health;
     applyBlast(this.spec, this.damage, explosiveKg, d, this.rng);
     if (source && source !== this) this.lastAttacker = source;
-    if (this.damage.destroyed) this.destroy(source, ctx);
+    if (this.damage.destroyed) {
+      this.destroy(source, ctx);
+      ctx.reportHit(source, this, 'Destroyed');
+    } else if (d < reach) {
+      // a blast close enough to matter shows on the attacker's crosshair (grey if it barely scratched the armour)
+      ctx.reportHit(source, this, before - this.health > 0.03 ? 'Blast damage' : 'Armour hit');
+    }
   }
 
   /** Head and shoulders of the commander in his hatch: simple shapes, dark Panzer black or the Polish leather helmet. */

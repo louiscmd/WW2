@@ -181,6 +181,8 @@ export class Battle implements BattleContext {
   playerDeadAt = -1;
   lastDeploy: DeployChoice | null = null;
   hitMarker = 0;
+  /** The last hit only struck armour (bullets, splinters on a tank): drawn grey. */
+  hitArmour = false;
   hitText = '';
   hitTextTime = -99;
   stats = { kills: 0, deaths: 0, shots: 0 };
@@ -343,6 +345,11 @@ export class Battle implements BattleContext {
   reportHit(source: Combatant | null, victim: Combatant, feedback: string): void {
     if (!this.isPlayer(source) || victim.faction === this.playerFaction) return;
     this.hitMarker = 0.25;
+    this.hitArmour = feedback === 'Armour hit';
+    if (this.hitArmour) {
+      audio.armourHit();
+      return;
+    }
     if (feedback !== 'hit' && feedback !== 'kill') {
       this.hitText = feedback;
       this.hitTextTime = this.time;

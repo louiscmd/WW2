@@ -436,6 +436,14 @@ export class AudioSystem {
     this.burst(this.sfx, t, 'bandpass', 5000, 6, 0.08, 0.001, 0.04);
   }
 
+  /** Hit marker for a round that only struck armour: a short metallic clink, lower than the flesh-hit tick. */
+  armourHit(): void {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.burst(this.sfx, t, 'bandpass', 2600, 14, 0.09, 0.001, 0.07);
+    this.burst(this.sfx, t + 0.004, 'bandpass', 4100, 18, 0.05, 0.001, 0.05);
+  }
+
   click(): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;

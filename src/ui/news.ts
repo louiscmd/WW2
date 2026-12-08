@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-08-armour-hit-marker', date: '2026-12-08', title: 'Hit markers on tanks',
+    text: 'Every hit on an enemy tank now shows on the crosshair: a grey marker and a metal clink when rifle or machine-gun rounds bounce off the armour, and the normal marker with a short note for grenades, bundles and shells.',
+    art: { word: 'CLINK', tone: 'steel' }, action: { open: 'tanks' },
+  },
+  {
     id: '2026-12-08-tank-ai', date: '2026-12-08', title: 'Smarter tank crews',
     text: 'AI tanks no longer shoot their own men or empty vehicles, stop briefly to fire at enemy tanks, back out when stuck, and climb steep fields. Defenders fall back to the next position when one is lost.',
     art: { word: 'CREWS', tone: 'steel' }, action: { open: 'tanks' },

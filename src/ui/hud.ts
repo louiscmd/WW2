@@ -321,7 +321,7 @@ export class Hud {
     g.lineCap = 'round';
     for (const pass of [0, 1]) {
       g.lineWidth = pass === 0 ? (kill ? 5 : 4) : kill ? 2.6 : 2;
-      g.strokeStyle = pass === 0 ? `rgba(0,0,0,${0.55 * a})` : kill ? `rgba(214,52,40,${a})` : `rgba(245,240,225,${a})`;
+      g.strokeStyle = pass === 0 ? `rgba(0,0,0,${0.55 * a})` : kill ? `rgba(214,52,40,${a})` : b.hitArmour ? `rgba(150,152,150,${a})` : `rgba(245,240,225,${a})`;
       g.beginPath();
       for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
         g.moveTo(W / 2 + dx * r0, H / 2 + dy * r0);

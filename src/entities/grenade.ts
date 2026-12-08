@@ -263,7 +263,7 @@ export class GrenadeSystem {
       if (t.damage.destroyed) {
         t.destroy(g.source, ctx);
         ctx.reportHit(g.source, t, 'Destroyed');
-      } else if (res.effect) ctx.reportHit(g.source, t, res.effect);
+      } else ctx.reportHit(g.source, t, res.effect || 'Armour hit');
     }
   }
 
