@@ -11,7 +11,7 @@ import { AIRCRAFT, findAircraft, isBomber } from '../sim/flight';
 import { findTank } from '../sim/armor';
 import { crateOptions, findWeapon, InfantryClass } from '../sim/infantry';
 import { Mission } from '../sim/objectives';
-import { COUNTRYSIDE, TERRAINS } from '../sim/terrain';
+import { COUNTRYSIDE, TERRAINS, walkFloor } from '../sim/terrain';
 import { AircraftAI, TankAI } from '../ai/vehicleAI';
 import { SoldierAI } from '../ai/soldierAI';
 import { Squad } from '../ai/squad';
@@ -33,7 +33,7 @@ import { BodyBatches } from '../entities/bodyBatch';
 import type { WeaponState } from '../entities/weapon';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
-import { buildBzura, buildCountryside, buildJordanow, buildKock, buildMlawa, buildMokra, buildTomaszow, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
+import { buildBzura, buildCountryside, buildJordanow, buildKock, buildMlawa, buildMokra, buildOmaha, buildTomaszow, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
 import { World } from '../world/world';
 import { knockBuildingDebris } from '../world/buildingDamage';
 import { BreachSystem, equivalentKg, roomBlastDamage } from '../world/breach';
@@ -243,6 +243,7 @@ export class Battle implements BattleContext {
       : scenario.map === 'wizna' ? buildWizna(this.world)
       : scenario.map === 'jordanow' ? buildJordanow(this.world)
       : scenario.map === 'mlawa' ? buildMlawa(this.world)
+      : scenario.map === 'omaha' ? buildOmaha(this.world)
       : scenario.map === 'tomaszow' ? buildTomaszow(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
     if (kitRequested()) this.placeKitRow();
@@ -510,7 +511,7 @@ export class Battle implements BattleContext {
       return n;
     };
     const ok = (px: number, pz: number, maxCrowd: number): boolean =>
-      (!nav || nav.isFree(px, pz)) && !w.insideBuilding(px, pz, 1.5) && crowd(px, pz) <= maxCrowd && w.heightAt(px, pz) > w.terrain.waterLevel + 0.3;
+      (!nav || nav.isFree(px, pz)) && !w.insideBuilding(px, pz, 1.5) && crowd(px, pz) <= maxCrowd && w.heightAt(px, pz) > walkFloor(w.terrain, 0.3);
     const start = nav?.nearestFree(x, z, 14) ?? { x, z };
     if (ok(start.x, start.z, 2)) return start;
     for (const maxCrowd of [2, 4]) {

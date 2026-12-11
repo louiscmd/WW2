@@ -139,6 +139,18 @@ enterable building entered; AI watched attacking and defending each objective; o
 4. Battles 4-27 in historical order, each finished before the next starts.
 
 
+## Work log, 11 December 2026 (not yet committed)
+
+- **D-Day part 4, Omaha Beach (`omaha`, `battle-omaha`):** the beach map and battle; reference sheet below. Review
+  fixes: AI squads no longer halt or stay behind as cover anywhere on the open beach up to the foot of the sea wall
+  (new optional `TerrainDef.openBeach`), and there they run (sprint while firing) and leave obstacle cover after
+  2-4.5 s whatever the fire (src/ai/soldierAI.ts); two AI-vs-AI runs: US won at 7.8 and 8.5 min (sea wall about
+  2.5 min, draw about 4-4.5 min); the sea wall zone moved onto the promenade so the Germans hold it from
+  behind the wall; Cota's quotes corrected and the radio lines spaced out; mines tested along the path walked;
+  villas, farms and the church get the kit's grey stone texture and grey shingle roofs (`BuildingVariant.swap`), darker weathered concrete, thicker darker beach
+  obstacles, more burnt grass on the bluffs; D-Day card marks UK and Canada as coming soon. Parts 5 (landing
+  craft) and 6 (Shermans, DD tanks) next.
+
 ## Work log, 7-8 December 2026 (not yet committed)
 
 - **Tank health (f19b3ed, pushed):** health bars over tanks and a condition panel for the player's tank; ball rounds
@@ -476,6 +488,26 @@ Westerplatte museum's site plans.
 - **Departures:** the real larch-wood church is shown with the kit's brick `pl_church`; the hill's anti-tank guns are
   MG 34 nests. No Polish aircraft (none left by 18 September).
 - **Season and light:** overcast morning.
+
+### Omaha Beach, Dog Green (6 June 1944)
+- **Place:** Dog Green and Charlie sectors in front of the D-1 Vierville draw: a tidal flat about 300 m wide at low
+  water with three obstacle belts (Element C / Belgian gates furthest out, log ramps and stakes with Teller mines,
+  Czech hedgehogs), a shingle bank of round stones, the sea wall (masonry, timber further east) with the promenade
+  and seaside villas, bluffs about 40 m high with burnt grass and scrub, the draw shut by a concrete anti-tank wall,
+  Vierville and its church on the plateau, bocage inland. Map: `omaha` (sea to the north).
+- **Attackers:** 116th Infantry (29th Division) with C Company, 2nd Ranger Battalion at Charlie; 16th Infantry
+  (1st Division) at Easy Red further east (not on the map). Tide rising from low water at H-Hour 06:30.
+- **Defenders:** 352nd and 716th Infantry Divisions in Widerstandsnester 70-73 (and 68 at Les Moulins): WN 72 at
+  the draw mouth with an 88 mm casemate firing east along the beach in enfilade and a 50 mm casemate, Tobruks with
+  MGs and tank turrets, mortar pits, wire, minefields on the bluffs.
+- **Battle:** `battle-omaha` (Battle Mode, either side; the US attacks): zones `seawall` (on the promenade at
+  x -170), `draw` (WN 72), `bluff` (WN 70); src/game/battles/omaha.ts.
+- **Quotes:** "Rangers, lead the way" and "Gentlemen, we are being killed on the beaches..." are Brig. Gen. Norman
+  Cota's; "two kinds of people..." was Col. George Taylor's (16th Infantry, Easy Red) and is not used here.
+- **Departures:** compressed ground (Les Moulins about 850 m from D-1, not about 2 km); no Easy Red; the tide does
+  not rise; no landing craft (part 5) or tanks (part 6), the US spawns in the shallows; MG 34 Lafette stands in for
+  the MG 42 in the Tobruks; the 88 is scripted fire; kit buildings re-faced in the kit's grey stone with grey roofs for Norman stone.
+- **Season and light:** low grey overcast, early morning, grey sea.
 
 ## Work log, 28 November 2026 (day)
 

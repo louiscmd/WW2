@@ -53,8 +53,13 @@ export const tabScenarios = (id: CountryId, list: ScenarioDef[]): ScenarioDef[] 
     return s.mode === 'infantry' && (n[Faction.Poland] === id || n[Faction.Germany] === id);
   });
 
-/** A planned battle with its library entry (dates, history). */
-export const plannedBattles = (tab: CountryTab) => tab.planned.map((p) => ({ ...p, def: BATTLES.find((b) => b.id === p.battle) }));
+/**
+ * A planned battle with its library entry (dates, history). One already playable in this tab (its library entry lists
+ * a battle among `shown`) is no longer "coming soon" and is left out.
+ */
+export const plannedBattles = (tab: CountryTab, shown: ScenarioDef[] = []) => tab.planned
+  .map((p) => ({ ...p, def: BATTLES.find((b) => b.id === p.battle) }))
+  .filter((p) => !p.def?.battles?.some((id) => shown.some((s) => s.id === id)));
 
 const TAB_KEY = 'ww2-infantry-tab';
 

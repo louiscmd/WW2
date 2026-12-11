@@ -343,7 +343,7 @@ export class Ui {
   private infantryPanel(panel: HTMLElement): void {
     const tab = COUNTRY_TABS.find((t) => t.id === this.infantryTab) ?? COUNTRY_TABS[0];
     const battles = tabScenarios(tab.id, infantryList(allScenarios()));
-    const soon = plannedBattles(tab);
+    const soon = plannedBattles(tab, battles);
     const label = (id: CountryId): string => (id === 'US' ? 'USA' : COUNTRIES[id].name);
     panel.innerHTML = `<h2>INFANTRY</h2>
       <p class="muted">First-person infantry combat with ballistic bullets, material penetration, wounds and bleeding, suppression and seven classes. Choose a country; Germany is the enemy, and you can also take the German side in each battle.</p>

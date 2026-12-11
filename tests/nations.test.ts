@@ -27,7 +27,7 @@ describe('nations per side', () => {
     expect(nativeKit(PL) && nativeKit(DE) && kit1939(PL) && kit1939(DE)).toBe(true);
     expect(profileOf(PL).cavalry).toBe(true);
     // every existing battle keeps its 1939 pairing
-    for (const sc of [...SCENARIOS, ...battleModeScenarios()].filter((s) => !s.test)) expect(scenarioNations(sc)).toEqual(DEFAULT_NATIONS);
+    for (const sc of [...SCENARIOS, ...battleModeScenarios()].filter((s) => !s.test && !s.nations)) expect(scenarioNations(sc)).toEqual(DEFAULT_NATIONS);
   });
 
   it('keeps the 1939 kit on the default pairing', () => {
@@ -140,8 +140,12 @@ describe('infantry country tabs', () => {
     const us = COUNTRY_TABS.find((t) => t.id === 'US')!;
     expect(us.planned[0].battle).toBe('d-day');
     expect(us.planned[0].name).toMatch(/Omaha/);
-    expect(tabScenarios('US', infantryBattles(all, false))).toHaveLength(0);
-    expect(tabScenarios('US', infantryBattles(all, true)).map((s) => s.id)).toEqual(['battle-omaha-test']);
+    expect(tabScenarios('US', infantryBattles(all, false)).map((s) => s.id)).toEqual(['battle-omaha']);
+    expect(tabScenarios('US', infantryBattles(all, true)).map((s) => s.id)).toEqual(['battle-omaha', 'battle-omaha-test']);
+    // Omaha is playable now: no longer "coming soon" under the USA, still planned for the British beaches
+    const usShown = tabScenarios('US', infantryBattles(all, false));
+    expect(plannedBattles(us, usShown).map((p) => p.battle)).not.toContain('d-day');
+    expect(plannedBattles(COUNTRY_TABS.find((t) => t.id === 'UK')!, []).map((p) => p.battle)).toContain('d-day');
     // a battle shows under the tab of either team's nation (e.g. Japan as the Axis team)
     const pacific = { ...all.find((x) => x.id === 'battle-omaha-test')!, id: 'x-iwo', nations: { [PL]: 'US', [DE]: 'JP' } } as (typeof all)[number];
     expect(tabScenarios('JP', [pacific]).map((s) => s.id)).toEqual(['x-iwo']);
@@ -166,5 +170,20 @@ describe('infantry country tabs', () => {
     const broken = { getItem: (): string | null => { throw new Error('blocked'); }, setItem: (): void => { throw new Error('blocked'); } };
     expect(loadCountryTab(broken)).toBe('PL');
     expect(() => saveCountryTab('US', broken)).not.toThrow();
+  });
+});
+
+describe('Omaha Beach battle', () => {
+  const sc = battleModeScenarios().find((s) => s.id === 'battle-omaha')!;
+
+  it('is the US against Germany on the Omaha map, the Americans attacking', () => {
+    expect(sc).toBeDefined();
+    expect(sc.test).toBeFalsy();
+    expect(sc.map).toBe('omaha');
+    expect(scenarioNations(sc)).toEqual({ [PL]: 'US', [DE]: 'DE' });
+    expect(sc.attacker).toBe(PL);
+    expect(sc.zones.map((z) => z.id)).toEqual(['seawall', 'draw', 'bluff']);
+    expect(sc.tickets[PL]).toBeGreaterThan(sc.tickets[DE]);
+    expect(BATTLES.find((b) => b.id === 'd-day')!.battles).toEqual(['battle-omaha']);
   });
 });

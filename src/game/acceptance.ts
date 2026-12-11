@@ -5,6 +5,7 @@
 // building, cover points inside solid objects, and they report the distances that decide how a map plays
 // (from each main base to the first objective, along the route a soldier would walk).
 import type { Battle } from './battle';
+import { walkFloor } from '../sim/terrain';
 
 export interface CheckResult {
   battle: string;
@@ -37,6 +38,8 @@ export function checkBattle(b: Battle): CheckResult {
     return hit;
   };
   const wet = (x: number, z: number): boolean => w.heightAt(x, z) < t.waterLevel + 0.3;
+  // spawns: a beach men wade ashore on (TerrainDef.wadeDepth) may have them in shallow water
+  const tooDeep = (x: number, z: number): boolean => w.heightAt(x, z) < walkFloor(t, 0.3);
 
   for (const s of b.spawns) {
     const { x, z } = s.pos;
@@ -46,7 +49,7 @@ export function checkBattle(b: Battle): CheckResult {
     let blocked = 0;
     for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) if (w.insideBuilding(x + i * 3, z + j * 3, 0.4)) blocked++;
     if (blocked > 12) issues.push(`spawn ${s.def.id}: ${blocked} of 25 scatter points round it are inside buildings`);
-    if (wet(x, z)) issues.push(`spawn ${s.def.id} is in the water`);
+    if (tooDeep(x, z)) issues.push(`spawn ${s.def.id} is in the water`);
     if (solidAt(x, z, 0.4, w.heightAt(x, z))) issues.push(`spawn ${s.def.id} is inside a wall or object`);
     if (w.nav && !w.nav.isFree(x, z)) issues.push(`spawn ${s.def.id} is on a blocked navigation cell`);
   }

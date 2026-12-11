@@ -566,7 +566,11 @@ export class SoldierAI {
         // Leap-frog: from cover to the next cover that is closer to the objective.
         const o = this.order;
         const myD = Math.hypot(o.x - s.pos.x, o.z - s.pos.z);
-        if (!this.cover || (this.coverTime > (6 + aiRand() * 4) / this.personality.aggression && supp < this.personality.courage - 0.1)) {
+        // On an open beach under the guns (TerrainDef.openBeach) an obstacle is only a breather: lying there
+        // is death too, so men leave it after a few seconds whatever the fire, and run on if no cover is ahead.
+        const onBeach = ctx.world.terrain.openBeach?.(s.pos.x, s.pos.z) ?? false;
+        const dwell = onBeach ? 2 + aiRand() * 2.5 : (6 + aiRand() * 4) / this.personality.aggression;
+        if (!this.cover || (this.coverTime > dwell && (onBeach || supp < this.personality.courage - 0.1))) {
           const dx = (o.x - s.pos.x) / (myD || 1), dz = (o.z - s.pos.z) / (myD || 1);
           const reach = 18 + aiRand() * 8;
           const ahead = new Vector3(s.pos.x + dx * reach, 0, s.pos.z + dz * reach);
@@ -577,7 +581,7 @@ export class SoldierAI {
             this.cover = c;
             c.claimedBy = s.id;
             this.coverTime = 0;
-          } else if (!wantCover) {
+          } else if (!wantCover || onBeach) {
             this.releaseCover();
           }
         }
@@ -873,7 +877,10 @@ export class SoldierAI {
         const dl = Math.hypot(dx, dz) || 1;
         const moveYaw = Math.atan2(-dx, -dz);
         let rel = wrapRad(moveYaw - s.yaw);
-        if (!engaging) {
+        // across an open beach under fire (TerrainDef.openBeach) an attacker runs for the shore, firing or not
+        const beachRun = this.order?.mode === 'attack' && !this.holdPosition && d > 6 &&
+          (ctx.world.terrain.openBeach?.(s.pos.x, s.pos.z) ?? false);
+        if (!engaging || beachRun) {
           s.yaw += clamp(wrapRad(moveYaw - s.yaw), -4 * dt, 4 * dt);
           rel = wrapRad(moveYaw - s.yaw);
         }
@@ -883,7 +890,7 @@ export class SoldierAI {
           this.sidestep -= dt;
           input.right += this.sidestepDir;
         }
-        input.sprint = (!engaging && d > 25 && s.injury.suppression < 0.4) || (!!this.scatter && ctx.time < this.scatter.until);
+        input.sprint = (!engaging && d > 25 && s.injury.suppression < 0.4) || (!!this.scatter && ctx.time < this.scatter.until) || beachRun;
         moving = dl > 0.1;
       } else if (this.cover && moveTo.x === this.cover.x) {
         s.setStance('crouch');

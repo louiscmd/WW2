@@ -248,6 +248,12 @@ export class Squad {
       this.swapTimer = aiRange(8, 20) / sideTemper(ctx, this.faction).aggression;
     }
     const turn = plan?.spotTurn ?? 0;
+    // On a beach men wade ashore on (TerrainDef.wadeDepth), the water and the open wet sand are no place to
+    // stop: nobody halts or stays behind as cover there, everyone keeps going for the shore.
+    const ter = ctx.world.terrain;
+    const onOpenBeach = (m: SoldierAI): boolean => ter.openBeach
+      ? ter.openBeach(m.s.pos.x, m.s.pos.z)
+      : ter.wadeDepth !== undefined && ctx.world.heightAt(m.s.pos.x, m.s.pos.z) < ter.waterLevel + 1.8;
     men.forEach((m, i) => {
       if (m.playerLed) return;
       // Each man takes his own spot around where the squad is going.
@@ -262,11 +268,11 @@ export class Squad {
         case 'advance':
           m.order = mo;
           if (m !== lead) m.leader = lead.s;
-          if (paused) m.holdPosition = true;
+          if (paused && !onOpenBeach(m)) m.holdPosition = true;
           break;
         case 'bound': {
           m.order = mo;
-          const covering = mg || m.team !== this.moving;
+          const covering = (mg || m.team !== this.moving) && !onOpenBeach(m);
           if (covering) {
             m.holdPosition = true;
             if (mg || aiRand() < 0.3) m.suppressAt = suppressAt;

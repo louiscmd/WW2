@@ -1,6 +1,7 @@
 // Grid navigation for ground AI (soldiers and tanks): obstacles are rasterised from the collision
 // world, water and steep slopes are blocked, and A* finds paths that are then string-pulled.
 import { CollisionWorld } from './collision';
+import { walkFloor } from '../sim/terrain';
 
 export interface NavPoint {
   x: number;
@@ -92,7 +93,7 @@ export class NavGrid {
       for (let i = 0; i < this.cols; i++) {
         const x = this.minX + (i + 0.5) * cell, z = this.minZ + (j + 0.5) * cell;
         const h = col.heightAt(x, z);
-        if (h < col.terrain.waterLevel + 0.15) {
+        if (h < walkFloor(col.terrain, 0.15)) {
           // water, unless a deck (bridge, jetty) lies just above it to walk on
           const deck = col.groundAt(x, z, col.terrain.waterLevel + 2.5, 0);
           if (deck < col.terrain.waterLevel + 0.5) this.blocked[j * this.cols + i] = 1;

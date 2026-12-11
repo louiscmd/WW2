@@ -661,7 +661,9 @@ export class Soldier implements Combatant {
     const right = new Vector3(-fwd.z, 0, fwd.x);
     const wish = fwd.multiplyScalar(input.forward).addScaledVector(right, input.right);
     if (wish.lengthSq() > 1) wish.normalize();
-    wish.multiplyScalar(this.maxSpeed());
+    // wading, shingle, soft sand: the ground itself slows a man down (maps with a footing function)
+    const ft = ctx.world.terrain.footing;
+    wish.multiplyScalar(this.maxSpeed() * (ft && this.onGround ? ft(this.pos.x, this.pos.z, this.pos.y) : 1));
     const k = this.onGround ? Math.min(1, 10 * dt) : Math.min(1, 1.5 * dt);
     this.vel.x += (wish.x - this.vel.x) * k;
     this.vel.z += (wish.z - this.vel.z) * k;

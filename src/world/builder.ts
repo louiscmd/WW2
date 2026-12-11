@@ -33,6 +33,8 @@ export interface BuildingVariant {
   mirror?: boolean;
   /** Name of a kit plaster material (bld_plaster_ochre / cream / grey) for the facade. */
   plaster?: string;
+  /** Further kit materials swapped by name (e.g. red roof tiles for grey sheet, for a region's slate roofs). */
+  swap?: Record<string, string>;
 }
 
 /** Reverses the triangle order of a non-indexed geometry (after a mirroring transform). */
@@ -525,8 +527,9 @@ export class Builder {
       if (ms < 0) flipWinding(geom);
       // re-plastered variant: the facade plaster swapped for another kit plaster (same texture set and
       // batch, another colour), so identical neighbours do not share one colour
-      const repl = variant.plaster && part.material.name.startsWith('bld_plaster_') && part.material.name !== 'bld_plaster_white'
-        ? kitMaterial(variant.plaster) : null;
+      const swapTo = variant.swap?.[part.material.name];
+      const repl = (swapTo ? kitMaterial(swapTo) : null) ?? (variant.plaster && part.material.name.startsWith('bld_plaster_') && part.material.name !== 'bld_plaster_white'
+        ? kitMaterial(variant.plaster) : null);
       const material = repl ?? part.material;
       let list = this.buckets.get(material);
       if (!list) this.buckets.set(material, (list = []));

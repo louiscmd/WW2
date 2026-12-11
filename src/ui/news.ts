@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-11-omaha-beach', date: '2026-12-11', title: 'New map: Omaha Beach',
+    text: 'D-Day, 6 June 1944. Wade ashore at Dog Green with the 116th Infantry and the Rangers, cross the open sand and the obstacles to the sea wall, take WN 72 at the Vierville draw and climb to WN 70 on the bluff. Or hold the bluffs as the Germans. Landing craft and tanks come next.',
+    art: { word: 'OMAHA', tone: 'steel' }, action: { play: 'battle-omaha' },
+  },
+  {
     id: '2026-12-11-omaha-weapons', date: '2026-12-11', title: 'Garand, Thompson, MG 42',
     text: 'The weapons of D-Day: the Americans carry the M1 Garand (listen for the ping of the empty clip), the Thompson, the BAR with its slow and fast rates, the M1911, the scoped M1903A4, Mk 2 grenades and the bazooka. The Germans of 1944 answer with the MG 42, the MP 40, the Gewehr 43, the P 38 and the Panzerfaust; a rare StG 44 waits in their crates. N changes the BAR\'s rate and the bazooka\'s sight range.',
     art: { word: 'GARAND', tone: 'olive' }, action: { open: 'infantry' },

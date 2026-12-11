@@ -14,6 +14,7 @@ import { DIVE, LEVEL_LOW, LEVEL_MEDIUM, RaidPilotAI, RaidPlan } from '../ai/raid
 import { findAircraft } from '../sim/flight';
 import { jordanowEvents } from './battles/jordanow';
 import { mlawaEvents } from './battles/mlawa';
+import { omahaEvents } from './battles/omaha';
 import { tomaszowEvents } from './battles/tomaszow';
 
 export interface ScriptedEvent {
@@ -484,6 +485,7 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
   if (map === 'jordanow') return jordanowEvents();
   if (map === 'mlawa') return mlawaEvents();
   if (map === 'tomaszow') return tomaszowEvents();
+  if (map === 'omaha') return omahaEvents();
   // Air theatre
   return [
     { id: 'distant-guns', at: 60, repeat: 60, run: (bb) => distantGuns(bb, rand(bb.rng, 250, 310), 8000) },

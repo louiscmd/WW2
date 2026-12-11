@@ -120,7 +120,7 @@ export const BATTLES: BattleDef[] = [
     history: 'Four battles for the Gustav Line; the Polish II Corps raised its flag over the ruined monastery on 18 May 1944.' },
   // ---- 1944 ----
   { id: 'd-day', year: 1944, dates: '6 June 1944', name: 'D-Day: the Normandy landings', place: 'Normandy, France', environment: 'normandy-coast',
-    matchups: [m('US', 'DE', 'Omaha and Utah beaches'), m('UK', 'DE', 'Gold and Sword beaches'), m('CA', 'DE', 'Juno Beach')], status: 'planned',
+    matchups: [m('US', 'DE', 'Omaha Beach playable; Utah coming soon'), m('UK', 'DE', 'Gold and Sword beaches: coming soon'), m('CA', 'DE', 'Juno Beach: coming soon')], status: 'playable', battles: ['battle-omaha'],
     history: 'The largest seaborne invasion in history: five beaches, airborne landings, and a foothold in France by nightfall.' },
   { id: 'bagration', year: 1944, dates: '22 June - 19 August 1944', name: 'Operation Bagration', place: 'Byelorussia', environment: 'byelorussian-forest',
     matchups: [m('SU', 'DE')], status: 'planned',

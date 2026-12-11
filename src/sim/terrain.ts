@@ -6,6 +6,7 @@ import { clamp, fbm, lerp, smoothstep, valueNoise } from '../core/math';
 import { jordanowTerrain } from './terrains/jordanow';
 import { mlawaTerrain } from './terrains/mlawa';
 import { tomaszowTerrain } from './terrains/tomaszow';
+import { omahaTerrain } from './terrains/omaha';
 
 export type Surface = 'sand' | 'grass' | 'forest' | 'dirt' | 'road' | 'fieldA' | 'fieldB' | 'fieldC' | 'mud' | 'concrete';
 
@@ -57,6 +58,32 @@ export interface TerrainDef {
   typedRoads: Road[];
   rails: Vec2[][];
   lakes: Lake[];
+  // ---- Optional (sea beaches) ----
+  /**
+   * Water shallower than this (m) is ground the AI walks and spawns may use: a beach at low tide, where men
+   * wade ashore. Unset: the waterline is the edge of the walkable ground.
+   */
+  wadeDepth?: number;
+  /** Colour of the water plane (default a dark green-grey). */
+  waterColor?: number;
+  /** Speed factor for men on foot here (1 = firm ground; water, shingle and soft sand are slower). */
+  footing?(x: number, z: number, h: number): number;
+  /** Extra render weights taken before the usual ones: [channel, weight] (channels as in surfaceWeights). */
+  paint?(x: number, z: number, h: number): [number, number][];
+  /**
+   * True on the open beach men are crossing under fire (the water, the sand, the shingle, the foot of the sea
+   * wall): the AI does not halt or stay behind as covering fire there. Unset on a wading beach: below the
+   * waterline + 1.8 m.
+   */
+  openBeach?(x: number, z: number): boolean;
+}
+
+/**
+ * The lowest ground the AI walks on and spawns may use: the waterline plus `margin`, or below the waterline
+ * on a beach men wade ashore on (TerrainDef.wadeDepth).
+ */
+export function walkFloor(t: TerrainDef, margin: number): number {
+  return t.wadeDepth !== undefined ? t.waterLevel - t.wadeDepth : t.waterLevel + margin;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -126,6 +153,7 @@ export function surfaceWeights(t: TerrainDef, x: number, z: number, h: number, o
     out[ch] += v;
     rest -= v;
   };
+  if (t.paint) for (const [ch, w] of t.paint(x, z, h)) take(ch, w);
   const wl = t.waterLevel;
   const shoreNoise = 0.6 * valueNoise(x / 13, z / 13, 3);
   const shore = 1 - smoothstep(wl + 0.5 + shoreNoise, wl + (t.sandyShore ? 2.4 : 1.6) + shoreNoise, h);
@@ -1012,4 +1040,5 @@ export const TERRAINS: Record<string, TerrainDef> = {
   get jordanow() { return jordanowTerrain; },
   get mlawa() { return mlawaTerrain; },
   get tomaszow() { return tomaszowTerrain; },
+  get omaha() { return omahaTerrain; },
 };
