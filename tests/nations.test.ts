@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Faction, findMunition } from '../src/sim/ballistics';
-import { activeNations, DEFAULT_NATIONS, kit1939, nationOf, nativeKit, profileOf, scenarioNations, setActiveNations, sideArmy, sideLabel, sideName } from '../src/sim/nations';
+import { activeNations, DEFAULT_NATIONS, kit1939, nationOf, nativeKit, profileOf, scenarioNations, setActiveNations, sideArmy, sideLabel, sideName, soldierVariant } from '../src/sim/nations';
 import { crateOptions, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, rankName, US_PLANNED } from '../src/sim/infantry';
 import { CATALOG } from '../src/sim/countries';
 import { deployTanks } from '../src/game/tankDeploy';
@@ -76,7 +76,18 @@ describe('US vs Germany test battle', () => {
     expect(rankName(DE, InfantryClass.SquadLeader)).toBe('Unteroffizier');
     expect(uniformsFor(PL)[0].name).toBe('M1941 field jacket');
     expect(headgearFor(PL).every((h) => h.kind === 'helmetUS')).toBe(true);
+    // Germany in Normandy: the 1944 look (M43 blouse, M42 helmet)
+    expect(uniformsFor(DE)[0].name).toBe('Feldbluse M43');
+    expect(headgearFor(DE).every((h) => h.kind === 'helmetDE44')).toBe(true);
+    expect(soldierVariant(PL)).toBe('us');
+    expect(soldierVariant(DE)).toBe('de44');
+  });
+
+  it('keeps the 1939 soldiers for Poland vs Germany', () => {
+    expect(soldierVariant(PL)).toBe('pl');
+    expect(soldierVariant(DE)).toBe('de');
     expect(uniformsFor(DE)[0].name).toBe('Feldbluse M36');
+    expect(headgearFor(DE)[0].kind).toBe('helmetDE');
   });
 
   it('gives every US class a working placeholder loadout and crate', () => {

@@ -251,10 +251,26 @@ def thicken(ob, t=0.004):
     bpy.ops.object.modifier_apply(modifier=sol.name)
 
 
+# Where each variant's trousers end (metres above/below a joint) and what covers the leg below them:
+# de (Germany 1939): marching boots; pl (Poland 1939): puttees and ankle boots; us (US Army 1944): M1938
+# canvas leggings over russet service shoes; de44 (Germany 1944): canvas gaiters (Gamaschen) and ankle boots.
+LEGWEAR = {'pl': 'puttees', 'us': 'leggings', 'de44': 'gaiters'}
+
+
+def trouser_stop(J, nation):
+    if nation == 'de':
+        return J['knee.L'].z - 0.20
+    if nation == 'us':
+        return J['knee.L'].z - 0.17
+    if nation == 'de44':
+        return J['ankle.L'].z + 0.135
+    return J['knee.L'].z - 0.10
+
+
 def garments(body, J, nation):
     """One nation's uniform as {name: object}: 'tunic' (torso and sleeves to the belt), 'skirt' (the tunic
-    below the belt), 'trousers', and legwear: 'boots' (Germany, marching boots) or 'puttees' and 'shoes'
-    (Poland, puttees over the trousers and ankle boots)."""
+    below the belt), 'trousers', and legwear: 'boots' (Germany 1939, marching boots) or a wrap over the lower
+    leg ('puttees', 'leggings' or 'gaiters', see LEGWEAR) and 'shoes'."""
     out = {}
     src = body.copy()
     src.data = body.data.copy()  # untouched copy for the clearance tests and UV transfer
@@ -262,7 +278,7 @@ def garments(body, J, nation):
     neck_z = J['neck'].z - 0.03
     crotch = J['hip.L'].z - 0.075
     belt_z = J['waist'].z - 0.005
-    hem_z = crotch - 0.03
+    hem_z = crotch - 0.03 if nation != 'us' else crotch - 0.005  # the M1941 field jacket is a little shorter
     # --- Tunic above the belt: torso and arms, cuffs at the wrist ---
     def tunic_face(c, f):
         part, t, sd = classify(c, J)
@@ -294,7 +310,7 @@ def garments(body, J, nation):
     # --- Skirt of the tunic, belt to hem ---
     out['skirt'] = skirt(src, J, belt_z, hem_z, clearance=0.036, flare=0.02, name=f'{nation}_skirt')
     # --- Trousers: from under the skirt down ---
-    stop = J['knee.L'].z - (0.20 if nation == 'de' else 0.10)
+    stop = trouser_stop(J, nation)
 
     def trouser_face(c, f):
         part, t, sd = classify(c, J)
@@ -304,8 +320,9 @@ def garments(body, J, nation):
 
     def trouser_clear(p):
         part, t, sd = classify(p, J)
-        if nation == 'pl' and p.z < stop + 0.08:
-            return 0.03  # gathered and bloused over the top of the puttees
+        if nation in LEGWEAR and p.z < stop + 0.08:
+            # gathered and bloused over the top of the puttees (Poland), tucked into leggings or gaiters
+            return {'pl': 0.03, 'us': 0.024, 'de44': 0.022}[nation]
         if p.z > hem_z - 0.02:
             return 0.014  # inside the tunic skirt
         if part == 'thigh':
@@ -329,20 +346,29 @@ def garments(body, J, nation):
         out['boots'] = boots
     else:
         top = stop + 0.01
+        kind = LEGWEAR[nation]
+        # bottom edge: puttees end at the top of the ankle boot; leggings and gaiters come down over it
+        low = J['ankle.L'].z + (0.035 if nation == 'pl' else 0.022)
 
-        def puttee_face(c, f):
+        def wrap_face(c, f):
             part, t, sd = classify(c, J)
-            return part == 'shin' and J['ankle.L'].z < c.z < top + 0.03
-        puttees = _extract(body, puttee_face, 'pl_puttees')
-        drape(puttees, src, lambda p: 0.014 + 0.005 * max(0.0, (p.z - 0.2) / 0.2), repeat=40)
-        cut(puttees, Vector((0, 0, top)), Vector((0, 0, 1)))
-        cut(puttees, Vector((0, 0, J['ankle.L'].z + 0.035)), Vector((0, 0, -1)))
-        out['puttees'] = puttees
+            return part == 'shin' and J['ankle.L'].z - (0.0 if nation == 'pl' else 0.01) < c.z < top + 0.03
+        wrap = _extract(body, wrap_face, f'{nation}_{kind}')
+        if nation == 'pl':
+            clear = lambda p: 0.014 + 0.005 * max(0.0, (p.z - 0.2) / 0.2)
+        elif nation == 'us':  # stiff canvas, nearly straight, standing off the calf
+            clear = lambda p: 0.017 + 0.004 * max(0.0, (p.z - 0.2) / 0.2) + (0.006 if p.z < J['ankle.L'].z + 0.05 else 0.0)
+        else:  # short gaiters strapped round the ankle
+            clear = lambda p: 0.016 + (0.006 if p.z < J['ankle.L'].z + 0.05 else 0.0)
+        drape(wrap, src, clear, repeat=40)
+        cut(wrap, Vector((0, 0, top)), Vector((0, 0, 1)))
+        cut(wrap, Vector((0, 0, low)), Vector((0, 0, -1)))
+        out[kind] = wrap
 
         def shoe_face(c, f):
             part, t, sd = classify(c, J)
             return part == 'foot' or (part == 'shin' and c.z < J['ankle.L'].z + 0.08)
-        shoes = _extract(body, shoe_face, 'pl_shoes')
+        shoes = _extract(body, shoe_face, f'{nation}_shoes')
         drape(shoes, src, lambda p: 0.011, repeat=50, sole=True)
         cut(shoes, Vector((0, 0, J['ankle.L'].z + 0.055)), Vector((0, 0, 1)))
         out['shoes'] = shoes

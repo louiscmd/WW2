@@ -15,6 +15,14 @@ did not open). `npm run typecheck` and `npm test` must pass. Never leave a Blend
 Budgets (triangles): soldier 27k full / 6.6k / 1.9k LOD; tank LOD0 ≤ 30k, `_lod1` ≤ 6k; small building ≤ 8k,
 large building ≤ 25k. Textures: JPEG, 1024 max per asset unless it is a shared tiling texture.
 
+Soldiers (`tools/blender/soldier.py`, one `public/models/soldier.glb`): four variants on one skeleton and one set of
+clips, chosen by `soldierVariant()` in `src/sim/nations.ts`: `pl`, `de` (1939), `us` (US Army, Omaha 1944) and
+`de44` (Germany 1944, used whenever Germany fights anyone but Poland). Each has `<v>_kit`, `lod1_<v>`, `lod2_<v>`;
+headgear `helmet_wz31`, `helmet_m35`, `helmet_m1` (+`_net`, `_nco`, `_off`), `helmet_m42` (+`_net`), caps; packs
+`pack`, `pack_us`; insignia meshes `us_patch29`, `us_patch1`, `us_rank_pfc`, `us_rank_ssgt`, `de44_rank_gefr`, `de44_rank_ogefr`,
+`de44_rank_uffz` (shown by class in `riggedSoldier.ts`). The 1944 cloth normal maps are 1024 (1939: 2048).
+Previews: `tools/blender/preview_soldier44.py -- <out_prefix> [glb]` (1939 soldiers beside the 1944 ones).
+
 ## Tanks: `public/models/tanks/<id>.glb`, scripts `tools/blender/tanks/<id>.py`
 
 Ids are the `TankSpec.id` values in `src/sim/armor.ts` (`7tp`, `vickers_e`, `tks`, `pz1b`, `pz2c`, `pz3e`).

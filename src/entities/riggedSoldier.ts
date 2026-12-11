@@ -14,7 +14,7 @@ import { clamp } from '../core/math';
 import type { SoldierLook } from '../core/settings';
 import { Faction } from '../sim/ballistics';
 import { FACES, headgearFor, pickIndex, uniformsFor } from '../sim/uniforms';
-import { profileOf } from '../sim/nations';
+import { soldierVariant, type SoldierVariant } from '../sim/nations';
 import { PALETTE } from '../world/assets';
 import { SHADOW_LAYER } from '../world/lod';
 import type { CollisionWorld } from '../world/collision';
@@ -24,6 +24,22 @@ import { bakeFigure } from './bodyBatch';
 
 /** Metres travelled per second by each clip at its natural rate (printed by the Blender script). */
 const NATURAL: Record<string, number> = { walk: 1.009, run: 2.343, sprint: 3.288, crouch_walk: 0.774, prone_crawl: 0.443 };
+
+/**
+ * Default colours of each soldier variant's tinted materials (the uniform comes from the look). Kept in step with
+ * LOD_TINT in tools/blender/soldier_bake.py, which bakes them into the distant versions.
+ */
+const VARIANT_COLOURS: Record<SoldierVariant, Record<string, number>> = {
+  pl: { legwear: 0x5d5a3c, boots: 0x3a2414, helmet: PALETTE.plHelmet, leather: 0x4a2e1a, canvas: 0x6b6547, metal_paint: 0x58593f },
+  de: { legwear: 0x17130f, boots: 0x15110d, helmet: PALETTE.deHelmet, leather: 0x17140f, canvas: 0x5d5c4b, metal_paint: 0x4b5148 },
+  // US 1944: wool trousers (OD shade 33) darker than the jacket, khaki M1938 leggings and web gear, russet shoes
+  us: { trousers: 0x5a5540, legwear: 0x9a8f6a, boots: 0x5a3520, helmet: 0x4a4c34, leather: 0x5a3520, canvas: 0x8f8462, metal_paint: 0x4a4c34 },
+  // Germany 1944: canvas gaiters, black ankle boots, M42 in field grey
+  de44: { legwear: 0x6a6550, boots: 0x15110d, helmet: 0x50544a, leather: 0x17140f, canvas: 0x5d5c4b, metal_paint: 0x4b5148 },
+};
+
+/** A glTF mesh or one of its primitives ('name', 'name_1', 'name_2' ...). */
+const isPart = (n: string, base: string): boolean => n === base || (n.startsWith(base + '_') && /^\d+$/.test(n.slice(base.length + 1)));
 
 const matCache = new Map<string, MeshStandardMaterial>();
 function tinted(src: MeshStandardMaterial, hex: number): MeshStandardMaterial {
@@ -171,7 +187,8 @@ export class RiggedSoldier {
   private act: { kind: HandAction; t: number; bolt: boolean } = { kind: 'none', t: 0, bolt: false };
 
   /** fp: first-person arms only (the viewmodel). */
-  constructor(faction: Faction, look: SoldierLook, private readonly fp = false) {
+  /** cls: the soldier's InfantryClass (rank insignia), -1 when unknown. */
+  constructor(faction: Faction, look: SoldierLook, private readonly fp = false, cls = -1) {
     const src = soldierAsset()!;
     const inner = cloneSkinned(src.scene) as Group;
     inner.rotation.y = Math.PI; // the glTF faces +Z; the game's soldier faces -Z
@@ -208,7 +225,7 @@ export class RiggedSoldier {
       a.setEffectiveWeight(0);
       this.actions[clip.name] = a;
     }
-    this.dress(inner, faction, look);
+    this.dress(inner, faction, look, cls);
     if (!fp) {
       // Every man a little different: a mix of the face shape keys (tools/blender/soldier.py face_shapes)
       // and +-2 % in height (within the head hit sphere, so aiming is unaffected).
@@ -282,20 +299,30 @@ export class RiggedSoldier {
     if (left) arm('L', left, poleL);
   }
 
-  /** Country uniform colours, kit and headgear. */
-  private dress(inner: Group, faction: Faction, look: SoldierLook): void {
-    // the model family of the team's nation (sim/nations.ts): the PL or DE body and kit until a nation has its own
-    const prof = profileOf(faction);
-    const pl = prof.body === 'PL';
+  /** Country uniform colours, kit, headgear and insignia (division patch, rank by infantry class). */
+  private dress(inner: Group, faction: Faction, look: SoldierLook, cls: number): void {
+    // the soldier variant of the team in this battle (sim/nations.ts): pl, de (1939), us, de44 (1944)
+    const v = soldierVariant(faction);
     const uni = pickIndex(uniformsFor(faction), look.uniform).color;
     const hg = pickIndex(headgearFor(faction), look.headgear);
-    const colours: Record<string, number> = {
-      uniform: uni, skin: pickIndex(FACES, look.face).skin,
-      legwear: pl ? 0x5d5a3c : 0x17130f, boots: pl ? 0x3a2414 : 0x15110d,
-      helmet: pl ? PALETTE.plHelmet : PALETTE.deHelmet, leather: pl ? 0x4a2e1a : 0x17140f,
-      canvas: pl ? 0x6b6547 : 0x5d5c4b, metal_paint: pl ? 0x58593f : 0x4b5148,
-      ...prof.colours,
-    };
+    const colours: Record<string, number> = { uniform: uni, skin: pickIndex(FACES, look.face).skin, ...VARIANT_COLOURS[v] };
+    const helmet = { pl: 'helmet_wz31', de: 'helmet_m35', us: 'helmet_m1', de44: 'helmet_m42' }[v];
+    const helmetOn = hg.kind.startsWith('helmet');
+    const net = helmetOn && !!hg.foliage && (v === 'us' || v === 'de44');
+    // rank by class (InfantryClass: 1-3 PFC / Gefreiter, 3 Obergefreiter for Germany, 6 squad leader); the 29th Division's patch, and its
+    // NCOs' horizontal stripe on the back of the helmet
+    const nco = cls === 6;
+    const shown = new Set<string>([
+      'body', `${v}_kit`,
+      ...(helmetOn ? [helmet] : []),
+      ...(net ? [`${helmet}_net`] : []),
+      ...(v === 'pl' && hg.kind === 'capPL' ? ['cap_pl'] : []),
+      ...(v === 'de' && hg.kind === 'capDE' ? ['cap_de'] : []),
+      ...(look.equipment.pack ? [v === 'us' ? 'pack_us' : 'pack'] : []),
+      ...(look.equipment.breadBag && v !== 'us' ? ['breadbag'] : []),
+      ...(v === 'us' ? ['us_patch29', ...(nco ? ['us_rank_ssgt', 'helmet_m1_nco'] : cls >= 1 && cls <= 3 ? ['us_rank_pfc'] : [])] : []),
+      ...(v === 'de44' ? (nco ? ['de44_rank_uffz'] : cls === 3 ? ['de44_rank_ogefr'] : cls >= 1 && cls <= 2 ? ['de44_rank_gefr'] : []) : []),
+    ]);
     inner.traverse((o) => {
       const m = o as SkinnedMesh;
       if (!m.isMesh) return;
@@ -315,30 +342,23 @@ export class RiggedSoldier {
         m.castShadow = false;
         return;
       }
-      const nat = pl ? 'pl' : 'de';
-      if (n.startsWith('fp_arms')) m.visible = false;
-      else if (n.startsWith('lod1_') || n.startsWith('lod2_')) {
+      const lod = /^lod([12])_([a-z0-9]+)(?:_\d+)?$/.exec(n);
+      if (lod) {
         m.visible = false;
-        if (n.startsWith(`lod1_${nat}`)) this.detail[1].push(m);
-        else if (n.startsWith(`lod2_${nat}`)) this.detail[2].push(m);
-      } else if (n.startsWith('de_kit')) {
-        m.visible = !pl;
-        if (!pl) this.detail[0].push(m);
-      } else if (n.startsWith('pl_kit')) {
-        m.visible = pl;
-        if (pl) this.detail[0].push(m);
-      } else if (n.startsWith('body')) this.detail[0].push(m);
-      else if (n.startsWith('pack')) m.visible = look.equipment.pack;
-      else if (n.startsWith('breadbag')) m.visible = look.equipment.breadBag;
-      else if (n.startsWith('helmet_m35')) m.visible = !pl && hg.kind === 'helmetDE';
-      else if (n.startsWith('helmet_wz31')) m.visible = pl && (hg.kind === 'helmetPL' || hg.kind === 'helmetUS');
-      else if (n.startsWith('cap_de')) m.visible = !pl && hg.kind === 'capDE';
-      else if (n.startsWith('cap_pl')) m.visible = pl && hg.kind === 'capPL';
+        if (lod[2] === v) this.detail[Number(lod[1])].push(m);
+      } else {
+        let on = false;
+        for (const b of shown) if (isPart(n, b)) on = true;
+        m.visible = on;
+        if (on && (isPart(n, 'body') || isPart(n, `${v}_kit`))) this.detail[0].push(m);
+      }
       // straps, badges and the canteen: sub-pixel beyond the far detail distance
       const part = /^(helmet|cap|breadbag).*_(\d+)$/.exec(n);
-      if (m.visible && part && Number(part[2]) > 1) this.accessories.push(m);
+      const small = /^(us_patch|us_rank|de44_rank|helmet_m1_nco|helmet_m1_off)/.test(n);
+      if (m.visible && ((part && Number(part[2]) > 1) || small)) this.accessories.push(m);
       // the figure's shadow: the far body and the larger kit (see setShadows)
-      if (n.startsWith(`lod2_${nat}`) || (m.visible && ((part && Number(part[2]) === 1) || n === 'pack'))) this.shadowCasters.add(m);
+      const big = (part && Number(part[2]) === 1) || n === 'pack' || isPart(n, 'pack_us');
+      if ((lod && lod[1] === '2' && lod[2] === v) || (m.visible && big && !small)) this.shadowCasters.add(m);
     });
     // A living figure is culled with a sphere round its middle (2.2 m: any pose, prone included) instead of
     // being drawn behind the camera too; the skinned geometry's own bounds do not follow the bones. The

@@ -108,7 +108,7 @@ class SoldierModel {
   constructor(faction: Faction, gunLength: number, look: SoldierLook) {
     // the model family of the team's nation (sim/nations.ts): the PL or DE body until a nation has its own
     const nat = profileOf(faction);
-    const pl = nat.body === 'PL';
+    const pl = nat.body !== 'DE';
     const uni = pickIndex(uniformsFor(faction), look.uniform);
     const hg = pickIndex(headgearFor(faction), look.headgear);
     const face = pickIndex(FACES, look.face);
@@ -416,7 +416,7 @@ export class Soldier implements Combatant {
     this.look = look ?? randomLook();
     if (cls === InfantryClass.Medic && !look) this.look.equipment.medBag = true;
     // The rigged, animated soldier when its model is loaded; the older box figure otherwise.
-    this.model = soldierAsset() ? new RiggedSoldier(faction, this.look) : new SoldierModel(faction, this.weapons[0].spec.lengthM, this.look);
+    this.model = soldierAsset() ? new RiggedSoldier(faction, this.look, false, cls) : new SoldierModel(faction, this.weapons[0].spec.lengthM, this.look);
     this.model.setWeapon(this.weapons[0].spec.id, this.weapons[0].spec.lengthM);
   }
 

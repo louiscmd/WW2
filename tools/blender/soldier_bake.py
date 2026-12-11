@@ -135,7 +135,7 @@ def fold(p, kind, J, nation):
             d = p - kn
             back = max(0.0, d.y) / (d.length + 1e-6)
             h += _g(d.length / 0.085) * (0.3 + 0.7 * back) * 0.0042 * math.sin(p.z / 0.02 * TAU + 2.0 * noise.noise(p * 18.0))
-        top = (J['knee.L'].z - 0.12) if nation == 'de' else (J['knee.L'].z - 0.09)
+        top = (J['knee.L'].z - 0.12) if nation == 'de' else SC.trouser_stop(J, nation) + 0.01
         h += _g((p.z - (top + 0.035)) / 0.035) * 0.0055 * math.sin(p.z / 0.014 * TAU + 3.0 * noise.noise(p * 15.0))
         # drag folds from the crotch down the inner thigh
         if abs(p.x) < 0.12 and p.z > J['knee.L'].z + 0.1:
@@ -153,6 +153,21 @@ def fold(p, kind, J, nation):
         ph = (p.z + a / TAU * 0.055 * (1 if s == 'L' else -1)) / 0.055
         f = ph - math.floor(ph)
         h += 0.0028 * (f - 0.5) + 0.0006 * noise.noise(p * 50.0)
+    elif kind == 'leggings':
+        # M1938 canvas legging: stiff, a few vertical creases, the laced opening with its hooks on the outer side
+        s = 'L' if p.x > 0 else 'R'
+        c = J[f'ankle.{s}']
+        a = math.atan2(p.y - c.y, (p.x - c.x) * (1 if s == 'L' else -1))
+        h += 0.0012 * math.sin(a * 5 + 2 * noise.noise(p * 9.0))
+        lace = _g(a / 0.22)
+        h += lace * (0.0012 + 0.0016 * max(0.0, math.sin(p.z / 0.016 * TAU)))
+        h -= _g((a - 0.3) / 0.06) * 0.0015 + _g((a + 0.3) / 0.06) * 0.0015  # the seams either side of the lacing
+    elif kind == 'gaiters':
+        # Gamaschen: canvas wrapped round the ankle, two leather straps with buckles on the outside
+        stop = SC.trouser_stop(J, nation)
+        for z in (J['ankle.L'].z + 0.045, stop - 0.02):
+            h += _g((p.z - z) / 0.009) * 0.0022
+        h += 0.0008 * noise.noise(p * 30.0)
     elif kind == 'shoes':
         h += _g((p.z - 0.05) / 0.025) * 0.0016 * math.sin(p.y / 0.012 * TAU + noise.noise(p * 25.0))
     return h
@@ -255,6 +270,8 @@ def _bake_material(img, emit_ao=False, mud=False):
 
 
 def bake_nation(lows, kinds, occluders, J, nation, size=2048, dsize=1024):
+    if nation in ('us', 'de44'):  # the 1944 variants: half-size normal map keeps the GLB small
+        size = 1024
     """Bakes the normal and detail maps for one nation's garments. `occluders`: everything that should
     shade the cloth (the nation's kit, the visible skin). Returns (normal image, detail image)."""
     scn = _cycles()
@@ -288,7 +305,7 @@ def bake_nation(lows, kinds, occluders, J, nation, size=2048, dsize=1024):
     scn.render.bake.use_selected_to_active = False
     scn.cycles.samples = 48
     for low, kind in zip(lows, kinds):
-        tmp = _bake_material(dimg, emit_ao=True, mud=kind in ('trousers', 'boots', 'puttees', 'shoes'))
+        tmp = _bake_material(dimg, emit_ao=True, mud=kind in ('trousers', 'boots', 'puttees', 'leggings', 'gaiters', 'shoes'))
         low.data.materials.clear()
         low.data.materials.append(tmp)
         _select([low], low)
@@ -426,6 +443,8 @@ def _lin(h):
 LOD_TINT = {
     'de': {'uniform': 0x5f6556, 'skin': 0xd9a585, 'legwear': 0x17130f, 'boots': 0x15110d, 'helmet': 0x4f5548, 'leather': 0x17140f, 'canvas': 0x5d5c4b, 'metal_paint': 0x4b5148},
     'pl': {'uniform': 0x6b6a45, 'skin': 0xd9a585, 'legwear': 0x5d5a3c, 'boots': 0x3a2414, 'helmet': 0x5a5c42, 'leather': 0x4a2e1a, 'canvas': 0x6b6547, 'metal_paint': 0x58593f},
+    'us': {'uniform': 0x6b6247, 'trousers': 0x5a5540, 'skin': 0xd9a585, 'legwear': 0x9a8f6a, 'boots': 0x5a3520, 'helmet': 0x4a4c34, 'leather': 0x5a3520, 'canvas': 0x8f8462, 'metal_paint': 0x4a4c34},
+    'de44': {'uniform': 0x5d5f52, 'skin': 0xd9a585, 'legwear': 0x6a6550, 'boots': 0x15110d, 'helmet': 0x50544a, 'leather': 0x17140f, 'canvas': 0x5d5c4b, 'metal_paint': 0x4b5148},
 }
 
 

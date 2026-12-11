@@ -12,6 +12,16 @@ Poland (1939):
 - Rogatywka: the crowned eagle cap badge (orzełek) on the front of the band, white metal.
 - (The infantry collar patches are geometry in soldier.py; wz. 31 helmets carried no insignia as a rule.)
 
+US Army (Omaha Beach, 6 June 1944):
+- Division shoulder patch on the left sleeve: the 29th Infantry Division's blue-and-grey monad, or the 1st
+  Infantry Division's red "1" on an olive-drab shield (Big Red One). Separate meshes, the game shows one.
+- Rank on both sleeves: one chevron (private first class), three chevrons and a rocker (staff sergeant),
+  olive drab on a dark blue backing.
+- M1 helmet: the 29th Division's white stripe on the back, vertical for officers, horizontal for NCOs.
+
+Germany (Heer, 1944): the M43 blouse keeps the breast eagle and the collar Litzen; a Gefreiter's chevron on
+the left sleeve and an Unteroffizier's braid (Tresse) on the collar edge. M42 helmets carry no decals.
+
 All decals share the material 'insignia' (not tinted by the game): close soldiers get one extra draw call.
 The decals are left out of the distant levels of detail (too small to see there).
 """
@@ -40,6 +50,21 @@ R_SHIELD = (192, 192, 256, 256)   # 1:1
 R_EAGLE = (0, 128, 128, 192)      # 2:1, no backing
 R_PL_EAGLE = (128, 128, 192, 192)  # 1:1
 R_COCKADE = (192, 128, 224, 160)  # 1:1
+R_US29 = (0, 64, 64, 128)         # 1:1
+R_US1 = (64, 64, 128, 128)        # 1:1
+R_SSGT = (128, 64, 192, 128)      # 1:1
+R_PFC = (192, 96, 256, 128)       # 2:1
+R_GEFR = (208, 64, 240, 96)       # 1:1
+R_WHITE = (192, 64, 208, 80)      # 1:1
+R_TRESSE = (0, 48, 64, 64)        # 4:1
+R_OGEFR = (64, 16, 96, 48)        # 1:1
+US_BLUE = (0.08, 0.2, 0.45, 1.0)
+US_GREY = (0.6, 0.6, 0.58, 1.0)
+US_OD = (0.36, 0.34, 0.24, 1.0)
+US_RED = (0.66, 0.08, 0.07, 1.0)
+CHEV_KHAKI = (0.62, 0.56, 0.4, 1.0)
+CHEV_BLUE = (0.07, 0.08, 0.16, 1.0)
+FELDGRAU = (0.42, 0.44, 0.38, 1.0)
 
 
 def _mirror(pts):
@@ -157,6 +182,49 @@ def atlas():
     _paint(px, R_COCKADE, (-1, -1, 1, 1), [([('circle', (0, 0, 0.96))], BLACK), ([('circle', (0, 0, 0.68))], WHITE), ([('circle', (0, 0, 0.4))], RED)])
     # Polish eagle badge
     _paint(px, R_PL_EAGLE, (-1, -1, 1, 1), [(PL_EAGLE, SILVER)])
+    # 29th Infantry Division: a circle split by an S-curve into blue (left) and grey (right), the monad
+    def monad(x, y):  # left half blue, right half grey; the blue lobe bulges into the grey above, the grey below
+        if x * x + (y - 0.45) ** 2 <= 0.2025:
+            return US_BLUE
+        if x * x + (y + 0.45) ** 2 <= 0.2025:
+            return US_GREY
+        return US_BLUE if x < 0 else US_GREY
+    _paint(px, R_US29, (-1, -1, 1, 1), [([('circle', (0, 0, 0.98))], US_OD), ([('circle', (0, 0, 0.9))], monad)])
+    # 1st Infantry Division: red "1" on an olive-drab shield
+    shield1 = [('poly', [(-0.72, 0.95), (0.72, 0.95), (0.72, -0.2), (0.45, -0.65), (0.0, -0.98), (-0.45, -0.65), (-0.72, -0.2)])]
+    one = [('poly', [(-0.05, 0.72), (0.14, 0.72), (0.14, -0.55), (-0.05, -0.55), (-0.05, 0.45), (-0.2, 0.35), (-0.2, 0.52)])]
+    _paint(px, R_US1, (-1, -1, 1, 1), [(shield1, US_OD), (one, US_RED)])
+
+    def chevron(yc, w=0.86, t=0.13, drop=0.42, up=True):
+        k = 1 if up else -1
+        return ('poly', [(-w, yc - k * drop), (0.0, yc), (w, yc - k * drop), (w, yc - k * (drop + t)), (0.0, yc - k * t), (-w, yc - k * (drop + t))])
+
+    def rocker(yc, w=0.86, t=0.13, rise=0.32):
+        pts = []
+        for i in range(9):
+            a = -1 + i / 4
+            pts.append((a * w, yc + rise * (a * a) - rise))
+        inner = [(x, y + t) for x, y in reversed(pts)]
+        return ('poly', pts + inner)
+    chev3 = [chevron(0.82 - i * 0.26) for i in range(3)]
+    back3 = [chevron(0.86 - i * 0.26, t=0.21, w=0.92) for i in range(3)]
+    rk = [rocker(-0.58)]
+    rkb = [rocker(-0.62, t=0.21, w=0.92)]
+    _paint(px, R_SSGT, (-1, -1, 1, 1), [(back3 + rkb, CHEV_BLUE), (chev3 + rk, CHEV_KHAKI)])
+    _paint(px, R_PFC, (-1, -0.5, 1, 0.5), [([chevron(0.32, t=0.24, w=0.94, drop=0.5)], CHEV_BLUE), ([chevron(0.27, t=0.14, w=0.88, drop=0.46)], CHEV_KHAKI)])
+    # German Gefreiter: a braid chevron pointing down on a field-grey triangle
+    _paint(px, R_GEFR, (-1, -1, 1, 1), [([('poly', [(-0.95, 0.9), (0.95, 0.9), (0.0, -0.85)])], FELDGRAU),
+                                         ([chevron(-0.6, t=0.28, w=0.82, drop=1.2, up=False)], THREAD)])
+    # Obergefreiter: two nested braid chevrons pointing down on the same field-grey triangle
+    _paint(px, R_OGEFR, (-1, -1, 1, 1), [([('poly', [(-0.95, 0.9), (0.95, 0.9), (0.0, -0.85)])], FELDGRAU),
+                                          ([chevron(-0.66, t=0.22, w=0.82, drop=1.2, up=False),
+                                            chevron(-0.2, t=0.22, w=0.55, drop=0.8, up=False)], THREAD)])
+    _paint(px, R_WHITE, (-1, -1, 1, 1), [([('poly', [(-1, -1), (1, -1), (1, 1), (-1, 1)])], WHITE)])
+
+    def tresse(x, y):  # woven silver-grey braid with a diamond pattern
+        d = (abs(((x * 6) % 1.0) - 0.5) + abs(y)) < 0.45
+        return (0.78, 0.78, 0.74, 1.0) if d else (0.6, 0.6, 0.57, 1.0)
+    _paint(px, R_TRESSE, (-2, -0.5, 2, 0.5), [([('poly', [(-2, -0.5), (2, -0.5), (2, 0.5), (-2, 0.5)])], tresse)])
     img = bpy.data.images.new('insignia_atlas', SIZE, SIZE, alpha=True)
     img.pixels = px
     img.pack()
@@ -285,3 +353,47 @@ def cap_badges(cp, hy, band_z, rb_z):
     out.append((decal('cap_de_cockade', [flap], Vector((0, hy - 0.4, band_z + 0.011)), Vector((0, 1, 0)), 0.014, 0.014, R_COCKADE, offset=0.001, n=3), 'head'))
     out.append((decal('cap_pl_eagle', [rog], Vector((0, hy - 0.4, rb_z + 0.018)), Vector((0, 1, 0)), 0.032, 0.032, R_PL_EAGLE, offset=0.0015), 'head'))
     return out
+
+
+def uniform_insignia_de44(tunic, collar, J):
+    """M43 blouse: breast eagle and Litzen as on the M36 (returned as [(object, 'skin')]) and the rank pieces
+    the game switches per soldier: {'gefr' / 'ogefr': [(object, 'sleeve')], 'uffz': [(object, 'skin')]}."""
+    parts = uniform_insignia(tunic, collar, J)
+    for o, _ in parts:
+        o.name = 'de44_' + o.name[3:]
+    sh, el = J['shoulder.L'], J['elbow.L']
+    mid = sh.lerp(el, 0.45)
+    gefr = decal('de44_rank_gefr', [tunic], Vector((mid.x + 0.4, mid.y, mid.z)), Vector((-1, 0, 0)), 0.06, 0.06, R_GEFR, offset=0.0012)
+    ogefr = decal('de44_rank_ogefr', [tunic], Vector((mid.x + 0.4, mid.y, mid.z)), Vector((-1, 0, 0)), 0.06, 0.06, R_OGEFR, offset=0.0012)
+    neck_z = J['neck'].z - 0.03
+    uffz = []
+    for x in (-1, 1):
+        d = Vector((-x * 0.5, 1, 0))
+        o = Vector((x * 0.045, J['neck'].y - 0.08, neck_z + 0.008)) - d.normalized() * 0.3
+        uffz.append((decal(f'de44_rank_uffz{x}', [collar], o, d, 0.07, 0.01, R_TRESSE, offset=0.0011, n=4), 'skin'))
+    return parts, {'gefr': [(gefr, 'sleeve')], 'ogefr': [(ogefr, 'sleeve')], 'uffz': uffz}
+
+
+def us_insignia(tunic, J):
+    """Division patches (left shoulder) and rank chevrons (both sleeves): {'patch29', 'patch1', 'pfc', 'ssgt':
+    [(object, 'sleeve')]}, each shown or hidden by the game."""
+    out = {}
+    sh, el = J['shoulder.L'], J['elbow.L']
+    top = sh.lerp(el, 0.2)
+    for key, reg, h in (('patch29', R_US29, 0.062), ('patch1', R_US1, 0.066)):
+        out[key] = [(decal(f'us_{key}', [tunic], Vector((top.x + 0.4, top.y, top.z - 0.015)), Vector((-1, 0, 0)), h * (0.9 if key == 'patch1' else 1.0), h, reg, offset=0.0012), 'sleeve')]
+    for key, reg, w, h, f in (('pfc', R_PFC, 0.075, 0.0375, 0.42), ('ssgt', R_SSGT, 0.075, 0.075, 0.5)):
+        items = []
+        for s, x in (('L', 1), ('R', -1)):
+            a, b = J[f'shoulder.{s}'], J[f'elbow.{s}']
+            m = a.lerp(b, f)
+            items.append((decal(f'us_rank_{key}{s}', [tunic], Vector((m.x + x * 0.4, m.y, m.z)), Vector((-x, 0, 0)), w, h, reg, offset=0.0012), 'sleeve'))
+        out[key] = items
+    return out
+
+
+def m1_stripes(shell, hy):
+    """29th Division helmet markings on the back of the M1: vertical white stripe (officers), horizontal (NCOs)."""
+    v = decal('helmet_m1_off', [shell], Vector((0, hy + 0.4, 1.715)), Vector((0, -1, 0)), 0.02, 0.075, R_WHITE, offset=0.0012)
+    h = decal('helmet_m1_nco', [shell], Vector((0, hy + 0.4, 1.70)), Vector((0, -1, 0)), 0.08, 0.02, R_WHITE, offset=0.0012)
+    return v, h

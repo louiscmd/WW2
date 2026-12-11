@@ -24,10 +24,11 @@ export interface NationProfile {
   /** Rank shown in kill notices, indexed by InfantryClass (0 Rifleman .. 6 Squad Leader). */
   ranks: string[];
   /**
-   * Soldier model family used until the nation has its own model (PL or DE body, kit and helmet meshes).
-   * TODO part 2: US and 1944 German soldier models.
+   * Soldier model family (tools/blender/soldier.py): PL and DE are the 1939 soldiers, US the US Army of 1944.
+   * Nations without a model of their own borrow one. Germany's 1939 or 1944 look depends on the battle
+   * (soldierVariant).
    */
-  body: 'PL' | 'DE';
+  body: 'PL' | 'DE' | 'US';
   /** Colour overrides for the soldier's model materials (helmet, legwear, boots, leather, canvas, metal_paint). */
   colours?: Partial<Record<'helmet' | 'legwear' | 'boots' | 'leather' | 'canvas' | 'metal_paint', number>>;
   /** Cavalry horses at the team's spawns (only the Polish Army of 1939). */
@@ -69,10 +70,8 @@ export const NATION_PROFILES: Partial<Record<CountryId, NationProfile>> = {
     squad: (n) => `${ordinal(n)} Squad`,
     // 1944 rifle squad: privates and PFCs, the BAR man a PFC, a staff sergeant leading
     ranks: ['Private', 'Private First Class', 'Private First Class', 'Private First Class', 'Private', 'Private', 'Staff Sergeant'],
-    // Placeholder look until the US soldier model (part 2): the Polish body with an olive-drab tint,
-    // the round wz. 31 helmet standing in for the M1.
-    body: 'PL',
-    colours: { helmet: 0x4d5034, legwear: 0x5f5a42, boots: 0x5a3a22, leather: 0x5a3a22, canvas: 0x8a8460, metal_paint: 0x4d5034 },
+    // US Army, Omaha Beach (29th and 1st Infantry Divisions): its own soldier model
+    body: 'US',
     cavalry: false,
   },
   SU: {
@@ -146,3 +145,20 @@ export const nationRank = (f: Faction, cls: number, n: SideNations = active): st
 
 /** Label over a team's ticket counter. */
 export const sideLabel = (f: Faction, n: SideNations = active): string => profileOf(f, n).label;
+
+/**
+ * Soldier model variant of a team (mesh groups in public/models/soldier.glb): 'pl' and 'de' the 1939 soldiers,
+ * 'us' the US Army of June 1944, 'de44' the German infantry of 1944 (M43 blouse, M42 helmet, gaiters). Germany
+ * wears its 1939 look against Poland and its 1944 look against anyone else (the US and UK in Normandy).
+ */
+export type SoldierVariant = 'pl' | 'de' | 'us' | 'de44';
+
+export function soldierVariant(f: Faction, n: SideNations = active): SoldierVariant {
+  const nation = nationOf(f, n);
+  if (nation === 'DE') {
+    const foe = nationOf(f === Faction.Germany ? Faction.Poland : Faction.Germany, n);
+    return foe === 'PL' ? 'de' : 'de44';
+  }
+  const body = profileOf(f, n).body;
+  return body === 'US' ? 'us' : body === 'DE' ? 'de' : 'pl';
+}

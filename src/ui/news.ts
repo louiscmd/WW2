@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-11-us-de-1944-soldiers', date: '2026-12-11', title: 'GIs and the 1944 Wehrmacht',
+    text: 'New soldiers for the first step to D-Day: American assault infantry of Omaha Beach in M1 helmets, life belts and leggings with the 29th Division patch, facing German soldiers of 1944 in M43 uniforms and M42 helmets.',
+    art: { word: 'D-DAY', tone: 'steel' }, action: { open: 'infantry' },
+  },
+  {
     id: '2026-12-11-countries', date: '2026-12-11', title: 'Choose your country',
     text: 'Infantry mode is now grouped by country. Poland has its six battles; the USA, the Soviet Union, the United Kingdom and Japan are coming, starting with the Americans on Omaha Beach. Germany stays the enemy, and you can still fight on the German side.',
     art: { word: 'NATIONS', tone: 'paper' }, action: { open: 'infantry' },

@@ -1,7 +1,6 @@
 // Soldier appearance options by nation (customisation and AI variety). Data only.
 import { Faction } from './ballistics';
-import type { CountryId } from './countries';
-import { nationOf } from './nations';
+import { soldierVariant, type SoldierVariant } from './nations';
 
 export interface UniformOption {
   name: string;
@@ -11,14 +10,14 @@ export interface UniformOption {
   coat?: boolean;
 }
 
-/** helmetUS: the M1, drawn with the round wz. 31 helmet meshes until the US soldier model exists (TODO part 2). */
-export type HeadgearKind = 'helmetPL' | 'helmetDE' | 'capPL' | 'capDE' | 'helmetUS';
+/** helmetUS: the US M1 (1944); helmetDE44: the German M42 (1944). */
+export type HeadgearKind = 'helmetPL' | 'helmetDE' | 'capPL' | 'capDE' | 'helmetUS' | 'helmetDE44';
 
 export interface HeadgearOption {
   name: string;
   note: string;
   kind: HeadgearKind;
-  /** Foliage tucked into a band or net for camouflage. */
+  /** Foliage tucked into a band or net for camouflage (the 1944 helmets: a camouflage net). */
   foliage?: boolean;
 }
 
@@ -54,23 +53,33 @@ export const HEADGEAR: Record<number, HeadgearOption[]> = {
   ],
 };
 
-/** United States, 1944 (placeholder look: olive drab on the existing soldier model; TODO part 2). */
+/** United States, 6 June 1944: the US soldier model (M1941 field jacket, M1 helmet). */
 const US_UNIFORMS: UniformOption[] = [
   { name: 'M1941 field jacket', note: 'Olive drab field jacket over wool shirt and trousers, Normandy 1944.', color: 0x6b6247 },
-  { name: 'Assault jacket', note: 'Impregnated olive drab herringbone twill of the D-Day assault waves.', color: 0x5e5f44 },
+  { name: 'Assault jacket', note: 'The jacket and wool uniform impregnated against gas for the assault waves: stiff, darker and greener.', color: 0x5c5c43 },
   { name: 'Faded M1941', note: 'The same jacket, washed out by salt water and weeks in the field.', color: 0x7c7458 },
 ];
 const US_HEADGEAR: HeadgearOption[] = [
-  { name: 'M1 helmet', note: 'American steel helmet with its liner and chin strap.', kind: 'helmetUS' },
-  { name: 'M1 helmet with net', note: 'Camouflage net with scrim and foliage.', kind: 'helmetUS', foliage: true },
+  { name: 'M1 helmet', note: 'American steel helmet with its liner, the chin strap hanging loose.', kind: 'helmetUS' },
+  { name: 'M1 helmet with net', note: 'Camouflage net over the M1, as many wore it in Normandy.', kind: 'helmetUS', foliage: true },
+];
+/** Germany, 1944 (Normandy, 352nd and 716th Infantry Divisions): M43 blouse, M42 helmet. */
+const DE44_UNIFORMS: UniformOption[] = [
+  { name: 'Feldbluse M43', note: 'Field-grey blouse of the 1943 pattern: plain pockets, straight flaps, field-grey collar.', color: 0x5d5f52 },
+  { name: 'Faded M43', note: 'Wartime wool washed out to a grey-green.', color: 0x6e6f62 },
+  { name: 'Late-war M43', note: 'Coarse late-war cloth of a browner field grey.', color: 0x5f5b4c },
+];
+const DE44_HEADGEAR: HeadgearOption[] = [
+  { name: 'Stahlhelm M42', note: 'The 1942 pattern helmet with its raw edge, no decals.', kind: 'helmetDE44' },
+  { name: 'M42 with net', note: 'Camouflage net for foliage, common in Normandy.', kind: 'helmetDE44', foliage: true },
 ];
 
-const NATION_UNIFORMS: Partial<Record<CountryId, UniformOption[]>> = { PL: UNIFORMS[Faction.Poland], DE: UNIFORMS[Faction.Germany], US: US_UNIFORMS };
-const NATION_HEADGEAR: Partial<Record<CountryId, HeadgearOption[]>> = { PL: HEADGEAR[Faction.Poland], DE: HEADGEAR[Faction.Germany], US: US_HEADGEAR };
+const VARIANT_UNIFORMS: Record<SoldierVariant, UniformOption[]> = { pl: UNIFORMS[Faction.Poland], de: UNIFORMS[Faction.Germany], us: US_UNIFORMS, de44: DE44_UNIFORMS };
+const VARIANT_HEADGEAR: Record<SoldierVariant, HeadgearOption[]> = { pl: HEADGEAR[Faction.Poland], de: HEADGEAR[Faction.Germany], us: US_HEADGEAR, de44: DE44_HEADGEAR };
 
-/** Uniforms of the nation playing a team in the active battle (the team's 1939 ones if it has none yet). */
-export const uniformsFor = (f: Faction): UniformOption[] => NATION_UNIFORMS[nationOf(f)] ?? UNIFORMS[f] ?? UNIFORMS[Faction.Poland];
-export const headgearFor = (f: Faction): HeadgearOption[] => NATION_HEADGEAR[nationOf(f)] ?? HEADGEAR[f] ?? HEADGEAR[Faction.Poland];
+/** Uniforms of a team in the active battle, by its soldier variant (Germany's 1939 or 1944 look by the battle). */
+export const uniformsFor = (f: Faction): UniformOption[] => VARIANT_UNIFORMS[soldierVariant(f)] ?? UNIFORMS[Faction.Poland];
+export const headgearFor = (f: Faction): HeadgearOption[] => VARIANT_HEADGEAR[soldierVariant(f)] ?? HEADGEAR[Faction.Poland];
 
 export const FACES: FaceOption[] = [
   { name: 'Fair', skin: 0xe0b08a },
