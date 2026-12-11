@@ -25,7 +25,9 @@ import { TacticalMap } from './tacticalMap';
 import { MAX_PLAYERS, Room } from '../online/room';
 import { findWheeled, spawnVehicles } from '../sim/vehicles';
 import { BATTLES, type BattleDef, battlesByYear } from '../game/battles';
+import { COUNTRY_TABS, infantryBattles, loadCountryTab, plannedBattles, saveCountryTab, tabScenarios } from '../game/countryTabs';
 import { COUNTRIES, type CountryId } from '../sim/countries';
+import { nationOf, scenarioNations, sideArmy, sideName } from '../sim/nations';
 import { flagSvg } from './flags';
 import { battleModeScenarios, CAMPAIGN_TITLE, CHARACTERS, CampaignMission, completed, findMission, isUnlocked, markCompleted, MISSIONS } from '../game/campaign';
 import { keyName } from '../core/settings';
@@ -38,12 +40,9 @@ import { loadSeen, markSeen, NEWS, type NewsItem, newestUnseen, newsDate } from 
 let battleList: ScenarioDef[] | null = null;
 /** Built-in battles plus the story maps in Battle Mode. */
 export const allScenarios = (): ScenarioDef[] => (battleList ??= [...SCENARIOS, ...battleModeScenarios()]);
-/**
- * Battles left out of the Infantry and Multiplayer lists (owner, 11 Dec 2026: about five maps per country, so the
- * player has a choice without being overloaded). Their code stays, and their Story Mode missions and cards still work.
- */
-const HIDDEN_FROM_INFANTRY = new Set(['westerplatte', 'battle-bzura-crossing', 'battle-jordanow', 'battle-tomaszow']);
-const infantryList = (list: ScenarioDef[]): ScenarioDef[] => list.filter((x) => x.mode === 'infantry' && !HIDDEN_FROM_INFANTRY.has(x.id));
+/** Engine test battles (ScenarioDef.test) are listed only in a development build. */
+const SHOW_TESTS = import.meta.env.DEV;
+const infantryList = (list: ScenarioDef[]): ScenarioDef[] => infantryBattles(list, SHOW_TESTS);
 
 export interface UiActions {
   startMission(sc: ScenarioDef, faction: Faction): void;
@@ -333,8 +332,31 @@ export class Ui {
       <button class="card" data-m="${s.id}">
         <div class="k">${esc(s.title)}</div>
         <div class="s">${esc(s.subtitle)}</div>
-        <div class="d"><span class="tag">${mode[s.mode]}</span><span class="tag">${esc(s.date)}</span></div>
+        <div class="d">${s.test ? '<span class="tag">TEST</span>' : ''}<span class="tag">${mode[s.mode]}</span><span class="tag">${esc(s.date)}</span></div>
       </button>`).join('')}</div>`;
+  }
+
+  /** Country tab of the Infantry section (remembered per player). */
+  private infantryTab: CountryId = loadCountryTab();
+
+  /** Infantry battles grouped by country: a row of country tabs, then that country's battles or its planned ones. */
+  private infantryPanel(panel: HTMLElement): void {
+    const tab = COUNTRY_TABS.find((t) => t.id === this.infantryTab) ?? COUNTRY_TABS[0];
+    const battles = tabScenarios(tab.id, infantryList(allScenarios()));
+    const soon = plannedBattles(tab);
+    const label = (id: CountryId): string => (id === 'US' ? 'USA' : COUNTRIES[id].name);
+    panel.innerHTML = `<h2>INFANTRY</h2>
+      <p class="muted">First-person infantry combat with ballistic bullets, material penetration, wounds and bleeding, suppression and seven classes. Choose a country; Germany is the enemy, and you can also take the German side in each battle.</p>
+      <div class="countries">${COUNTRY_TABS.map((t) => `<button class="cchip ${t.id === tab.id ? 'active' : ''}" data-ctab="${t.id}">${flagSvg(t.id, 24, 16)}${esc(label(t.id))}</button>`).join('')}</div>
+      ${battles.length ? this.missionCards(battles) : ''}
+      ${soon.length ? `<h3>Coming soon</h3><div class="cards">${soon.map((p) => `<div class="card disabled" aria-disabled="true"><div class="k">${esc(p.name)}</div><div class="s">${esc(p.def?.place ?? '')}</div><div class="d"><span class="tag">Coming soon</span>${p.def ? `<span class="tag">${esc(p.def.dates)}</span>` : ''}</div></div>`).join('')}</div>` : ''}`;
+    panel.querySelectorAll<HTMLButtonElement>('[data-ctab]').forEach((b) => b.addEventListener('click', () => {
+      audio.click();
+      this.infantryTab = b.dataset.ctab as CountryId;
+      saveCountryTab(this.infantryTab);
+      this.infantryPanel(panel);
+    }));
+    this.bindMissionCards(panel);
   }
 
   private bindMissionCards(panel: HTMLElement): void {
@@ -348,21 +370,22 @@ export class Ui {
     if (s === 'story') {
       this.storyPanel(panel);
     } else if (s === 'play') {
-      panel.innerHTML = `<h2>Campaign: September 1939</h2><p class="muted">Choose an operation. Each one can be played from the Polish or the German side against AI.</p>${this.missionCards(allScenarios())}`;
+      panel.innerHTML = `<h2>Campaign: September 1939</h2><p class="muted">Choose an operation. Each one can be played from the Polish or the German side against AI.</p>${this.missionCards(allScenarios().filter((x) => !x.test))}`;
       this.bindMissionCards(panel);
-    } else if (s === 'infantry' || s === 'tanks' || s === 'aircraft') {
-      const mode = s === 'infantry' ? 'infantry' : s === 'tanks' ? 'tank' : 'aircraft';
+    } else if (s === 'infantry') {
+      this.infantryPanel(panel);
+    } else if (s === 'tanks' || s === 'aircraft') {
+      const mode = s === 'tanks' ? 'tank' : 'aircraft';
       const text = {
-        infantry: 'First-person infantry combat with ballistic bullets, material penetration, wounds and bleeding, suppression and seven classes.',
         tank: 'Tank combat with angle-dependent armour penetration, ricochets, module and crew damage, gunner/driver/commander views.',
         aircraft: 'Flight with a six-degree-of-freedom model calibrated from each aircraft’s real performance, cockpit and external cameras.',
       }[mode];
-      panel.innerHTML = `<h2>${s.toUpperCase()}</h2><p class="muted">${text}</p>${this.missionCards(mode === 'infantry' ? infantryList(allScenarios()) : allScenarios().filter((x) => x.mode === mode))}`;
+      panel.innerHTML = `<h2>${s.toUpperCase()}</h2><p class="muted">${text}</p>${this.missionCards(allScenarios().filter((x) => x.mode === mode))}`;
       this.bindMissionCards(panel);
     } else if (s === 'missions') {
       panel.innerHTML = `<h2>Missions</h2>${SCENARIOS.map((sc) => `
         <h3>${esc(sc.title)} — ${esc(sc.subtitle)}</h3>
-        <p><span class="tag">${esc(sc.date)}</span><span class="tag">${sc.mode}</span><span class="tag">Attacker: ${factionName(sc.attacker)}</span></p>
+        <p><span class="tag">${esc(sc.date)}</span><span class="tag">${sc.mode}</span><span class="tag">Attacker: ${esc(sideName(sc.attacker, scenarioNations(sc)))}</span></p>
         <p class="muted">${esc(sc.historical)}</p>
         <button class="btn secondary" data-m="${sc.id}">Briefing</button>`).join('')}`;
       this.bindMissionCards(panel);
@@ -398,7 +421,10 @@ export class Ui {
       return;
     }
     const battles = infantryList(allScenarios());
-    const sidePick = (attr: string, cur: Faction): string => `<div class="faction-pick">${[Faction.Poland, Faction.Germany].map((f) => `<button class="card ${f === cur ? 'selected' : ''}" ${attr}="${f}"><div class="k">${factionName(f)}</div></button>`).join('')}</div>`;
+    // side names come from the battle's nations (US vs Germany ...); a joiner does not know the battle yet: Allies / Axis
+    const sidePick = (attr: string, cur: Faction, name: (f: Faction) => string): string => `<div class="faction-pick">${[Faction.Poland, Faction.Germany].map((f) => `<button class="card ${f === cur ? 'selected' : ''}" ${attr}="${f}"><div class="k">${esc(name(f))}</div></button>`).join('')}</div>`;
+    const hostNations = scenarioNations(allScenarios().find((x) => x.id === this.mpScenario) ?? {});
+    const teamName = (f: Faction): string => (f === Faction.Poland ? 'Allies' : 'Axis');
     const r = this.room;
     if (!r) {
       panel.innerHTML = `<h2>Multiplayer</h2>
@@ -409,13 +435,13 @@ export class Ui {
           <section class="mp-box"><h3>Host a game</h3>
             <label class="muted small">Battle</label>
             <select id="mp-scen">${battles.map((b) => `<option value="${b.id}" ${b.id === this.mpScenario ? 'selected' : ''}>${esc(b.title)} — ${esc(b.subtitle)}</option>`).join('')}</select>
-            <label class="muted small">Your side</label>${sidePick('data-hs', this.mpSide)}
+            <label class="muted small">Your side</label>${sidePick('data-hs', this.mpSide, (f) => sideName(f, hostNations))}
             <button class="btn" id="mp-host" ${this.mpBusy ? 'disabled' : ''}>${this.mpBusy ? 'Connecting…' : 'Create game'}</button>
           </section>
           <section class="mp-box"><h3>Join a game</h3>
             <label class="muted small" for="mp-code">Code from the host</label>
             <input type="text" id="mp-code" maxlength="5" placeholder="ABCDE" style="text-transform:uppercase;letter-spacing:0.3em;font-size:22px;width:160px">
-            <label class="muted small">Your side</label>${sidePick('data-js', this.mpSide)}
+            <label class="muted small">Your side</label>${sidePick('data-js', this.mpSide, teamName)}
             <button class="btn" id="mp-join" ${this.mpBusy ? 'disabled' : ''}>${this.mpBusy ? 'Connecting…' : 'Join'}</button>
           </section>
         </div>
@@ -424,7 +450,10 @@ export class Ui {
         this.mpSide = Number(x.dataset.hs ?? x.dataset.js) as Faction;
         this.multiplayerPanel(panel);
       }));
-      panel.querySelector<HTMLSelectElement>('#mp-scen')!.addEventListener('change', (e) => (this.mpScenario = (e.target as HTMLSelectElement).value));
+      panel.querySelector<HTMLSelectElement>('#mp-scen')!.addEventListener('change', (e) => {
+        this.mpScenario = (e.target as HTMLSelectElement).value;
+        this.multiplayerPanel(panel); // side names follow the battle's nations
+      });
       const go = (make: () => Promise<Room>): void => {
         this.mpBusy = true;
         this.mpError = '';
@@ -455,8 +484,8 @@ export class Ui {
     panel.innerHTML = `<h2>Multiplayer lobby</h2>
       <div class="mp-code"><span class="muted small">Game code</span><b>${esc(r.code)}</b><span class="muted small">Send this to your friends: Multiplayer → Join a game.</span></div>
       ${r.isHost ? `<p>Battle: <b>${esc(sc?.title ?? '')}</b> <span class="muted">${esc(sc?.subtitle ?? '')}</span></p>` : '<p class="muted">Waiting for the host to start the battle…</p>'}
-      <table class="stats mp-players"><tr><th>Player</th><th>Side</th><th></th></tr>${players.map((p) => `<tr><td>${esc(p.name)}${p.id === r.me ? ' <span class="muted">(you)</span>' : ''}</td><td>${factionName(p.side)}</td><td>${p.host ? '<span class="tag">Host</span>' : ''}</td></tr>`).join('')}</table>
-      <h3>Your side</h3>${sidePick('data-ls', r.mySide)}
+      <table class="stats mp-players"><tr><th>Player</th><th>Side</th><th></th></tr>${players.map((p) => `<tr><td>${esc(p.name)}${p.id === r.me ? ' <span class="muted">(you)</span>' : ''}</td><td>${esc(sideName(p.side, scenarioNations(sc ?? {})))}</td><td>${p.host ? '<span class="tag">Host</span>' : ''}</td></tr>`).join('')}</table>
+      <h3>Your side</h3>${sidePick('data-ls', r.mySide, (f) => sideName(f, scenarioNations(sc ?? {})))}
       <div class="row">${r.isHost ? `<button class="btn" id="mp-start">Start battle</button>` : ''}<button class="btn secondary" id="mp-leave">Leave</button></div>
       ${players.length > MAX_PLAYERS ? `<p class="warn">More than ${MAX_PLAYERS} players: expect lag and dropped messages on the free plan.</p>` : ''}`;
     panel.querySelectorAll<HTMLButtonElement>('[data-ls]').forEach((x) => x.addEventListener('click', () => {
@@ -914,7 +943,7 @@ export class Ui {
             <div class="hist">${esc(sc.historical)}</div>
           </div>
           <div class="side">
-            <div class="faction-pick">${sc.playable.map((f) => `<button class="card ${f === faction ? 'selected' : ''}" data-f="${f}"><div class="k">${f === Faction.Poland ? 'WOJSKO POLSKIE' : 'WEHRMACHT'}</div><div class="s">${factionName(f)}</div></button>`).join('')}</div>
+            <div class="faction-pick">${sc.playable.map((f) => `<button class="card ${f === faction ? 'selected' : ''}" data-f="${f}"><div class="k">${flagSvg(nationOf(f, scenarioNations(sc)), 24, 16)} ${esc(sideArmy(f, scenarioNations(sc)).toUpperCase())}</div><div class="s">${esc(sideName(f, scenarioNations(sc)))}</div></button>`).join('')}</div>
             <canvas id="map" width="360" height="300"></canvas>
             <div class="row" style="margin-top:4px"><button class="btn" id="go">Continue</button><button class="btn secondary" id="back">Back</button></div>
           </div>
@@ -1019,12 +1048,13 @@ export class Ui {
           const t = findTank(vehicle);
           return `<p class="muted small"><b>${esc(t.name)}</b>: ${esc(t.note)} Crew ${t.crew.length}, ${t.armor.hullFront}/${t.armor.hullSide}/${t.armor.hullRear} mm armour, ${t.maxRoadKmh} km/h. You start in it at the spawn point; get out and you are a ${esc(CLASS_NAMES[cls].toLowerCase())} again.${tankWait > 0 ? ` <span class="warn">Next tank ready in ${Math.ceil(tankWait)} s (you deploy on foot before that).</span>` : ''}</p>`;
         })();
-        const tanks = `<h3 style="margin-top:14px">Spawn in a tank</h3><div class="cards transport">${deployTanks(faction).map((id) => {
+        const tankIds = deployTanks(faction);
+        const tanks = !tankIds.length ? '' : `<h3 style="margin-top:14px">Spawn in a tank</h3><div class="cards transport">${tankIds.map((id) => {
           const t = findTank(id);
           return `<button class="card ${vehicle === id ? 'selected' : ''}" data-tv="${id}"><div class="k">${esc(t.name)}</div><div class="s">${t.massT} t · ${t.armor.hullFront} mm front · ${esc(t.gunName ?? 'MG only')}</div></button>`;
         }).join('')}</div>${tankNote}`;
         const kindName: Record<string, string> = { bicycle: 'Bicycle', motorcycle: 'Motorcycle', car: 'Car', truck: 'Lorry' };
-        const transport = `<h3 style="margin-top:14px">Transport</h3><div class="cards transport"><button class="card ${!vehicle ? 'selected' : ''}" data-tv=""><div class="k">On foot</div><div class="s">Walk from the spawn point</div></button>${pool.map((id) => {
+        const transport = !pool.length ? '' : `<h3 style="margin-top:14px">Transport</h3><div class="cards transport"><button class="card ${!vehicle ? 'selected' : ''}" data-tv=""><div class="k">On foot</div><div class="s">Walk from the spawn point</div></button>${pool.map((id) => {
           const w = findWheeled(id);
           return `<button class="card ${vehicle === id ? 'selected' : ''}" data-tv="${id}"><div class="k">${esc(w.name)}</div><div class="s">${kindName[w.kind]} · ${w.seats.length} seat${w.seats.length > 1 ? 's' : ''} · ${w.maxRoadKmh} km/h</div></button>`;
         }).join('')}</div>${vehicle && pool.includes(vehicle) ? `<p class="muted small">${esc(findWheeled(vehicle).note)}</p>` : `<p class="muted small">${sp && pool.length < 4 ? 'Forward positions have bicycles and motorcycles; cars and lorries wait at the main base.' : ''}</p>`}`;
@@ -1055,7 +1085,7 @@ export class Ui {
       const el = this.mount(`
         <div class="deploy">
           <div class="head"><div><h2 style="font-family:var(--stencil);font-weight:400;letter-spacing:.1em;font-size:30px;margin:0">${firstDeploy ? 'Deployment' : 'Reinforcements'}</h2>
-          <div class="muted">${esc(sc.title)} · ${factionName(faction)} · Tickets ${b.mission.tickets[faction]}</div></div>
+          <div class="muted">${esc(sc.title)} · ${sideName(faction)} · Tickets ${b.mission.tickets[faction]}</div></div>
           <div class="respawn" id="rs">${wait > 0 ? `Ready in ${Math.ceil(wait)} s` : ''}</div></div>
           <div class="loadout"><div><div class="cards" style="margin-top:0">${cards}</div>
             ${b.spawns.length ? `<h3 class="spawn-h">Spawn point</h3><div class="spawn-row"><div class="cards spawns" id="spawns">${spawnList()}</div><canvas class="deploy-map" id="dmap"></canvas></div>` : ''}</div><div class="detail">${detail}
@@ -1181,7 +1211,7 @@ export class Ui {
       const el = this.mount(`
         <div class="inv">
           <div class="inv-head">
-            <div><h2>SUPPLY CRATE</h2><div class="muted">${esc(crate.name)} · ${esc(CLASS_NAMES[s.cls])} · ${factionName(s.faction)}${crate.main ? ' · resupplied from the rear' : ''}</div></div>
+            <div><h2>SUPPLY CRATE</h2><div class="muted">${esc(crate.name)} · ${esc(CLASS_NAMES[s.cls])} · ${sideName(s.faction)}${crate.main ? ' · resupplied from the rear' : ''}</div></div>
             <div class="inv-weight ${kg > CARRY.maxKg - 2 ? 'warn' : ''}"><span>Load</span><span class="pbar"><i style="width:${Math.min(100, (kg / CARRY.maxKg) * 100).toFixed(0)}%"></i></span><b>${kg.toFixed(1)} / ${CARRY.maxKg} kg</b></div>
           </div>
           <div class="inv-body">
@@ -1252,7 +1282,7 @@ export class Ui {
     const el = this.mount(`
       <div class="map-head">
         <div><b>${esc(b.scenario.title.toUpperCase())}</b> <span class="muted">· ${esc(b.world.terrain.name)} · ${esc(b.scenario.date)}</span></div>
-        <div class="muted">${zone ? `Objective: <b>${esc(zone.name)}</b> · ` : ''}${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')} left · ${factionName(faction)} tickets ${b.mission.tickets[faction]}</div>
+        <div class="muted">${zone ? `Objective: <b>${esc(zone.name)}</b> · ` : ''}${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')} left · ${sideName(faction)} tickets ${b.mission.tickets[faction]}</div>
         <div class="row" style="margin:0"><button class="btn secondary" id="me">Centre on me</button><button class="btn secondary" id="all">Whole map</button><button class="btn" id="close">Close (${esc(keyName('map'))})</button></div>
       </div>
       <canvas class="map-canvas" id="tmap"></canvas>
@@ -1308,7 +1338,7 @@ export class Ui {
     const el = this.mount(`
       <div class="center">
         <h1 class="${won ? 'victory' : 'defeat'}">${won ? 'VICTORY' : 'DEFEAT'}</h1>
-        <p>${esc(factionName(r.winner))} won: ${esc(r.reason)}</p>
+        <p>${esc(sideName(r.winner))} won: ${esc(r.reason)}</p>
         <table class="stats" style="max-width:420px;margin:20px auto">
           <tr><th>Your kills</th><td>${b.stats.kills}</td></tr><tr><th>Deaths</th><td>${b.stats.deaths}</td></tr>
           <tr><th>Shots fired</th><td>${b.stats.shots}</td></tr><tr><th>Kills per shot</th><td>${acc}%</td></tr>

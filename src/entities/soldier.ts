@@ -7,7 +7,8 @@ import { antiTankIssue, isAntiTankGrenade } from '../sim/atGrenade';
 import { AMMO_PACK, CARRY, carriedKg, compatible, interchangeable, isSidearm, maxReserve, type Stack, trimToLimit } from '../sim/items';
 import { audio, ShotKind } from '../core/audio';
 import { settings, SoldierLook } from '../core/settings';
-import { FACES, HEADGEAR, pickIndex, UNIFORMS } from '../sim/uniforms';
+import { FACES, headgearFor, pickIndex, uniformsFor } from '../sim/uniforms';
+import { profileOf } from '../sim/nations';
 import { clamp, DEG, GRAVITY, lerp } from '../core/math';
 import { blastDamage, Faction, findMunition, impactDamage, Munition, penetrateMaterial } from '../sim/ballistics';
 import {
@@ -105,12 +106,14 @@ class SoldierModel {
   private phase = 0;
 
   constructor(faction: Faction, gunLength: number, look: SoldierLook) {
-    const pl = faction === Faction.Poland;
-    const uni = pickIndex(UNIFORMS[faction], look.uniform);
-    const hg = pickIndex(HEADGEAR[faction], look.headgear);
+    // the model family of the team's nation (sim/nations.ts): the PL or DE body until a nation has its own
+    const nat = profileOf(faction);
+    const pl = nat.body === 'PL';
+    const uni = pickIndex(uniformsFor(faction), look.uniform);
+    const hg = pickIndex(headgearFor(faction), look.headgear);
     const face = pickIndex(FACES, look.face);
     const uniform = mat(uni.color);
-    const helmet = mat(pl ? PALETTE.plHelmet : PALETTE.deHelmet, { roughness: 0.6, metalness: 0.2 });
+    const helmet = mat(nat.colours?.helmet ?? (pl ? PALETTE.plHelmet : PALETTE.deHelmet), { roughness: 0.6, metalness: 0.2 });
     const skin = mat(face.skin);
     const boots = mat(PALETTE.boots);
     const leather = mat(PALETTE.leather);
@@ -154,7 +157,7 @@ class SoldierModel {
     if (uni.coat) add(this.hips, geo.coat, uniform, 0, 0.06, 0.02);
     add(this.upper, geo.head, skin, 0, 0.72, 0);
     if (face.moustache) add(this.upper, geo.moustache, mat(0x3a2c20), 0, 0.68, -0.11);
-    if (hg.kind === 'helmetPL') {
+    if (hg.kind === 'helmetPL' || hg.kind === 'helmetUS') {
       add(this.upper, geo.domePL, helmet, 0, 0.75, 0);
       add(this.upper, geo.brimPL, helmet, 0, 0.75, 0);
     } else if (hg.kind === 'helmetDE') {

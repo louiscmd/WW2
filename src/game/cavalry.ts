@@ -6,6 +6,7 @@ import { BoxGeometry, CylinderGeometry, Group, Mesh } from 'three';
 import { audio } from '../core/audio';
 import { clamp, wrapRad } from '../core/math';
 import { Faction } from '../sim/ballistics';
+import { profileOf } from '../sim/nations';
 import { HITCH_SLOTS, horsesOnMap, horsesWanted } from '../sim/horses';
 import { Horse, loadHorseModels } from '../entities/horse';
 import type { Soldier } from '../entities/soldier';
@@ -57,7 +58,8 @@ export class Cavalry {
   private readonly enabled: boolean;
 
   constructor(private readonly b: Battle) {
-    this.enabled = horsesOnMap(b.scenario.map, b.scenario.mode);
+    // horses only where the Polish Army of 1939 fights (the nation's profile says whether it has cavalry)
+    this.enabled = horsesOnMap(b.scenario.map, b.scenario.mode) && profileOf(Faction.Poland).cavalry;
     if (this.enabled) void loadHorseModels();
   }
 

@@ -1,0 +1,148 @@
+// Nations per side. A battle always has two teams (Faction.Poland = the Allied team, Faction.Germany = the Axis
+// team, the enum names are kept from the 1939 game); each scenario says which NATION plays each team, e.g. US vs DE.
+// Everything the player sees (side names, flags, armies, AI names, ranks, uniforms, kit) comes from the nation.
+// The active mapping is set when a Battle is built (both machines load the same scenario id online) and reset
+// to Poland vs Germany when it is disposed. Data and lookups only (no rendering).
+import { Faction } from './ballistics';
+import { COUNTRIES, type CountryId } from './countries';
+
+/** Nation of each team, keyed by Faction.Poland and Faction.Germany. */
+export type SideNations = Record<number, CountryId>;
+
+/** The 1939 pairing: every scenario without `nations` is Poland vs Germany. */
+export const DEFAULT_NATIONS: Readonly<SideNations> = { [Faction.Poland]: 'PL', [Faction.Germany]: 'DE' };
+
+export interface NationProfile {
+  /** Short army name for side cards, e.g. 'US Army'. */
+  army: string;
+  /** Team label over the ticket counter, in the nation's own words: 'POLSKA', 'DEUTSCHLAND', 'USA'. */
+  label: string;
+  /** AI soldier surnames. */
+  names: string[];
+  /** Name of the n-th AI squad. */
+  squad: (n: number) => string;
+  /** Rank shown in kill notices, indexed by InfantryClass (0 Rifleman .. 6 Squad Leader). */
+  ranks: string[];
+  /**
+   * Soldier model family used until the nation has its own model (PL or DE body, kit and helmet meshes).
+   * TODO part 2: US and 1944 German soldier models.
+   */
+  body: 'PL' | 'DE';
+  /** Colour overrides for the soldier's model materials (helmet, legwear, boots, leather, canvas, metal_paint). */
+  colours?: Partial<Record<'helmet' | 'legwear' | 'boots' | 'leather' | 'canvas' | 'metal_paint', number>>;
+  /** Cavalry horses at the team's spawns (only the Polish Army of 1939). */
+  cavalry: boolean;
+}
+
+/** 1st, 2nd, 3rd, 4th, 11th, 12th, 21st ... */
+export const ordinal = (n: number): string => {
+  const t = n % 100;
+  const suf = t >= 11 && t <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th';
+  return `${n}${suf}`;
+};
+
+export const NATION_PROFILES: Partial<Record<CountryId, NationProfile>> = {
+  PL: {
+    label: 'POLSKA',
+    army: 'Wojsko Polskie',
+    names: ['Kowalski', 'Nowak', 'Wisniewski', 'Wojcik', 'Kaminski', 'Lewandowski', 'Zielinski', 'Szymanski', 'Wozniak', 'Dabrowski', 'Kozlowski', 'Mazur', 'Krawczyk', 'Grabowski'],
+    squad: (n) => `${n}. drużyna`,
+    // Polish Army: strzelec, starszy strzelec, saper (engineer private), kapral (section leader)
+    ranks: ['Strzelec', 'Strzelec', 'Starszy strzelec', 'Starszy strzelec', 'Saper', 'Strzelec', 'Kapral'],
+    body: 'PL',
+    cavalry: true,
+  },
+  DE: {
+    label: 'DEUTSCHLAND',
+    army: 'Wehrmacht',
+    names: ['Mueller', 'Schmidt', 'Schneider', 'Fischer', 'Weber', 'Meyer', 'Wagner', 'Becker', 'Schulz', 'Hoffmann', 'Koch', 'Richter', 'Klein', 'Wolf'],
+    squad: (n) => `${n}. Gruppe`,
+    // Wehrmacht: Schütze, Gefreiter (MG and medical), Obergefreiter (marksman), Pionier, Unteroffizier (Gruppenführer)
+    ranks: ['Schütze', 'Gefreiter', 'Gefreiter', 'Obergefreiter', 'Pionier', 'Schütze', 'Unteroffizier'],
+    body: 'DE',
+    cavalry: false,
+  },
+  US: {
+    label: 'USA',
+    army: 'US Army',
+    names: ['Miller', 'Johnson', 'Smith', 'Brown', 'Davis', 'Wilson', 'Anderson', 'Taylor', 'Thomas', 'Moore', 'Martin', 'Jackson', 'Kowalczyk', 'Sullivan', 'Rossi', 'Garcia', 'O\'Brien', 'Schultz'],
+    squad: (n) => `${ordinal(n)} Squad`,
+    // 1944 rifle squad: privates and PFCs, the BAR man a PFC, a staff sergeant leading
+    ranks: ['Private', 'Private First Class', 'Private First Class', 'Private First Class', 'Private', 'Private', 'Staff Sergeant'],
+    // Placeholder look until the US soldier model (part 2): the Polish body with an olive-drab tint,
+    // the round wz. 31 helmet standing in for the M1.
+    body: 'PL',
+    colours: { helmet: 0x4d5034, legwear: 0x5f5a42, boots: 0x5a3a22, leather: 0x5a3a22, canvas: 0x8a8460, metal_paint: 0x4d5034 },
+    cavalry: false,
+  },
+  SU: {
+    label: 'SSSR',
+    army: 'Red Army',
+    names: ['Ivanov', 'Smirnov', 'Kuznetsov', 'Popov', 'Vasiliev', 'Petrov', 'Sokolov', 'Mikhailov', 'Fedorov', 'Morozov', 'Volkov', 'Alekseev'],
+    squad: (n) => `${n}. otdeleniye`,
+    ranks: ['Krasnoarmeyets', 'Krasnoarmeyets', 'Yefreytor', 'Yefreytor', 'Krasnoarmeyets', 'Krasnoarmeyets', 'Serzhant'],
+    body: 'PL',
+    cavalry: false,
+  },
+  UK: {
+    label: 'BRITAIN',
+    army: 'British Army',
+    names: ['Smith', 'Jones', 'Williams', 'Taylor', 'Davies', 'Evans', 'Thomas', 'Roberts', 'Walker', 'Wright', 'Robinson', 'Hughes'],
+    squad: (n) => `${n} Section`,
+    ranks: ['Private', 'Private', 'Lance Corporal', 'Private', 'Sapper', 'Private', 'Corporal'],
+    body: 'PL',
+    cavalry: false,
+  },
+  JP: {
+    label: 'NIPPON',
+    army: 'Imperial Japanese Army',
+    names: ['Sato', 'Suzuki', 'Takahashi', 'Tanaka', 'Watanabe', 'Ito', 'Yamamoto', 'Nakamura', 'Kobayashi', 'Kato', 'Yoshida', 'Yamada'],
+    squad: (n) => `${n}. buntai`,
+    ranks: ['Ittōhei', 'Ittōhei', 'Jōtōhei', 'Jōtōhei', 'Kōhei', 'Ittōhei', 'Gochō'],
+    body: 'DE',
+    cavalry: false,
+  },
+};
+
+/** The team a nation's profile falls back to when it has no data of its own. */
+const fallbackProfile = (f: Faction): NationProfile => NATION_PROFILES[f === Faction.Germany ? 'DE' : 'PL']!;
+
+/** Nation mapping of a scenario (missing entries default to Poland vs Germany). */
+export function scenarioNations(sc: { nations?: Partial<SideNations> }): SideNations {
+  return { ...DEFAULT_NATIONS, ...(sc.nations ?? {}) } as SideNations;
+}
+
+let active: SideNations = { ...DEFAULT_NATIONS };
+
+/** Sets the nations of the battle being played (Battle constructor), or resets them (no argument). */
+export function setActiveNations(n?: Partial<SideNations>): void {
+  active = { ...DEFAULT_NATIONS, ...(n ?? {}) } as SideNations;
+}
+
+export const activeNations = (): Readonly<SideNations> => active;
+
+/** Nation playing a team in the active battle (Poland/Germany outside battles). */
+export const nationOf = (f: Faction, n: SideNations = active): CountryId => n[f] ?? DEFAULT_NATIONS[f] ?? 'PL';
+
+/** The nation is the team's original 1939 nation, so its vehicles, aircraft and horses exist in game. */
+export const nativeKit = (f: Faction, n: SideNations = active): boolean => f !== Faction.None && nationOf(f, n) === DEFAULT_NATIONS[f];
+
+/**
+ * The 1939 vehicles, tanks and aircraft are used only in a 1939 battle (Poland vs Germany): in a battle of another
+ * nation (US vs Germany ...) neither team gets them, the Germans included, until each nation's own exist.
+ */
+export const kit1939 = (f: Faction, n: SideNations = active): boolean => nativeKit(f, n) && nativeKit(Faction.Poland, n) && nativeKit(Faction.Germany, n);
+
+export const profileOf = (f: Faction, n: SideNations = active): NationProfile => NATION_PROFILES[nationOf(f, n)] ?? fallbackProfile(f);
+
+/** Side name shown to the player: 'United States', 'Germany', 'Poland'. */
+export const sideName = (f: Faction, n: SideNations = active): string => (f === Faction.None ? 'Neutral' : COUNTRIES[nationOf(f, n)].name);
+
+/** Short army name: 'US Army', 'Wehrmacht', 'Wojsko Polskie'. */
+export const sideArmy = (f: Faction, n: SideNations = active): string => profileOf(f, n).army;
+
+/** Rank for a class index (InfantryClass) of a team. */
+export const nationRank = (f: Faction, cls: number, n: SideNations = active): string => profileOf(f, n).ranks[cls] ?? '';
+
+/** Label over a team's ticket counter. */
+export const sideLabel = (f: Faction, n: SideNations = active): string => profileOf(f, n).label;

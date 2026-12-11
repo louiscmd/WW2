@@ -13,7 +13,8 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { clamp } from '../core/math';
 import type { SoldierLook } from '../core/settings';
 import { Faction } from '../sim/ballistics';
-import { FACES, HEADGEAR, pickIndex, UNIFORMS } from '../sim/uniforms';
+import { FACES, headgearFor, pickIndex, uniformsFor } from '../sim/uniforms';
+import { profileOf } from '../sim/nations';
 import { PALETTE } from '../world/assets';
 import { SHADOW_LAYER } from '../world/lod';
 import type { CollisionWorld } from '../world/collision';
@@ -283,14 +284,17 @@ export class RiggedSoldier {
 
   /** Country uniform colours, kit and headgear. */
   private dress(inner: Group, faction: Faction, look: SoldierLook): void {
-    const pl = faction === Faction.Poland;
-    const uni = pickIndex(UNIFORMS[faction], look.uniform).color;
-    const hg = pickIndex(HEADGEAR[faction], look.headgear);
+    // the model family of the team's nation (sim/nations.ts): the PL or DE body and kit until a nation has its own
+    const prof = profileOf(faction);
+    const pl = prof.body === 'PL';
+    const uni = pickIndex(uniformsFor(faction), look.uniform).color;
+    const hg = pickIndex(headgearFor(faction), look.headgear);
     const colours: Record<string, number> = {
       uniform: uni, skin: pickIndex(FACES, look.face).skin,
       legwear: pl ? 0x5d5a3c : 0x17130f, boots: pl ? 0x3a2414 : 0x15110d,
       helmet: pl ? PALETTE.plHelmet : PALETTE.deHelmet, leather: pl ? 0x4a2e1a : 0x17140f,
       canvas: pl ? 0x6b6547 : 0x5d5c4b, metal_paint: pl ? 0x58593f : 0x4b5148,
+      ...prof.colours,
     };
     inner.traverse((o) => {
       const m = o as SkinnedMesh;
@@ -327,7 +331,7 @@ export class RiggedSoldier {
       else if (n.startsWith('pack')) m.visible = look.equipment.pack;
       else if (n.startsWith('breadbag')) m.visible = look.equipment.breadBag;
       else if (n.startsWith('helmet_m35')) m.visible = !pl && hg.kind === 'helmetDE';
-      else if (n.startsWith('helmet_wz31')) m.visible = pl && hg.kind === 'helmetPL';
+      else if (n.startsWith('helmet_wz31')) m.visible = pl && (hg.kind === 'helmetPL' || hg.kind === 'helmetUS');
       else if (n.startsWith('cap_de')) m.visible = !pl && hg.kind === 'capDE';
       else if (n.startsWith('cap_pl')) m.visible = pl && hg.kind === 'capPL';
       // straps, badges and the canteen: sub-pixel beyond the far detail distance

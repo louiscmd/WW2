@@ -1,6 +1,7 @@
 // Tanks on call in infantry battles: the deploy screen offers every tank of the player's side, as often as he
 // likes (the owner's choice: no tickets, no unlock). A short cooldown stops spawn-spamming one spot, and the
 // player's own empty tanks and wrecks are capped so the map does not fill with them.
+import { kit1939 } from '../sim/nations';
 import { TANKS } from '../sim/armor';
 import { Faction } from '../sim/ballistics';
 
@@ -11,12 +12,14 @@ export const PLAYER_TANK_CAP = 2;
 
 /** Tank ids the player of a side may deploy in (infantry battles). */
 export function deployTanks(f: Faction): string[] {
+  // 1939 tanks belong to Poland and Germany; other nations get theirs later (TODO: vehicles part)
+  if (!kit1939(f)) return [];
   return TANKS.filter((t) => t.side === f).map((t) => t.id);
 }
 
 /** True when `id` is a tank of this side the player may deploy in. */
 export function isDeployTank(f: Faction, id: string | undefined): id is string {
-  return !!id && TANKS.some((t) => t.id === id && t.side === f);
+  return !!id && kit1939(f) && TANKS.some((t) => t.id === id && t.side === f);
 }
 
 /** Seconds left before the player may deploy in a tank again (0 = now). `lastAt` < 0: never. */

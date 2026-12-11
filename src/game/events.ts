@@ -1,6 +1,7 @@
 // Scripted battle events: timed or conditional happenings that make a mission feel alive (naval
 // barrages, a dive-bomber raid, reinforcements, radio reports) plus ambient activity (distant guns,
 // smoke from burning buildings). The same director drives story-mode missions.
+import { kit1939 } from '../sim/nations';
 import { Vector3 } from 'three';
 import { audio } from '../core/audio';
 import { Rng } from '../core/math';
@@ -334,7 +335,8 @@ const isScriptedRaid = (e: ScriptedEvent): boolean => /raid/.test(e.id);
  */
 export function withAirSupport(b: Battle, events: ScriptedEvent[]): ScriptedEvent[] {
   if (b.scenario.mode !== 'infantry') return events;
-  const plans = airSupportFor(b.scenario.map);
+  // only teams flying their own 1939 aircraft (Poland, Germany) get air support until other nations have theirs
+  const plans = airSupportFor(b.scenario.map).filter((p) => kit1939(p.side));
   if (!plans.length) return events;
   const rng = rngOf(b);
   const scripted: Sortie[] = events.filter(isScriptedRaid).map((e) => ({ side: DE, at: e.at ?? 0 }));

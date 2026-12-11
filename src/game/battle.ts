@@ -5,7 +5,8 @@ import { audio, EngineHandle } from '../core/audio';
 import { Rng } from '../core/math';
 import { customization, profile, saveProfile, settings, SoldierLook } from '../core/settings';
 import { aiDensity } from '../core/quality';
-import { Faction, factionName, opponent, type Munition } from '../sim/ballistics';
+import { Faction, opponent, type Munition } from '../sim/ballistics';
+import { kit1939, profileOf, setActiveNations, sideName } from '../sim/nations';
 import { AIRCRAFT, findAircraft, isBomber } from '../sim/flight';
 import { findTank } from '../sim/armor';
 import { crateOptions, findWeapon, InfantryClass } from '../sim/infantry';
@@ -116,8 +117,6 @@ const BODY_WEAPON_DISTANCE = 25;
 /** Bodies baked per level-of-detail pass (spreads the work after a big fight). */
 const BAKES_PER_PASS = 6;
 
-const POLISH_NAMES = ['Kowalski', 'Nowak', 'Wisniewski', 'Wojcik', 'Kaminski', 'Lewandowski', 'Zielinski', 'Szymanski', 'Wozniak', 'Dabrowski', 'Kozlowski', 'Mazur', 'Krawczyk', 'Grabowski'];
-const GERMAN_NAMES = ['Mueller', 'Schmidt', 'Schneider', 'Fischer', 'Weber', 'Meyer', 'Wagner', 'Becker', 'Schulz', 'Hoffmann', 'Koch', 'Richter', 'Klein', 'Wolf'];
 
 export class Battle implements BattleContext {
   readonly scenario: ScenarioDef;
@@ -229,6 +228,8 @@ export class Battle implements BattleContext {
 
   constructor(scenario: ScenarioDef, renderer: WebGLRenderer, room?: Room) {
     this.scenario = scenario;
+    // which nation plays each team (US vs DE ...): names, uniforms and kit read it from here on
+    setActiveNations(scenario.nations);
     this.world = new World(TERRAINS[scenario.map], scenario.atmosphere, renderer);
     this.effects = new Effects(this.world.scene);
     this.grenades = new GrenadeSystem(this.world.scene);
@@ -363,8 +364,8 @@ export class Battle implements BattleContext {
   }
 
   reportKill(victim: Combatant, killer: Combatant | null, how: string): void {
-    const kName = killer ? `${killer.name} (${factionName(killer.faction)})` : '';
-    const text = killer && killer !== victim ? `${kName}  →  ${victim.name}  [${how}]` : `${victim.name} (${factionName(victim.faction)}) ${how}`;
+    const kName = killer ? `${killer.name} (${sideName(killer.faction)})` : '';
+    const text = killer && killer !== victim ? `${kName}  →  ${victim.name}  [${how}]` : `${victim.name} (${sideName(victim.faction)}) ${how}`;
     const playerInvolved = this.isPlayer(killer) || this.isPlayer(victim);
     this.kills.push({ time: this.time, text, player: playerInvolved });
     if (this.kills.length > 8) this.kills.shift();
@@ -637,7 +638,7 @@ export class Battle implements BattleContext {
   }
 
   spawnSoldier(f: Faction, cls: InfantryClass, at?: Vector3, spawnId?: string, look?: SoldierLook): Soldier {
-    const names = f === Faction.Poland ? POLISH_NAMES : GERMAN_NAMES;
+    const names = profileOf(f).names;
     const s = new Soldier(f, cls, `${this.rng.pick(names)}`, look);
     const p = at ?? this.spawnPoint(f, spawnId);
     const target = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
@@ -675,7 +676,7 @@ export class Battle implements BattleContext {
     }
     if (weakest && weakest.alive.length > 0) return weakest;
     const n = ++this.squadCount[f];
-    const sq = new Squad(f, f === Faction.Poland ? `${n}. drużyna` : `${n}. Gruppe`);
+    const sq = new Squad(f, profileOf(f).squad(n));
     this.squads.push(sq);
     return sq;
   }
@@ -1039,6 +1040,8 @@ export class Battle implements BattleContext {
     for (const s of this.spawns) {
       if (s.def.kind === 'airfield') continue;
       const f = s.def.faction;
+      // the 1939 motorcycles belong to Poland and Germany; other nations get theirs with their vehicles
+      if (!kit1939(f)) continue;
       const ready = bikes.filter((v) => v.faction === f && !v.seats.some((x) => x) && Math.hypot(v.pos.x - s.pos.x, v.pos.z - s.pos.z) < 30).length;
       if (ready >= 2) continue;
       const ids = f === Faction.Poland ? ['sokol600', 'sokol1000'] : ['dkwnz350', 'bmwr12'];
@@ -2034,6 +2037,7 @@ export class Battle implements BattleContext {
   }
 
   dispose(): void {
+    setActiveNations();
     this.net?.dispose();
     this.stopEngine();
     audio.setOccluder(null);

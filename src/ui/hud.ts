@@ -11,7 +11,7 @@ import type { Soldier } from '../entities/soldier';
 import type { Combatant } from '../entities/types';
 import type { Tank } from '../entities/tank';
 import type { KillEvent } from '../game/battle';
-import { factionName } from '../sim/ballistics';
+import { sideLabel, sideName } from '../sim/nations';
 import { findGrenade, rankName } from '../sim/infantry';
 
 import { drawGunsight } from './gunsight';
@@ -243,7 +243,7 @@ export class Hud {
       if (!k.player || b.time - k.time > 1) continue;
       for (const c of mine) {
         // Battle.reportKill writes "<killer> (<side>)  →  <victim>  [<how>]".
-        const prefix = `${c.name} (${factionName(c.faction)})  →  `;
+        const prefix = `${c.name} (${sideName(c.faction)})  →  `;
         if (!k.text.startsWith(prefix)) continue;
         const rest = k.text.slice(prefix.length);
         const cut = rest.lastIndexOf('  [');
@@ -740,8 +740,8 @@ export class Hud {
     // Ticket and timer strip
     const t = Math.ceil(m.timeLeft);
     this.text(`${Math.floor(t / 60)}:${(t % 60).toString().padStart(2, '0')}`, W / 2, 66, 15, INK, 'center', true);
-    this.text(`POLSKA ${m.tickets[Faction.Poland]}`, W / 2 - 70, 66, 13, PL_COL, 'right', true);
-    this.text(`${m.tickets[Faction.Germany]} DEUTSCHLAND`, W / 2 + 70, 66, 13, DE_COL, 'left', true);
+    this.text(`${sideLabel(Faction.Poland)} ${m.tickets[Faction.Poland]}`, W / 2 - 70, 66, 13, PL_COL, 'right', true);
+    this.text(`${m.tickets[Faction.Germany]} ${sideLabel(Faction.Germany)}`, W / 2 + 70, 66, 13, DE_COL, 'left', true);
     let x = W / 2 - (m.captures.length * 70) / 2 + 35;
     for (const o of m.captures) {
       const z = o.zone!;

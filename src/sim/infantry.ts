@@ -2,6 +2,8 @@
 // Adding a weapon = one WeaponSpec entry; the weapon system, HUD, AI and loadout screen read from here.
 import { clamp01 } from '../core/math';
 import { Faction } from './ballistics';
+import type { CountryId } from './countries';
+import { DEFAULT_NATIONS, nationOf, nationRank } from './nations';
 
 export type FireMode = 'bolt' | 'single' | 'semi' | 'auto';
 export type WeaponCategory = 'rifle' | 'pistol' | 'smg' | 'lmg' | 'mg' | 'sniper' | 'atRifle' | 'aircraftGun' | 'tankGun';
@@ -113,22 +115,12 @@ export const CLASS_NAMES: Record<InfantryClass, string> = {
 };
 
 /**
- * Rank shown in kill notices: the usual 1939 private / NCO rank for the job. Wehrmacht: Schütze (rifle private),
- * Gefreiter (MG and medical lance-corporal), Obergefreiter (picked marksman), Pionier (engineer private),
- * Unteroffizier (Gruppenführer). Polish Army: strzelec, starszy strzelec, saper (engineer private), kapral (section leader).
+ * Rank shown in kill notices: the usual private / NCO rank for the job in the team's nation (sim/nations.ts).
+ * Wehrmacht: Schütze, Gefreiter (MG and medical), Obergefreiter (marksman), Pionier, Unteroffizier (Gruppenführer).
+ * Polish Army: strzelec, starszy strzelec, saper (engineer private), kapral (section leader).
  */
 export function rankName(side: Faction, cls: InfantryClass): string {
-  const de: Record<InfantryClass, string> = {
-    [InfantryClass.Rifleman]: 'Schütze', [InfantryClass.Medic]: 'Gefreiter', [InfantryClass.MachineGunner]: 'Gefreiter',
-    [InfantryClass.Sniper]: 'Obergefreiter', [InfantryClass.Engineer]: 'Pionier', [InfantryClass.AntiTank]: 'Schütze',
-    [InfantryClass.SquadLeader]: 'Unteroffizier',
-  };
-  const pl: Record<InfantryClass, string> = {
-    [InfantryClass.Rifleman]: 'Strzelec', [InfantryClass.Medic]: 'Strzelec', [InfantryClass.MachineGunner]: 'Starszy strzelec',
-    [InfantryClass.Sniper]: 'Starszy strzelec', [InfantryClass.Engineer]: 'Saper', [InfantryClass.AntiTank]: 'Strzelec',
-    [InfantryClass.SquadLeader]: 'Kapral',
-  };
-  return (side === Faction.Germany ? de : pl)[cls] ?? '';
+  return nationRank(side, cls);
 }
 
 export interface Loadout {
@@ -163,10 +155,55 @@ export const LOADOUTS: readonly Loadout[] = [
   L(DE, InfantryClass.SquadLeader, 'mp38', 'p08', 2, 0, 0, 1.0, 'Gruppenfuehrer with MP 38; AI squad follows you.'),
 ];
 
+/**
+ * United States, PLACEHOLDER kit. TODO part 3: the real US weapons (models and stats). Until they exist each class
+ * carries the closest existing weapon: `planned` is the catalogue weapon (sim/countries.ts) it stands in for.
+ */
+export const US_PLANNED: Record<InfantryClass, { planned: string; plannedName: string; fallback: string }> = {
+  [InfantryClass.Rifleman]: { planned: 'm1garand', plannedName: 'M1 Garand', fallback: 'kb_wz98a' },
+  [InfantryClass.Medic]: { planned: 'm1911', plannedName: 'M1911A1', fallback: 'vis_wz35' },
+  [InfantryClass.MachineGunner]: { planned: 'bar', plannedName: 'M1918A2 BAR', fallback: 'rkm_wz28' },
+  [InfantryClass.Sniper]: { planned: 'm1903', plannedName: 'M1903A4 Springfield', fallback: 'kbk_wz29_scoped' },
+  [InfantryClass.Engineer]: { planned: 'm1garand', plannedName: 'M1 Garand', fallback: 'kb_wz98a' },
+  [InfantryClass.AntiTank]: { planned: 'bazooka', plannedName: 'M1 Bazooka', fallback: 'kb_ppanc_wz35' },
+  [InfantryClass.SquadLeader]: { planned: 'thompson', plannedName: 'Thompson M1A1', fallback: 'mp38' },
+};
+/** TODO part 3: Browning M1919A4 (crewed MG), M1911A1 sidearm (stand-in Vis wz. 35), Mk 2 grenade (stand-in wz. 33). */
+export const US_PLANNED_EXTRA = { mg: 'm1919', pistol: 'm1911', grenade: 'mk2' } as const;
+
+const US = PL; // placeholder side; findLoadout gives each entry the team that uses it
+const US_LOADOUTS: readonly Loadout[] = [
+  L(US, InfantryClass.Rifleman, US_PLANNED[InfantryClass.Rifleman].fallback, undefined, 2, 0, 0, 1.0, 'Rifleman. M1 Garand coming (stand-in rifle for now).'),
+  L(US, InfantryClass.Medic, US_PLANNED[InfantryClass.Medic].fallback, undefined, 4, 12, 0, 1.0, 'Aidman: treats wounded comrades (H). M1911 coming (stand-in pistol).'),
+  L(US, InfantryClass.MachineGunner, US_PLANNED[InfantryClass.MachineGunner].fallback, 'vis_wz35', 2, 0, 0, 0.88, 'BAR man, the squad\'s base of fire (the Polish wz. 28 is a BAR).'),
+  L(US, InfantryClass.Sniper, US_PLANNED[InfantryClass.Sniper].fallback, 'vis_wz35', 2, 0, 0, 1.0, 'Sniper. M1903A4 coming (stand-in scoped rifle).'),
+  L(US, InfantryClass.Engineer, US_PLANNED[InfantryClass.Engineer].fallback, undefined, 2, 0, 6, 1.0, 'Combat engineer: repairs vehicles (H near a vehicle).'),
+  L(US, InfantryClass.AntiTank, US_PLANNED[InfantryClass.AntiTank].fallback, 'vis_wz35', 2, 0, 0, 0.85, 'Bazooka team. M1 Bazooka coming (stand-in AT rifle).'),
+  L(US, InfantryClass.SquadLeader, US_PLANNED[InfantryClass.SquadLeader].fallback, 'vis_wz35', 2, 0, 0, 1.0, 'Squad leader. Thompson coming (stand-in SMG); AI squad follows you.'),
+];
+
+/** Infantry kit by nation. A nation without its own kit uses its team's 1939 kit (Poland or Germany). */
+const KITS: Partial<Record<CountryId, readonly Loadout[]>> = {
+  PL: LOADOUTS.filter((l) => l.side === PL),
+  DE: LOADOUTS.filter((l) => l.side === DE),
+  US: US_LOADOUTS,
+};
+
+/** Nation whose kit a team carries in the active battle. */
+export const kitNation = (side: Faction): CountryId => {
+  const n = nationOf(side);
+  return KITS[n] ? n : DEFAULT_NATIONS[side] ?? 'PL';
+};
+
+const sided = new Map<Loadout, Loadout>();
 export function findLoadout(side: Faction, cls: InfantryClass): Loadout {
-  const l = LOADOUTS.find((x) => x.side === side && x.cls === cls);
+  const l = KITS[kitNation(side)]?.find((x) => x.cls === cls);
   if (!l) throw new Error(`No loadout for ${side}/${cls}`);
-  return l;
+  if (l.side === side) return l;
+  // the same kit on the other team (e.g. a placeholder table): one copy per entry, with the team that uses it
+  let c = sided.get(l);
+  if (!c || c.side !== side) sided.set(l, (c = { ...l, side }));
+  return c;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -309,26 +346,53 @@ export interface CrateOptions {
   binoculars: boolean;
 }
 
+/** What a nation's supply crates hold. */
+interface Armoury {
+  pistol: string;
+  rifles: string[];
+  lmg: string;
+  lmgAmmo: string[];
+  sniper: string;
+  at: string;
+  atAmmo: string;
+  leader: string[];
+  leaderAmmo: string[];
+  nades: string[];
+  ball: string;
+}
+
+const ARMOURY: Partial<Record<CountryId, Armoury>> = {
+  PL: {
+    pistol: 'vis_wz35', rifles: ['kbk_wz29', 'kb_wz98a'], lmg: 'rkm_wz28', lmgAmmo: ['792_s_pl'], sniper: 'kbk_wz29_scoped',
+    at: 'kb_ppanc_wz35', atAmmo: '792_ds', leader: ['mors_wz39', 'kbk_wz29', 'kb_wz98a'], leaderAmmo: ['9x19', '792_s_pl'], nades: ['wz33', 'wz24'], ball: '792_s_pl',
+  },
+  DE: {
+    pistol: 'p08', rifles: ['kar98k', 'gew98'], lmg: 'mg34', lmgAmmo: ['792_ss', '792_smk'], sniper: 'kar98k_zf',
+    at: 'pzb38', atAmmo: '792_p318', leader: ['mp38', 'kar98k'], leaderAmmo: ['9x19', '792_ss'], nades: ['stg24'], ball: '792_ss',
+  },
+  // PLACEHOLDER, TODO part 3: M1 Garand, M1 Carbine, Thompson, BAR, M1919, M1903A4, bazooka, M1911, Mk 2 grenades.
+  US: {
+    pistol: 'vis_wz35', rifles: ['kb_wz98a', 'kbk_wz29'], lmg: 'rkm_wz28', lmgAmmo: ['792_s_pl'], sniper: 'kbk_wz29_scoped',
+    at: 'kb_ppanc_wz35', atAmmo: '792_ds', leader: ['mp38', 'kb_wz98a'], leaderAmmo: ['9x19', '792_s_pl'], nades: ['wz33'], ball: '792_s_pl',
+  },
+};
+
 export function crateOptions(side: Faction, cls: InfantryClass): CrateOptions {
-  const pl = side === PL;
-  const pistol = pl ? 'vis_wz35' : 'p08';
-  const rifles = pl ? ['kbk_wz29', 'kb_wz98a'] : ['kar98k', 'gew98'];
-  const nades = pl ? ['wz33', 'wz24'] : ['stg24'];
-  const ball = pl ? '792_s_pl' : '792_ss';
-  const base: CrateOptions = { primary: rifles, secondary: [], grenades: nades, maxGrenades: 2, ammo: [ball], bandages: 3, medKits: 0, repairKits: 0, binoculars: false };
+  const a = ARMOURY[kitNation(side)] ?? ARMOURY[side === DE ? 'DE' : 'PL']!;
+  const base: CrateOptions = { primary: a.rifles, secondary: [], grenades: a.nades, maxGrenades: 2, ammo: [a.ball], bandages: 3, medKits: 0, repairKits: 0, binoculars: false };
   switch (cls) {
     case InfantryClass.Medic:
-      return { ...base, primary: [pistol], secondary: [], maxGrenades: 0, ammo: ['9x19'], bandages: 6, medKits: 12 };
+      return { ...base, primary: [a.pistol], secondary: [], maxGrenades: 0, ammo: ['9x19'], bandages: 6, medKits: 12 };
     case InfantryClass.MachineGunner:
-      return { ...base, primary: [pl ? 'rkm_wz28' : 'mg34'], secondary: [pistol], maxGrenades: 1, ammo: pl ? [ball] : ['792_ss', '792_smk'] };
+      return { ...base, primary: [a.lmg], secondary: [a.pistol], maxGrenades: 1, ammo: a.lmgAmmo };
     case InfantryClass.Sniper:
-      return { ...base, primary: [pl ? 'kbk_wz29_scoped' : 'kar98k_zf'], secondary: [pistol], maxGrenades: 1 };
+      return { ...base, primary: [a.sniper], secondary: [a.pistol], maxGrenades: 1 };
     case InfantryClass.Engineer:
       return { ...base, maxGrenades: 3, repairKits: 6 };
     case InfantryClass.AntiTank:
-      return { ...base, primary: [pl ? 'kb_ppanc_wz35' : 'pzb38'], secondary: [pistol], maxGrenades: 2, ammo: [pl ? '792_ds' : '792_p318'] };
+      return { ...base, primary: [a.at], secondary: [a.pistol], maxGrenades: 2, ammo: [a.atAmmo] };
     case InfantryClass.SquadLeader:
-      return { ...base, primary: pl ? ['mors_wz39', ...rifles] : ['mp38', 'kar98k'], secondary: [pistol], maxGrenades: 3, binoculars: true, ammo: pl ? ['9x19', ball] : ['9x19', '792_ss'] };
+      return { ...base, primary: a.leader, secondary: [a.pistol], maxGrenades: 3, binoculars: true, ammo: a.leaderAmmo };
     default:
       return { ...base, maxGrenades: 2 };
   }

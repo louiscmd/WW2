@@ -7,7 +7,7 @@ import { clamp, lerp } from '../core/math';
 import type { WeaponSpec } from '../sim/infantry';
 import { Faction } from '../sim/ballistics';
 import { mat, PALETTE } from '../world/assets';
-import { FACES, pickIndex, UNIFORMS } from '../sim/uniforms';
+import { FACES, pickIndex, uniformsFor } from '../sim/uniforms';
 import { soldierAsset, WeaponModel, weaponModel } from '../world/models';
 import { RiggedSoldier } from '../entities/riggedSoldier';
 import type { Soldier } from '../entities/soldier';
@@ -129,7 +129,7 @@ export class ViewModel {
   private buildItem(slot: number, s: Soldier): void {
     this.item.clear();
     const skin = mat(pickIndex(FACES, s.look.face).skin);
-    const sleeve = mat(pickIndex(UNIFORMS[s.faction], s.look.uniform).color);
+    const sleeve = mat(pickIndex(uniformsFor(s.faction), s.look.uniform).color);
     const add = (geo: BoxGeometry | CylinderGeometry, m: ReturnType<typeof mat>, x: number, y: number, z: number, rx = 0, rz = 0): Mesh => {
       const mesh = new Mesh(geo, m);
       mesh.position.set(x, y, z);
@@ -328,7 +328,7 @@ export class ViewModel {
       this.armsKey = ak;
       this.specId = '';
     }
-    const uni = pickIndex(UNIFORMS[s.faction], s.look.uniform).color;
+    const uni = pickIndex(uniformsFor(s.faction), s.look.uniform).color;
     const skinC = pickIndex(FACES, s.look.face).skin;
     const key = `${w.spec.id}${s.faction}:${uni}:${skinC}`;
     if (key !== this.specId) {

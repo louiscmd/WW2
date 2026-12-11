@@ -3,6 +3,7 @@
 // Pure simulation (no rendering): specifications, a longitudinal/steering drive model with surface
 // grip and rolling resistance, fuel use, and component damage. Figures are approximate public
 // values; drag is derived so that each vehicle reaches its historical road speed on a level road.
+import { kit1939 } from './nations';
 import { Faction } from './ballistics';
 
 export type WheeledKind = 'truck' | 'car' | 'motorcycle' | 'bicycle';
@@ -150,6 +151,8 @@ export const WHEELED: readonly WheeledSpec[] = [
 
 /** Vehicles a soldier can take from a spawn point of this kind (the main base has the full motor pool). */
 export function spawnVehicles(side: Faction, kind: 'base' | 'staging' | 'forward'): string[] {
+  // 1939 Polish and German vehicles only: a team played by another nation (US ...) has none until its own exist
+  if (!kit1939(side)) return [];
   const pl = side === PL;
   const light = pl ? ['rower_pl', 'sokol600', 'sokol1000'] : ['fahrrad_de', 'dkwnz350', 'bmwr12'];
   if (kind === 'forward') return light;

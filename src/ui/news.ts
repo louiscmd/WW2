@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-11-countries', date: '2026-12-11', title: 'Choose your country',
+    text: 'Infantry mode is now grouped by country. Poland has its six battles; the USA, the Soviet Union, the United Kingdom and Japan are coming, starting with the Americans on Omaha Beach. Germany stays the enemy, and you can still fight on the German side.',
+    art: { word: 'NATIONS', tone: 'paper' }, action: { open: 'infantry' },
+  },
+  {
     id: '2026-12-11-infantry-list', date: '2026-12-11', title: 'A shorter Polish map list',
     text: 'Infantry mode now offers six Polish battles: Railway Town, Warsaw, Last Resistance, Mokra, Wizna and Mława. Westerplatte and the Bzura stay in Story Mode. More countries are coming, starting with the Americans on Omaha Beach.',
     art: { word: 'POLSKA', tone: 'red' }, action: { open: 'infantry' },

@@ -483,6 +483,29 @@ const raid = (id: string, at: number, x: number, z: number, text: string): Scrip
   },
 });
 
+/**
+ * ENGINE TEST, not a real battle: United States against Germany on the Railway Town map, to check the nations-per-side
+ * engine (names, ranks, uniforms, kit, HUD labels) before the Omaha Beach map exists. Hidden from the menus except in
+ * a development build. The US look and weapons are placeholders (TODO parts 2 and 3).
+ */
+export function omahaTestBattle(): ScenarioDef {
+  return asBattle('first-day', {
+    id: 'battle-omaha-test', title: 'TEST: US vs Germany', subtitle: 'Engine test for Omaha Beach (Railway Town map)',
+    date: '6 June 1944 (test)',
+    test: true,
+    nations: { [PL]: 'US', [DE]: 'DE' },
+    timeLimitS: 1200,
+    // the map's own attack direction (Germans from the west) is kept: the test checks the engine, not the history
+    // no 1939 vehicles, scripted Stuka raids or story radio here
+    extraTanks: {}, motorPool: [], convoys: [], extraEvents: [], baseEvents: false,
+    historical: 'Engine test only: the US 1st and 29th Infantry Divisions landed on Omaha Beach on 6 June 1944. The real map, US soldiers and weapons come next.',
+    briefing: {
+      [PL]: 'TEST. US Army against the Wehrmacht on a stand-in map. Hold the west end of the town, the church square and the railway station.',
+      [DE]: 'TEST. Take the town from the Americans: the west end, the church square, then the railway station.',
+    },
+  });
+}
+
 /** Story maps playable in Battle Mode (Infantry). */
 export function battleModeScenarios(): ScenarioDef[] {
   return [
@@ -579,6 +602,7 @@ export function battleModeScenarios(): ScenarioDef[] {
     jordanowBattle(),
     mlawaBattle(),
     tomaszowBattle(),
+    omahaTestBattle(),
   ];
 }
 

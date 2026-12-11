@@ -1,5 +1,6 @@
 // Mission definitions: briefing, map, mode, forces and objectives. Data only; Battle sets them up.
 import { Faction } from '../sim/ballistics';
+import type { CountryId } from '../sim/countries';
 import { BZURA, COUNTRYSIDE, WESTERPLATTE } from '../sim/terrain';
 import type { Atmosphere } from '../world/world';
 import type { Vec2 } from '../sim/terrain';
@@ -64,6 +65,13 @@ export interface ScenarioDef {
   navArea?: { minX: number; maxX: number; minZ: number; maxZ: number };
   /** Set for story-mode missions. */
   campaign?: { id: string; mission: string };
+  /**
+   * Which nation plays each team, keyed by Faction.Poland (Allied team) and Faction.Germany (Axis team); missing =
+   * Poland vs Germany. Part of the scenario, so both machines of an online game load the same mapping.
+   */
+  nations?: Partial<Record<number, CountryId>>;
+  /** Engine test battle: kept out of the menus except in a development build. */
+  test?: boolean;
 }
 
 const DAWN: Atmosphere = {
