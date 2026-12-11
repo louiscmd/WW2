@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-11-omaha-sand', date: '2026-12-11', title: 'Sand that looks like sand',
+    text: 'The Omaha tidal flat and every beach in the game are now warm golden sand instead of grey-green, and the D-Day morning light is a little warmer.',
+    art: { word: 'SAND', tone: 'paper' }, action: { play: 'battle-omaha' },
+  },
+  {
     id: '2026-12-11-omaha-beach', date: '2026-12-11', title: 'New map: Omaha Beach',
     text: 'D-Day, 6 June 1944. Wade ashore at Dog Green with the 116th Infantry and the Rangers, cross the open sand and the obstacles to the sea wall, take WN 72 at the Vierville draw and climb to WN 70 on the bluff. Or hold the bluffs as the Germans. Landing craft and tanks come next.',
     art: { word: 'OMAHA', tone: 'steel' }, action: { play: 'battle-omaha' },

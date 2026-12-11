@@ -106,7 +106,8 @@ ${NOISE_GLSL}`)
   grass = mix(grass, srgb(0.52,0.50,0.30), smoothstep(0.55, 0.8, tFbm(p*0.015)) * 0.6);
   vec3 field = stripFields(p) * (0.9 + 0.16*n2);
   vec3 forest = mix(srgb(0.21,0.22,0.13), srgb(0.32,0.27,0.17), n1) * (0.85 + 0.25*n3);
-  vec3 sand = mix(srgb(0.74,0.68,0.53), srgb(0.62,0.57,0.44), n2) * (0.95 + 0.08*n3);
+  // warm golden-beige: under the grey overcast of Normandy or Danzig a paler, cooler sand read as grey-green
+  vec3 sand = mix(srgb(0.98,0.85,0.60), srgb(0.88,0.74,0.50), n2) * (0.95 + 0.08*n3);
   vec3 dirt = mix(srgb(0.45,0.37,0.26), srgb(0.36,0.30,0.21), n2) * (0.9 + 0.15*n3);
   vec3 mud = mix(srgb(0.27,0.24,0.18), srgb(0.33,0.30,0.22), n2);
   vec3 urban = mix(srgb(0.47,0.45,0.41), srgb(0.40,0.38,0.35), n2) * (0.9 + 0.12*n3);

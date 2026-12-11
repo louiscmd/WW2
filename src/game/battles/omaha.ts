@@ -37,8 +37,8 @@ export function omahaBattle(): ScenarioDef {
     infantry: { [US]: 30, [DE]: 20 },
     // H-Hour 06:30 (double summer time): the sun low in the east-north-east behind a low grey overcast, a grey sea
     atmosphere: {
-      sunAzimuth: 78, sunElevation: 11, sunColor: 0xe6e2da, sunIntensity: 2.3, fogColor: 0x9a9fa1, fogDensity: 0.0013,
-      turbidity: 10, rayleigh: 2.2, exposure: 0.55, shadowRange: 80, weather: ['overcast'],
+      sunAzimuth: 95, sunElevation: 16, sunColor: 0xf3e6d0, sunIntensity: 2.5, fogColor: 0xa3a3a0, fogDensity: 0.0013,
+      turbidity: 8, rayleigh: 1.6, exposure: 0.62, shadowRange: 80, weather: ['overcast'],
     },
     zones: [
       { id: 'seawall', name: 'Dog Green sea wall', x: Z.seawall.x, z: Z.seawall.z, radius: 42, captureTime: 45 },
