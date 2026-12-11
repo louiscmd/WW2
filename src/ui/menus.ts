@@ -1007,7 +1007,7 @@ export class Ui {
     let vehicle = b.lastDeploy?.vehicle ?? (sc.mode === 'tank' ? (faction === Faction.Poland ? '7tp' : 'pz2c') : sc.mode === 'aircraft' ? Battle.aircraftChoices(faction)[0] : undefined);
     let airStart = b.lastDeploy?.airStart ?? false;
     let spawnId = b.lastDeploy?.spawnId;
-    const KIND: Record<string, string> = { base: 'Main base', fob: 'Forward post', position: 'Position', village: 'Village', airfield: 'Airfield', staging: 'Staging area' };
+    const KIND: Record<string, string> = { base: 'Main base', fob: 'Forward post', position: 'Position', village: 'Village', airfield: 'Airfield', staging: 'Staging area', boat: 'Landing craft (LCVP) from offshore' };
     /** Why the current class or vehicle cannot spawn at a point ('' = it can). */
     const blocked = (sp: SpawnState): string => {
       const st = b.spawnStatus(sp, faction);

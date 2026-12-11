@@ -68,6 +68,19 @@ measured length (about 6.5 m) is over the barrel and the trunks or the screen's 
 Build and previews: `blender -b --factory-startup --python tools/blender/tanks/m4a1.py -- [--only m4a1|m4a1dd]
 [--preview <dir> [--views a,b] [--screen-down]]`.
 
+## Landing craft: `public/models/boats/<id>.glb`, script `tools/blender/boats.py`
+
+`lcvp` (LCVP "Higgins boat", 11.05 m x 3.30 m, 36 troops). Build and previews (including the angle of the reference
+photograph): `blender -b --factory-startup --python tools/blender/boats.py -- [--preview <dir>] [--no-bake]`.
+Frame: in Blender the boat faces **+Y** (game -Z), right +X, origin on the keel at mid-length, keel bottom at z = 0.
+Nodes: `hull_*` (static, baked `army_paint` dark grey-green, planked `wood` well floor, `steel`, `gun`, `decal_white`
+hull number), `RAMP_PIVOT` (empty on the ramp hinge, rest = closed; the game sets `rotation.x = -angle`, about 80-110
+degrees when it rests on the sand) with `ramp_*` and `ramp_lod1` under it, `hull_lod1`, empties `SEAT_1..SEAT_36` (feet
+on the well floor, rows from the ramp aft: exit order), `COXSWAIN`, `DOOR`, `MG_L`, `MG_R`, `PROP`, and `COL_<surface>_*`
+boxes (scale = half extents): steel (6 mm plate: ramp, well sides, coxswain box) and wood (plywood stern, floor). The
+game's hit and collision boxes (`src/entities/boat.ts` HULL_BOXES) use the same numbers; keep them in step.
+The game cuts the well out of the sea (`Water.setHoles`), so the floor may sit below the waterline as on the real boat.
+
 ## Buildings: `public/models/buildings/<id>.glb`, scripts `tools/blender/buildings/<id>.py`
 
 The list is `public/models/buildings/index.json`. Shared kit: `tools/blender/building_lib.py`.

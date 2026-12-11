@@ -4,7 +4,7 @@
 // surface. Heights inside the playable area come from the collision grid (so what you see is what
 // you collide with); outside they come from the analytic height function.
 import {
-  BufferAttribute, BufferGeometry, Mesh, MeshStandardMaterial, PlaneGeometry, Scene, Vector3,
+  BufferAttribute, BufferGeometry, Mesh, MeshStandardMaterial, PlaneGeometry, Scene, Vector2, Vector3, Vector4,
 } from 'three';
 import { quality } from '../core/quality';
 import { surfaceWeights, TerrainDef } from '../sim/terrain';
@@ -391,23 +391,46 @@ export class TerrainRenderer {
 // Water: one opaque plane that follows the camera; normals perturbed in the shader for waves.
 // Opaque + no shadow receiving keeps it cheap on weak GPUs (the old transparent version overdrew).
 // ---------------------------------------------------------------------------------------------
+/** Most landing craft wells cut out of the sea at once. */
+export const MAX_WATER_HOLES = 10;
+
 export class Water {
   readonly mesh: Mesh;
-  private readonly uniforms = { uTime: { value: 0 } };
+  /**
+   * Dry rectangles cut out of the sea: the wells of the landing craft afloat (their floors are below the waterline, as
+   * a real boat's are). Each hole is (centre x, centre z, cos yaw, sin yaw) and (half width, half length).
+   */
+  private readonly uniforms = {
+    uTime: { value: 0 },
+    uHoleN: { value: 0 },
+    uHoleA: { value: Array.from({ length: MAX_WATER_HOLES }, () => new Vector4()) },
+    uHoleB: { value: Array.from({ length: MAX_WATER_HOLES }, () => new Vector2()) },
+  };
 
   constructor(scene: Scene, private readonly level: number, size: number, color = 0x2a3f45) {
     const m = new MeshStandardMaterial({ color, roughness: 0.12, metalness: 0.05 });
     m.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.uniforms.uTime;
+      shader.uniforms.uHoleN = this.uniforms.uHoleN;
+      shader.uniforms.uHoleA = this.uniforms.uHoleA;
+      shader.uniforms.uHoleB = this.uniforms.uHoleB;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWWorld;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
 varying vec3 vWWorld; uniform float uTime;
+uniform int uHoleN; uniform vec4 uHoleA[${MAX_WATER_HOLES}]; uniform vec2 uHoleB[${MAX_WATER_HOLES}];
 float wHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float wNoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
   return mix(mix(wHash(i), wHash(i+vec2(1,0)), u.x), mix(wHash(i+vec2(0,1)), wHash(i+vec2(1,1)), u.x), u.y); }`)
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+for (int i = 0; i < ${MAX_WATER_HOLES}; i++) {
+  if (i >= uHoleN) break;
+  vec2 d = vWWorld.xz - uHoleA[i].xy;
+  vec2 l = vec2(d.x * uHoleA[i].z - d.y * uHoleA[i].w, d.x * uHoleA[i].w + d.y * uHoleA[i].z);
+  if (abs(l.x) < uHoleB[i].x && abs(l.y) < uHoleB[i].y) discard;
+}`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
   vec2 p = vWWorld.xz;
@@ -426,6 +449,17 @@ float wNoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
     this.mesh.position.y = level;
     this.mesh.renderOrder = -1;
     scene.add(this.mesh);
+  }
+
+  /** Sets the dry rectangles (see uniforms): at most MAX_WATER_HOLES, the rest ignored. */
+  setHoles(holes: { x: number; z: number; yaw: number; hx: number; hz: number }[]): void {
+    const n = Math.min(MAX_WATER_HOLES, holes.length);
+    for (let i = 0; i < n; i++) {
+      const h = holes[i];
+      this.uniforms.uHoleA.value[i].set(h.x, h.z, Math.cos(h.yaw), Math.sin(h.yaw));
+      this.uniforms.uHoleB.value[i].set(h.hx, h.hz);
+    }
+    this.uniforms.uHoleN.value = n;
   }
 
   update(dt: number, camera: Vector3): void {

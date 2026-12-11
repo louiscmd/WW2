@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-11-landing-craft', date: '2026-12-11', title: 'Higgins boats on Omaha',
+    text: 'Ride in on a landing craft. Pick a boat wave (Dog Green, Charlie or Dog White) and you start crouched in the well of an LCVP offshore with your squad; the men waiting in the other boats join yours. She runs in at nine knots while bullets ring off the steel ramp and shells throw up water around you, grounds, and the ramp drops on the beach (F at the ramp drops it at once). Then out into the surf. Later waves wait offshore until they have a boatload. The waterline spawns are still there.',
+    art: { word: 'RAMP', tone: 'steel' }, action: { play: 'battle-omaha' },
+  },
+  {
     id: '2026-12-11-shermans', date: '2026-12-11', title: 'Shermans on Omaha',
     text: 'The M4A1 Sherman of the 743rd Tank Battalion lands at Dog Green: drive one ashore from the waterline on its deep-wading trunks, or swim in from the shallows in a DD with its canvas screen up. 75 mm gun with APC and HE, the M70 telescope, olive drab and white stars. AI Shermans land with the waves, the shingle slows every tank to a crawl, and the Vierville draw opens once the engineers blow the wall. The beach sand is now a proper damp tan, darker where the tide has just gone out.',
     art: { word: 'SHERMAN', tone: 'olive' }, action: { play: 'battle-omaha' },

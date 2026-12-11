@@ -32,6 +32,8 @@ import { Soldier } from '../entities/soldier';
 import { Tank } from '../entities/tank';
 import { WheeledVehicle } from '../entities/vehicle';
 import { Horse } from '../entities/horse';
+import { LandingCraft } from '../entities/boat';
+import type { BoatPhase } from '../sim/boats';
 import { GAITS } from '../sim/horses';
 import { WeaponState } from '../entities/weapon';
 import { TankAI } from '../ai/vehicleAI';
@@ -51,9 +53,17 @@ type SoldierState = [string, number, number, number, number, number, number, num
 type VehState = [string, string, number, number, number, number, number, number, number, number, number, number, number];
 /** [nid, spec, side, x, y, z, yaw, pitch, roll, turret, gun, alive, manned, hand-off state (see handState)] */
 type TankState = [string, string, number, number, number, number, number, number, number, number, number, number, number?, number[]?];
-interface PlayerState { id: string; n: string; s: SoldierState; l: number; r: [string, number] | null }
+/** `bt`: the landing craft he stands in and his place in it ([boat network id, seat]). */
+interface PlayerState { id: string; n: string; s: SoldierState; l: number; r: [string, number] | null; bt?: [string, number] | null }
+/**
+ * A landing craft (the host simulates them all): [nid, lane, x, y, z, yaw, phase (BOAT_PHASES), ramp open 0..1, ramp
+ * rest angle, alive, target x, target z, [seat, soldier network id][] of the men in their places].
+ */
+type BoatState = [string, string, number, number, number, number, number, number, number, number, number, number, [number, string][]];
+const BOAT_PHASES: BoatPhase[] = ['loading', 'underway', 'grounded', 'opening', 'open', 'retracting', 'leaving', 'gone', 'sunk'];
 /** `rel`: borrowed tanks handed back to their owner since the last message, in their final state. */
-interface Events { shots: Shot[]; nades: Nade[]; booms?: Boom[]; say?: [string, string][]; kf?: string[]; died?: { by: string; how: string }; rel?: TankState[] }
+/** `rr`: landing craft whose ramp a client's player asked to drop (F at the ramp), by network id. */
+interface Events { shots: Shot[]; nades: Nade[]; booms?: Boom[]; say?: [string, string][]; kf?: string[]; died?: { by: string; how: string }; rel?: TankState[]; rr?: string[] }
 /** Where a player is, whatever he is in (on foot, in a car, a tank or an aircraft), for the friend nameplates:
  *  [name, side, x, y, z, alive, kind, ride]. Sent even when there is no soldier (tank and air missions). `ride` is the
  *  network id of the vehicle or tank he sits in ('' on foot): every machine pins the name to its own copy of that
@@ -74,7 +84,7 @@ type EmState = [number, string, string, number, number, number];
  */
 type HorseState = [string, number, number, number, number, number, number, number, number, string, number];
 /** `ln`: this machine's tanks lent to other players, [tank network id, borrower's room id]. */
-interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[]; hs?: HorseState[] }
+interface Snap { ai: SoldierState[]; pl: PlayerState | null; veh: VehState[]; tk: TankState[]; ms: unknown; ev: Events; sc: Record<string, number>; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[]; hs?: HorseState[]; bt?: BoatState[] }
 interface Me { pl: PlayerState | null; veh: VehState[]; tk?: TankState[]; ev: Events; fb?: Beacon | null; ln?: [string, string][]; em?: EmState[]; hs?: HorseState[] }
 
 export type FriendKind = 'foot' | 'car' | 'tank' | 'air';
@@ -120,10 +130,12 @@ export class NetSync {
   readonly host: boolean;
   private acc = 0;
   private now = 0;
-  private ev: Events = { shots: [], nades: [], booms: [], say: [], kf: [], rel: [] };
+  private ev: Events = { shots: [], nades: [], booms: [], say: [], kf: [], rel: [], rr: [] };
   private readonly soldiers = new Map<string, Puppet<Soldier>>();
   private readonly vehicles = new Map<string, Puppet<WheeledVehicle>>();
   private readonly tanks = new Map<string, Puppet<Tank>>();
+  /** Client: the host's landing craft. */
+  private readonly boats = new Map<string, Puppet<LandingCraft>>();
   /** Horses simulated elsewhere: where to move them, and whose state they follow. */
   private readonly horseTgt = new Map<Horse, Target>();
   private readonly horseSrc = new Map<Horse, string>();
@@ -178,6 +190,7 @@ export class NetSync {
     else if (c.kind === 'vehicle') id = `v:${me}:${c.id}`;
     else if (c.kind === 'tank') id = `t:${me}:${c.id}`;
     else if (c.kind === 'horse') id = `h:${me}:${c.id}`;
+    else if (c.kind === 'boat') id = `b:${me}:${c.id}`;
     else id = `x:${me}:${c.id}`;
     this.nids.set(c, id);
     return id;
@@ -186,7 +199,7 @@ export class NetSync {
   private entity(nid: string): Combatant | null {
     if (!nid) return null;
     if (nid === `p:${this.room.me}`) return this.b.playerSoldier;
-    return this.soldiers.get(nid)?.e ?? this.vehicles.get(nid)?.e ?? this.tanks.get(nid)?.e ?? null;
+    return this.soldiers.get(nid)?.e ?? this.vehicles.get(nid)?.e ?? this.tanks.get(nid)?.e ?? this.boats.get(nid)?.e ?? null;
   }
 
   /** True for anything simulated here (not a puppet). */
@@ -241,6 +254,11 @@ export class NetSync {
     return src ? `p:${src}` : k;
   }
 
+  /** Client: our player asks for the ramp of one of the host's boats to drop. */
+  onRampRequest(bt: LandingCraft): void {
+    this.ev.rr!.push(this.nidOf(bt));
+  }
+
   /** The local player deployed again (a new life for the puppets elsewhere). */
   onDeploy(): void {
     this.life++;
@@ -268,7 +286,7 @@ export class NetSync {
     const hs = this.ownHorses();
     if (this.host) this.room.send('snap', { ...this.snapshot(), ln, em, hs });
     else this.room.send('me', { pl: this.playerState(), veh: this.ownVehicles(), tk: this.ownTanks(), ev: this.ev, fb: this.beacon(), ln, em, hs } satisfies Me);
-    this.ev = { shots: [], nades: [], booms: [], say: [], kf: [], rel: [] };
+    this.ev = { shots: [], nades: [], booms: [], say: [], kf: [], rel: [], rr: [] };
     // forget players who left
     const t = performance.now();
     for (const [id, last] of this.heard) if (t - last > 12000) this.dropPeer(id);
@@ -288,7 +306,11 @@ export class NetSync {
     const s = this.b.playerSoldier;
     if (!s) return null;
     const v = this.b.playerVehicle;
-    return { id: this.room.me, n: this.room.myName, s: this.soldierState(s), l: this.life, r: v && this.b.playerSeat >= 0 ? [this.nidOf(v), this.b.playerSeat] : null };
+    const bt = this.b.playerBoat;
+    return {
+      id: this.room.me, n: this.room.myName, s: this.soldierState(s), l: this.life, r: v && this.b.playerSeat >= 0 ? [this.nidOf(v), this.b.playerSeat] : null,
+      bt: bt && bt.seatOf(s) >= 0 ? [this.nidOf(bt), bt.seatOf(s)] : null,
+    };
   }
 
   private beacon(): Beacon | null {
@@ -680,7 +702,92 @@ export class NetSync {
       tk: [m.tickets[PL], m.tickets[Faction.Germany]], el: round(m.elapsed, 10), tl: round(m.timeLeft, 10), res: m.result,
       ob: m.objectives.map((o) => [o.zone?.owner ?? 0, round(o.zone?.control ?? 0), o.zone?.locked ? 1 : 0, round(o.progress), o.done ? 1 : 0, o.failed ? 1 : 0, o.zone?.contested ? 1 : 0]),
     };
-    return { ai, pl: this.playerState(), veh: this.ownVehicles(), tk, ms, ev: this.ev, sc: this.scores, fb: this.beacon() };
+    return { ai, pl: this.playerState(), veh: this.ownVehicles(), tk, ms, ev: this.ev, sc: this.scores, fb: this.beacon(), bt: this.boatStates() };
+  }
+
+  // ------------------------------------------------------------------------------------------
+  // Landing craft: the host simulates every boat; the others show puppets and pin the men in them
+  // ------------------------------------------------------------------------------------------
+  private boatStates(): BoatState[] {
+    return this.b.boats.filter((bt) => !bt.remote).map((bt) => {
+      const men: [number, string][] = [];
+      bt.seats.forEach((s, i) => {
+        if (s && s.alive) men.push([i, this.nidOf(s)]);
+      });
+      return [this.nidOf(bt), bt.tag ?? '', round(bt.pos.x), round(bt.pos.y), round(bt.pos.z), round(bt.yaw, 1000), BOAT_PHASES.indexOf(bt.run.phase),
+        round(bt.run.ramp, 1000), round(bt.restAngle, 1000), bt.alive ? 1 : 0, round(bt.target.x), round(bt.target.z), men];
+    });
+  }
+
+  private applyBoats(list: BoatState[] | undefined): void {
+    const b = this.b;
+    const seen = new Set<string>();
+    for (const st of list ?? []) {
+      const [nid, lane, x, y, z, yaw, ph, ramp, rest, alive, tx, tz, men] = st;
+      seen.add(nid);
+      let p = this.boats.get(nid);
+      if (!p) {
+        const bt = new LandingCraft(Faction.Poland);
+        bt.remote = true;
+        bt.tag = lane;
+        bt.place(x, z, yaw, b.world.terrain.waterLevel);
+        bt.pos.y = y;
+        b.adoptBoat(bt);
+        this.nids.set(bt, nid);
+        p = { e: bt, tgt: { x, y, z, yaw, pitch: 0, vx: 0, vz: 0, t: this.now }, seen: this.now };
+        this.boats.set(nid, p);
+      }
+      const bt = p.e;
+      const prev = p.tgt, gap = this.now - prev.t;
+      const vx = gap > 0.05 && gap < 1 ? (x - prev.x) / gap : 0, vz = gap > 0.05 && gap < 1 ? (z - prev.z) / gap : 0;
+      p.tgt = { x, y, z, yaw, pitch: 0, vx: Math.abs(vx) < 10 ? vx : 0, vz: Math.abs(vz) < 10 ? vz : 0, t: this.now };
+      p.seen = this.now;
+      bt.target.x = tx;
+      bt.target.z = tz;
+      bt.speed = Math.hypot(p.tgt.vx, p.tgt.vz);
+      bt.setState(BOAT_PHASES[ph] ?? 'underway', ramp, rest, !!alive, b);
+      // the men in their places: the host's AI and the other players (our own player keeps his own place)
+      const want = new Map<number, string>(men);
+      for (let i = 0; i < bt.seats.length; i++) {
+        const cur = bt.seats[i];
+        const id = want.get(i);
+        const who = id ? this.entity(id) : null;
+        const man = who && who.kind === 'soldier' ? (who as Soldier) : null;
+        if (cur && cur === b.playerSoldier) continue;
+        if (man === b.playerSoldier && man) {
+          // the host has us in another place than we took: go there
+          if (bt.seatOf(man) < 0 && b.playerBoat === bt) bt.setSeat(i, man);
+          continue;
+        }
+        bt.setSeat(i, man && man.alive ? man : null);
+      }
+    }
+    for (const [nid, p] of this.boats) {
+      if (seen.has(nid)) continue;
+      this.boats.delete(nid);
+      b.removeBoat(p.e);
+    }
+  }
+
+  /** Host: a client's player in one of our boats (or out of it). */
+  private applyPlayerBoat(s: Soldier, bt: [string, number] | null | undefined): void {
+    const b = this.b;
+    const cur = s.boat instanceof LandingCraft ? s.boat : null;
+    const boat = bt ? b.boats.find((x) => !x.remote && this.nidOf(x) === bt[0]) ?? null : null;
+    if (!boat || !boat.alive) {
+      if (cur) cur.unboard(s);
+      return;
+    }
+    if (cur && cur !== boat) cur.unboard(s);
+    if (boat.seatOf(s) === bt![1]) return;
+    // an AI man in the place he took makes room (to a free place, or out over the side of a boat still loading)
+    const other = boat.seats[bt![1]];
+    if (other && other !== s) {
+      const free = boat.seats.findIndex((x) => !x);
+      boat.setSeat(bt![1], null);
+      if (free >= 0) boat.setSeat(free, other);
+    }
+    boat.setSeat(bt![1], s);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -710,6 +817,7 @@ export class NetSync {
       this.applyTanks(m.from, s.tk);
       this.applyEmplaced(m.from, s.em);
       this.applyHorses(m.from, s.hs);
+      this.applyBoats(s.bt);
       this.applyEvents(s.ev, m.from);
       this.scores = s.sc ?? {};
       this.applyBeacon(m.from, s.fb);
@@ -773,6 +881,7 @@ export class NetSync {
     }
     this.lives.set(nid, p.l);
     const s = this.upsertSoldier(p.s, p.n, 1, nid);
+    if (this.host) this.applyPlayerBoat(s, p.bt);
     // riding: in someone's vehicle seat (ours or a puppet)
     if (p.r) {
       const v = this.vehicleByNid(p.r[0]);
@@ -962,6 +1071,12 @@ export class NetSync {
   private applyEvents(ev: Events, from: string): void {
     const b = this.b;
     for (const st of ev.rel ?? []) if (this.lent.get(st[0]) === from) this.reclaim(st[0], st);
+    if (this.host) {
+      for (const nid of ev.rr ?? []) {
+        const bt = b.boats.find((x) => !x.remote && this.nidOf(x) === nid);
+        if (bt) bt.openRequested = true;
+      }
+    }
     for (const [ox, oy, oz, vx, vy, vz, mid, tracer, src, kind] of ev.shots) {
       const source = this.entity(src);
       const origin = new Vector3(ox, oy, oz);
@@ -997,7 +1112,7 @@ export class NetSync {
     const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
     for (const p of this.soldiers.values()) {
       const s = p.e, t = p.tgt;
-      if (!s.alive || s.inVehicle || s.mount) continue; // a rider sits where his horse is
+      if (!s.alive || s.inVehicle || s.mount || s.boat) continue; // a rider sits where his horse (or boat) is
       const age = Math.min(0.25, this.now - t.t);
       const px = t.x + t.vx * age, pz = t.z + t.vz * age;
       s.pos.x += (px - s.pos.x) * k;
@@ -1031,6 +1146,21 @@ export class NetSync {
       v.pitch += (t.pitch - v.pitch) * k;
       if (t.ty !== undefined) v.turretYaw += wrap(t.ty - v.turretYaw) * k;
       if (t.gp !== undefined) v.gunPitch += (t.gp - v.gunPitch) * k;
+    }
+    for (const p of this.boats.values()) {
+      const v = p.e, t = p.tgt;
+      const age = Math.min(0.25, this.now - t.t);
+      const px = t.x + t.vx * age, pz = t.z + t.vz * age;
+      if (Math.hypot(px - v.pos.x, pz - v.pos.z) > 15) v.pos.set(px, t.y, pz);
+      v.pos.x += (px - v.pos.x) * k;
+      v.pos.z += (pz - v.pos.z) * k;
+      v.yaw += wrap(t.yaw - v.yaw) * k;
+      // afloat, the swell is made here (the host's heave and pitch at five snapshots a second would jerk)
+      const sw = v.bob(this.now);
+      const afloat = v.alive && !v.grounded;
+      v.pos.y += ((afloat ? this.b.world.terrain.waterLevel - 0.8 + sw.heave : t.y) - v.pos.y) * (afloat ? 1 : k);
+      v.pitch = sw.pitch;
+      v.roll = sw.roll;
     }
     for (const [h, t] of this.horseTgt) {
       if (!h.remote || !h.alive) continue;

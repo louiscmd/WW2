@@ -11,6 +11,8 @@ import { omahaMines, omahaWallPlug, omahaWrecks } from '../../world/maps/omaha';
 import type { Battle } from '../battle';
 import { barrage, distantGuns, ScriptedEvent, smoke } from '../events';
 import { rand } from '../fireplan';
+import { findMunition } from '../../sim/ballistics';
+import type { LandingCraft } from '../../entities/boat';
 import type { ScenarioDef } from '../scenarios';
 
 const US = Faction.Poland;
@@ -21,8 +23,9 @@ const side = (b: Battle, us: string, de: string): string => (b.playerFaction ===
 /**
  * Omaha Beach, 6 June 1944. A Battle Mode battle (US against Germany, either side, against AI or online).
  * Three objectives in attack order: the shingle and the sea wall at Dog Green, the mouth of the Vierville draw
- * (WN 72), WN 70 on the bluff top. Until the landing craft come (part 5) the Americans spawn in the shallows at
- * the low-water line. Armour: the US side may deploy in an M4A1 Sherman (wading kit, at the waterline) or an M4A1
+ * (WN 72), WN 70 on the bluff top. The Americans come in by landing craft (LCVPs, src/game/landing.ts): boats load
+ * offshore in three lanes (Charlie, Dog Green, Dog White), run in under fire, ground on the sandbar and drop their ramps;
+ * a player may also spawn in the shallows at the low-water line, as the men who got out of the first wave. Armour: the US side may deploy in an M4A1 Sherman (wading kit, at the waterline) or an M4A1
  * DD (out in the shallows, screen up); AI Shermans of the 743rd land with the waves and fire from the beach;
  * three knocked-out Shermans burn at the waterline. The German side has no tanks here (the 352nd had none on the
  * beach). Tanks cross the sea wall only through its gaps; the D-1 draw opens to them when the engineers blow the
@@ -49,7 +52,19 @@ export function omahaBattle(): ScenarioDef {
       { id: 'draw', name: 'Vierville draw (WN 72)', x: Z.draw.x, z: Z.draw.z, radius: 40, captureTime: 70 },
       { id: 'bluff', name: 'Bluff top (WN 70)', x: Z.bluff.x, z: Z.bluff.z, radius: 40, captureTime: 90 },
     ],
+    // the boat waves: most of the American reinforcements come in by LCVP, a new boat in every lane every few seconds
+    landing: {
+      faction: US, aiShare: 0.85, cap: 8,
+      lanes: [
+        { id: 'dog_green', name: 'Dog Green', x: -170, z: O.lowWaterZ - 18, fromZ: O.lowWaterZ - 210, spread: 26 },
+        { id: 'charlie', name: 'Charlie', x: -470, z: O.lowWaterZ - 18, fromZ: O.lowWaterZ - 210, spread: 20 },
+        { id: 'dog_white', name: 'Dog White', x: 60, z: O.lowWaterZ - 18, fromZ: O.lowWaterZ - 210, spread: 26 },
+      ],
+    },
     spawns: [
+      { id: 'us_boat_dg', name: 'Boat wave, Dog Green', kind: 'boat', lane: 'dog_green', faction: US, x: -170, z: O.lowWaterZ - 3, crate: false },
+      { id: 'us_boat_ch', name: 'Boat wave, Charlie', kind: 'boat', lane: 'charlie', faction: US, x: -470, z: O.lowWaterZ - 3, crate: false },
+      { id: 'us_boat_dw', name: 'Boat wave, Dog White', kind: 'boat', lane: 'dog_white', faction: US, x: 60, z: O.lowWaterZ - 3, crate: false },
       { id: 'us_beach', name: 'Dog Green (116th Infantry)', kind: 'base', faction: US, x: O.usBeach.x, z: O.usBeach.z, crate: true },
       { id: 'us_beach_w', name: 'Charlie (C Company, 2nd Rangers)', kind: 'base', faction: US, x: O.usBeachWest.x, z: O.usBeachWest.z, crate: false },
       { id: 'us_beach_e', name: 'Dog White (116th Infantry)', kind: 'base', faction: US, x: O.usBeachEast.x, z: O.usBeachEast.z, crate: false },
@@ -64,7 +79,8 @@ export function omahaBattle(): ScenarioDef {
     extraTanks: {}, motorPool: [], convoys: [],
     everyStep: (bb, dt) => breachTimer(bb, dt),
     briefing: {
-      [US]: 'H-Hour, 06:30. A Company of the 116th lands at Dog Green, the Rangers of C Company at Charlie on the right. Get off the beach: through the obstacles, ' +
+      [US]: 'H-Hour, 06:30. A Company of the 116th lands at Dog Green, the Rangers of C Company at Charlie on the right. Pick a boat wave to come in by LCVP ' +
+        '(stay down below the gunwale, the ramp drops when she grounds; F at the ramp drops it at once), or the waterline to start in the surf. Get off the beach: through the obstacles, ' +
         'over the shingle to the sea wall, then the mouth of the Vierville draw and its casemates, then WN 70 on the bluff top. Do not stop on the open sand, ' +
         'use the obstacles and shell holes, keep moving in the water. The draw is shut by a concrete wall: climb the bluffs. Mines on the slopes: watch for the signs. ' +
         'Shermans of the 743rd Tank Battalion land with you: deploy in one at the beach (a DD swims in from the shallows). They cross the sea wall only at its gaps; ' +
@@ -139,6 +155,53 @@ function steerLandingTanks(bb: Battle): void {
     const want = !omahaWallPlug.blown ? { x: O.zones.draw.x, z: O.zones.draw.z } : t.pos.z < road.z - 15 ? road : null;
     if (want && Math.hypot(ai.objective.x - want.x, ai.objective.z - want.z) > 20) ai.objective = { ...want };
     else if (!want && Math.hypot(ai.objective.x - O.zones.bluff.x, ai.objective.z - O.zones.bluff.z) > 30) ai.objective = { x: O.zones.bluff.x, z: O.zones.bluff.z };
+  }
+}
+
+/** A boat running in (or on the beach with its ramp still up) within `range` m of its landing point, at random. */
+function pickBoat(bb: Battle, range: number, grounded: boolean): LandingCraft | null {
+  const list = bb.boats.filter((bt) => bt.alive && (bt.run.phase === 'underway' || (grounded && (bt.run.phase === 'grounded' || bt.run.phase === 'opening')))
+    && Math.hypot(bt.target.x - bt.pos.x, bt.target.z - bt.pos.z) < range);
+  return list.length ? list[Math.floor(bb.rng.next() * list.length)] : null;
+}
+
+/** The machine-gun nests on the bluffs that cover the beach (the Tobruks of WN 70-73). */
+const MG_NESTS = (): { x: number; z: number }[] => [OMAHA.wn73, { x: -330, z: OMAHA.casemate88.z - 4 }, OMAHA.wn71, OMAHA.wn70, { x: 80, z: bluffTopZ(80) - 10 }];
+
+/**
+ * A burst from the nearest machine-gun nest at a boat's ramp: real rounds (they ring off the steel, the men standing up
+ * above the gunwale are hit), aimed with the drop over the range and a gunner's dispersion.
+ */
+function mgBurst(bb: Battle, bt: LandingCraft): void {
+  let nest = MG_NESTS()[0], best = Infinity;
+  for (const n of MG_NESTS()) {
+    const d = Math.abs(n.x - bt.pos.x);
+    if (d < best) {
+      best = d;
+      nest = n;
+    }
+  }
+  const from = new Vector3(nest.x + rand(bb.rng, -15, 15), 0, nest.z);
+  from.y = bb.world.col.heightAt(from.x, from.z) + 1.0;
+  const m = findMunition('792_ss');
+  const v = 740;
+  const n = 4 + Math.floor(bb.rng.next() * 6);
+  audio.shot('mg', from);
+  for (let i = 0; i < n; i++) {
+    bb.later(i * 0.05, () => {
+      if (!bt.alive) return;
+      // the ramp (or over it: the heads in the well), led for the boat's way
+      const aim = bt.toWorld(new Vector3(rand(bb.rng, -1.4, 1.4), rand(bb.rng, 0.8, 2.9), -5.3 - rand(bb.rng, 0, 3)));
+      const d = aim.distanceTo(from);
+      const tof = d / v;
+      aim.addScaledVector(bt.forward(), Math.max(0, bt.speed) * tof);
+      aim.y += 0.5 * 9.81 * tof * tof;
+      const disp = d * 0.004;
+      aim.x += rand(bb.rng, -disp, disp);
+      aim.y += rand(bb.rng, -disp, disp) * 0.6;
+      const dir = aim.sub(from).normalize();
+      bb.fire({ origin: from.clone(), velocity: dir.multiplyScalar(v), munition: m, source: null, tracer: i % 4 === 0 });
+    });
   }
 }
 
@@ -235,6 +298,28 @@ export function omahaEvents(): ScriptedEvent[] {
         bb.effects.muzzleFlash(from, new Vector3(1, 0, 0), 10);
         audio.shot('tankGun', from);
         bb.later(Math.hypot(p.x - from.x, p.z - from.z) / 800, () => bb.explode(p, 9, null, { walls: true }));
+      },
+    },
+    // the boats coming in: shells bursting among them (a direct hit sinks a boat), machine guns raking their ramps
+    {
+      id: 'boat-shells', at: 14, repeat: 4.5, jitter: 2.5,
+      run: (bb) => {
+        const bt = pickBoat(bb, 320, false);
+        if (!bt) return;
+        const mine = bb.playerBoat === bt;
+        const direct = bb.rng.next() < (mine ? 0.025 : 0.07);
+        const a = rand(bb.rng, 0, Math.PI * 2), r = direct ? rand(bb.rng, 0, 0.6) : rand(bb.rng, mine ? 12 : 7, 45);
+        const lead = bt.forward().multiplyScalar(Math.max(0, bt.speed) * 1.5);
+        const p = new Vector3(bt.pos.x + lead.x + Math.cos(a) * r, bb.world.terrain.waterLevel, bt.pos.z + lead.z + Math.sin(a) * r);
+        if (direct) p.y = bt.pos.y + 1.2;
+        bb.explode(p, 6, null);
+      },
+    },
+    {
+      id: 'boat-mg', at: 9, repeat: 0.9, jitter: 0.5,
+      run: (bb) => {
+        const bt = pickBoat(bb, 380, true);
+        if (bt) mgBurst(bb, bt);
       },
     },
     {

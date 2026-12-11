@@ -280,6 +280,31 @@ export function tankScene(id: string): Group | null {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Landing craft (tools/blender/boats.py, contract in docs/ASSET_PIPELINE.md): hull_* meshes, the RAMP_PIVOT empty with
+// the ramp_* meshes under it, _lod1 copies, SEAT_n / COXSWAIN / DOOR / MG_* / PROP empties and COL_<surface>_* boxes.
+// ---------------------------------------------------------------------------------------------
+const BOAT_IDS = ['lcvp'];
+const boatScenes = new Map<string, Group>();
+let boatsLoading: Promise<void> | null = null;
+
+/** Loads the landing craft models. */
+export function loadBoatModels(): Promise<void> {
+  if (boatsLoading) return boatsLoading;
+  const loader = new GLTFLoader();
+  boatsLoading = Promise.all(BOAT_IDS.map((id) => loader.loadAsync(`/models/boats/${id}.glb`).then((g) => {
+    prepare(g.scene);
+    boatScenes.set(id, g.scene);
+  }).catch((e) => console.warn('boat model failed', id, e)))).then(() => undefined);
+  return boatsLoading;
+}
+
+/** A fresh instance of a landing craft model (geometry and materials shared), or null if it is not loaded. */
+export function boatScene(id: string): Group | null {
+  const src = boatScenes.get(id);
+  return src ? (src.clone(true) as Group) : null;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Buildings (tools/blender/buildings/*.py, contract in docs/ASSET_PIPELINE.md). Each glb is one
 // building in its local frame (origin at the ground-floor level in the middle of the footprint, front
 // facade toward +Z). Visual meshes are merged into the map's per-material batches by the Builder;

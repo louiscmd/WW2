@@ -428,6 +428,28 @@ export class AudioSystem {
     this.burst(out, t + 0.02, 'highpass', 5000, 0.8, 0.12, 0.001, 0.02);
   }
 
+  /**
+   * A landing craft's ramp going down: the winch brake lets go and the cable and chain run out over the sheaves (a
+   * rattle of steel links that speeds up as the ramp falls), then the steel ramp slams down into the surf.
+   */
+  rampChain(pos: Vector3, seconds: number): void {
+    if (!this.ctx || pos.distanceTo(this.listener) > 400) return;
+    const [out, t] = this.chain(pos, 6);
+    // the pawl and the first links, slowly, then faster and faster
+    let at = 0;
+    for (let i = 0; at < seconds - 0.1; i++) {
+      const gap = Math.max(0.035, 0.16 * (1 - at / seconds) ** 1.6);
+      this.burst(out, t + at, 'bandpass', 2200 + Math.random() * 2600, 9, 0.11 + Math.random() * 0.08, 0.001, 0.035);
+      if (i % 3 === 0) this.burst(out, t + at + 0.01, 'bandpass', 900 + Math.random() * 500, 6, 0.06, 0.002, 0.06);
+      at += gap * (0.8 + Math.random() * 0.4);
+    }
+    // the ramp hits the water and the sand: a heavy steel clang, a thump and the splash
+    this.thump(out, t + seconds, 75, 30, 1.1, 0.5);
+    this.burst(out, t + seconds, 'bandpass', 520, 3, 0.7, 0.002, 0.45);
+    this.burst(out, t + seconds + 0.004, 'bandpass', 1450, 8, 0.35, 0.002, 0.7);
+    this.burst(out, t + seconds + 0.03, 'lowpass', 1400, 0.6, 0.45, 0.02, 0.6);
+  }
+
   explosion(pos: Vector3, kg: number): void {
     if (!this.ctx) return;
     if (this.bank) {

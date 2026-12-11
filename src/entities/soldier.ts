@@ -16,7 +16,7 @@ import {
   medicTreat, moveSpeedFactor, newInjuryState, tickInjury, aimPenalty, addSuppression,
 } from '../sim/infantry';
 import { mat, PALETTE } from '../world/assets';
-import type { BattleContext, Combatant, EntityHit, HitResponse } from './types';
+import type { BattleContext, BoatRide, Combatant, EntityHit, HitResponse } from './types';
 import { soldierAsset, weaponModel } from '../world/models';
 import { RiggedSoldier } from './riggedSoldier';
 import type { DeathHit } from './ragdoll';
@@ -385,6 +385,8 @@ export class Soldier implements Combatant {
   inVehicle = false;
   /** The horse he rides (horse.ts pins him to the saddle; he stays a combatant and can be shot off). */
   mount: Horse | null = null;
+  /** In a landing craft's well (src/entities/boat.ts): the boat carries him, he does not walk. */
+  boat: BoatRide | null = null;
   readonly model: SoldierModel | RiggedSoldier;
   readonly look: SoldierLook;
   readonly center = new Vector3();
@@ -627,6 +629,13 @@ export class Soldier implements Combatant {
 
   move(input: SoldierInput, dt: number, ctx: BattleContext): void {
     if (!this.alive || this.inVehicle) return;
+    if (this.boat) {
+      // in a landing craft: it carries him (LandingCraft pins him to his place)
+      this.sprinting = false;
+      this.onGround = true;
+      this.updateCenter();
+      return;
+    }
     if (this.mount) {
       // in the saddle: the horse carries him (Horse.pinRider)
       this.sprinting = false;
@@ -1031,6 +1040,7 @@ export class Soldier implements Combatant {
     // Cover between the blast and the soldier absorbs most fragments.
     if (!ctx.world.col.lineOfSight(center.clone().setY(center.y + 0.3), this.center)) dmg *= 0.25;
     if (this.stance === 'crouch') dmg *= 0.75;
+    if (this.boat) dmg *= this.boat.shield(center);
     addSuppression(this.injury, 0.8);
     const before = this.injury.health;
     applyGenericDamage(this.injury, dmg);

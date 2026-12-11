@@ -9,7 +9,22 @@ import type { ScriptedEvent } from './events';
 export type BattleMode = 'infantry' | 'aircraft' | 'tank';
 export type MapId = 'westerplatte' | 'bzura' | 'countryside' | 'warsaw' | 'kock' | 'mokra' | 'wizna' | 'jordanow' | 'mlawa' | 'tomaszow' | 'omaha';
 
-export type SpawnKind = 'base' | 'fob' | 'position' | 'village' | 'airfield' | 'staging';
+export type SpawnKind = 'base' | 'fob' | 'position' | 'village' | 'airfield' | 'staging' | 'boat';
+
+/**
+ * A boat lane of a landing (Omaha): landing craft load offshore at `fromZ` and run in to the beach at (x, z), where
+ * they ground on the sandbar short of it. Boats keep coming in every lane (src/game/landing.ts).
+ */
+export interface LandingLane {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  /** Where the boats load and set off (z), out at sea. */
+  fromZ: number;
+  /** Boats of a lane land up to this far either side of x (m). */
+  spread: number;
+}
 
 export interface SpawnDef {
   id: string;
@@ -26,6 +41,8 @@ export interface SpawnDef {
   vehicles?: string[];
   /** A supply crate stands here. */
   crate: boolean;
+  /** kind 'boat': the boat lane (ScenarioDef.landing) whose landing craft the soldier rides in. */
+  lane?: string;
 }
 
 export interface ScenarioDef {
@@ -58,6 +75,11 @@ export interface ScenarioDef {
    * the map that both must see, such as a wall blown open once a zone is taken (zone ownership is synced).
    */
   everyStep?: (b: import('./battle').Battle, dt: number) => void;
+  /**
+   * An assault landing: the side's soldiers (players who choose a boat spawn, and `aiShare` of the AI reinforcements)
+   * come in by landing craft along the lanes.
+   */
+  landing?: { faction: Faction; lanes: LandingLane[]; aiShare: number; cap?: number };
   /** Infantry missions: AI tanks per side, starting at the side's main base. */
   extraTanks?: Record<number, string[]>;
   /** Replaces the map's default AI convoys (empty = none). */

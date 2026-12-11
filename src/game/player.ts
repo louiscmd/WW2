@@ -21,6 +21,7 @@ import { Faction, findMunition, zeroElevation } from '../sim/ballistics';
 import { sightFor, SightSpec, sightVerticalFov } from '../ui/gunsight';
 import type { EmplacedGun } from '../entities/emplacedGun';
 import type { Horse } from '../entities/horse';
+import type { LandingCraft } from '../entities/boat';
 import { canFireMounted, gaitForSpeed, shiftGait } from '../sim/horses';
 
 /** Driver's eye: side (fraction of hull width, + right), metres back from the nose, metres below the hull roof.
@@ -158,6 +159,11 @@ export class PlayerController {
   private soldier(dt: number, b: Battle, input: Input, s: Soldier): void {
     if (s.alive && s.mount) {
       this.riding(dt, b, input, s, s.mount);
+      return;
+    }
+    const boat = b.playerBoat;
+    if (s.alive && boat) {
+      this.boating(dt, b, input, s, boat);
       return;
     }
     const sens = settings.sensitivity * 0.01 * (this.binocularView ? 0.25 : 1);
@@ -339,6 +345,83 @@ export class PlayerController {
     this.camera.quaternion.setFromEuler(new Euler(s.pitch + this.kick, s.yaw, 0, 'YXZ'));
     const baseFov = settings.fov;
     let targetFov = g === 'gallop' ? baseFov + 4 : baseFov;
+    if (this.binocularView) targetFov = 9;
+    else if (s.aiming) targetFov = w.spec.scoped ? w.spec.scopeFov ?? 15 : Math.min(baseFov, w.spec.aimFov + 10);
+    this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 12));
+    this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * In a landing craft's well on the run in: the boat carries him (no walking). The mouse looks round, C ducks below
+   * the gunwale or stands to look over the ramp, the weapon can be fired over the side; F at the ramp of a grounded boat
+   * has the coxswain drop it at once. When the ramp is down he is on his own feet (Battle and LandingCraft let him go).
+   */
+  private boating(dt: number, b: Battle, input: Input, s: Soldier, bt: LandingCraft): void {
+    const sens = settings.sensitivity * 0.01 * (this.binocularView ? 0.25 : 1);
+    s.yaw -= input.mouseDX * sens;
+    s.pitch = clamp(s.pitch - input.mouseDY * sens * (settings.invertY ? -1 : 1), -80 * DEG, 80 * DEG);
+    this.viewmodel.addSway(input.mouseDX, input.mouseDY);
+    const w = s.weapon;
+    if (w.sinceShot < this.lastSinceShot) {
+      const r = w.spec.recoilPitchDeg * DEG * (s.aiming ? 0.8 : 1);
+      s.pitch += r * 0.55;
+      s.yaw += (Math.random() - 0.5) * w.spec.recoilYawDeg * DEG;
+      this.kick = r * 0.6;
+    }
+    this.lastSinceShot = w.sinceShot;
+    this.kick = Math.max(0, this.kick - dt * 6 * Math.max(this.kick, 0.02) * 20);
+    // duck or stand (no lying down in a packed well)
+    const cAlias = input.wasPressed('KeyC') && !ACTION_GROUPS[0].actions.some((a) => key(a) === 'KeyC');
+    if (settings.crouchToggle) {
+      if (input.wasPressed(key('crouch')) || cAlias || input.wasPressed(key('prone'))) s.setStance(s.stance === 'crouch' ? 'stand' : 'crouch');
+    } else {
+      const want = input.isDown(key('crouch')) ? 'crouch' : 'stand';
+      if (want !== s.stance) s.setStance(want);
+    }
+    if (s.stance === 'prone') s.setStance('crouch');
+    if (input.wasPressed(key('jump')) && s.stance === 'crouch') s.setStance('stand');
+    for (let n = 1; n <= 6; n++) if (input.wasPressed(key(`slot${n}` as Action))) s.selectSlot(n);
+    if (input.wheel !== 0) {
+      const have = [1, 2, 3, 4, 5, 6].filter((n) => this.slotHas(s, n));
+      const i = have.indexOf(s.slot);
+      s.selectSlot(have[(i + (input.wheel > 0 ? 1 : have.length - 1)) % have.length]);
+    }
+    s.aiming = input.isDown('Mouse2') && s.busy <= 0 && (s.weaponInHand || s.slot === 6);
+    this.binocularView = s.aiming && s.slot === 6;
+    if (s.weaponInHand) s.trigger(input.isDown('Mouse0'), b);
+    else s.trigger(false, b);
+    if (input.wasPressed(key('reload'))) s.reload();
+    if (input.wasPressed(key('bandage')) && !s.startBandage()) this.note(b, s.bandages === 0 ? 'No bandages left' : s.injury.bleedPerSecond <= 0 ? 'Not bleeding' : '');
+    if (input.wasPressed(key('thirdPerson'))) this.thirdPerson = !this.thirdPerson;
+    if (input.wasPressed(key('map'))) this.request = { kind: 'map' };
+    // the ramp
+    const door = bt.toWorld(new Vector3(0, 0.42, -5.2));
+    const nearDoor = Math.hypot(door.x - s.pos.x, door.z - s.pos.z) < 4.5;
+    if (bt.grounded && bt.run.ramp === 0) {
+      if (nearDoor) this.interactHint = `[${keyName('interact')}] Drop the ramp`;
+      if (input.wasPressed(key('interact')) && nearDoor) b.requestRamp(bt);
+    }
+    const p = bt.run.phase;
+    const beach = Math.max(0, Math.hypot(bt.target.x - bt.pos.x, bt.target.z - bt.pos.z) - 20);
+    const status = p === 'loading' ? `LOADING ${bt.occupants}/${bt.seats.length} · ${bt.occupants < bt.minLoad && bt.run.t >= bt.run.wait ? 'WAITING FOR THE WAVE' : `SETTING OFF IN ${Math.max(0, Math.ceil(bt.run.wait - bt.run.t))} s`}`
+      : p === 'underway' ? `RUNNING IN · ${Math.round(Math.abs(bt.speed) * 1.944)} kn · BEACH ${Math.round(beach / 10) * 10} m`
+        : p === 'grounded' ? 'GROUNDED · STAND BY THE RAMP'
+          : p === 'opening' ? 'RAMP GOING DOWN' : p === 'sunk' ? 'SINKING' : '';
+    this.rideHint = `${bt.name} · ${status}${status && s.stance === 'stand' ? ' · ' + keyName('crouch') + ' duck' : ''}`;
+    // camera: his eye (the boat's pitch and roll do not tilt the view), or behind him
+    const eye = s.eye();
+    if (this.thirdPerson) {
+      const back = s.lookDir().multiplyScalar(-3.6);
+      const right = new Vector3(Math.cos(s.yaw), 0, -Math.sin(s.yaw)).multiplyScalar(0.6);
+      this.camera.position.copy(eye).add(back).add(right).setY(eye.y + 0.5 - back.y * 0.4);
+      s.model.root.visible = true;
+    } else {
+      this.camera.position.copy(eye);
+      s.model.root.visible = false;
+    }
+    this.camera.quaternion.setFromEuler(new Euler(s.pitch + this.kick, s.yaw, -bt.roll * 0.6, 'YXZ'));
+    const baseFov = settings.fov;
+    let targetFov = baseFov;
     if (this.binocularView) targetFov = 9;
     else if (s.aiming) targetFov = w.spec.scoped ? w.spec.scopeFov ?? 15 : Math.min(baseFov, w.spec.aimFov + 10);
     this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 12));

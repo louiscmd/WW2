@@ -327,6 +327,15 @@ export class Effects {
     this.pulseLight(pos.clone().setY(pos.y + 2), 20 * s, 0.18);
   }
 
+  /** A shell bursting in the sea: a tall white column of water and spray falling back, no fire. */
+  waterBurst(pos: Vector3, explosiveKg: number): void {
+    const s = Math.min(3, 0.7 + Math.cbrt(Math.max(explosiveKg, 0.05)) * 0.7);
+    for (let i = 0; i < 16; i++) this.spawn(pos, this.rv(2.2 * s, 15 * s), 1.6 + Math.random() * 0.8, 0.7 * s, 3.4 * s, 0xd8dedd, 0.8, 9.8);
+    for (let i = 0; i < 10; i++) this.spawn(pos, this.rv(9 * s, 3 * s), 1.2 + Math.random() * 0.5, 0.5 * s, 2.6 * s, 0xc9d3d6, 0.55, 5);
+    for (let i = 0; i < 4; i++) this.spawn(pos, this.rv(3 * s, 1.5 * s), 3 + Math.random() * 2, 1.5 * s, 6 * s, 0xb9c3c4, 0.35, -0.3);
+    this.pulseLight(pos.clone().setY(pos.y + 1), 6 * s, 0.08);
+  }
+
   /** Small puff where a falling brick or tile hits the ground. */
   rubbleImpact(pos: Vector3, color: number, scale = 1): void {
     const s = 0.4 + scale * 0.6;

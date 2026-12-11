@@ -8,7 +8,17 @@ import type { World } from '../world/world';
 import type { Collider, RayHit } from '../world/collision';
 import type { Effects } from './effects';
 
-export type EntityKind = 'soldier' | 'tank' | 'aircraft' | 'emplacement' | 'vehicle' | 'horse';
+export type EntityKind = 'soldier' | 'tank' | 'aircraft' | 'emplacement' | 'vehicle' | 'horse' | 'boat';
+
+/**
+ * A landing craft a soldier stands in (src/entities/boat.ts): it carries him (his position is pinned to his place in
+ * the well each frame, like a rider to his saddle) until the ramp is down.
+ */
+export interface BoatRide {
+  readonly alive: boolean;
+  /** How much of a blast at this point reaches the men in the well (the steel sides take the fragments): 0..1. */
+  shield(point: Vector3): number;
+}
 
 export interface EntityHit {
   /** Distance along the ray. */

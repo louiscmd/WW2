@@ -54,6 +54,11 @@ import { Builder } from '../world/builder';
 import { buildingAsset, buildingIds } from '../world/models';
 import { Cavalry } from './cavalry';
 import type { Horse } from '../entities/horse';
+import { LandingCraft } from '../entities/boat';
+import { LandingDirector, loadingBoat } from './landing';
+
+/** Men waiting in boats offshore who do not count against the landing side's force size (one wave). */
+const WAVE_EXTRA = 12;
 
 /** Dev check of the authored building kit: `?kit=1` in the page URL (docs/ASSET_PIPELINE.md). */
 /** Dev check of the emplaced machine guns: `?hmg=1` places one of each near the first spawn. */
@@ -131,6 +136,10 @@ export class Battle implements BattleContext {
   tanks: Tank[] = [];
   aircraft: Aircraft[] = [];
   vehicles: WheeledVehicle[] = [];
+  /** Landing craft afloat or on the beach (Omaha). */
+  boats: LandingCraft[] = [];
+  /** The boat waves of an assault landing (host only; ScenarioDef.landing). */
+  landing: LandingDirector | null = null;
   readonly convoyAI = new Map<WheeledVehicle, ConvoyAI>();
   /** Polish riding horses at the spawns, their AI riders (cavalry.ts). */
   readonly cavalry: Cavalry;
@@ -265,6 +274,10 @@ export class Battle implements BattleContext {
     this.net = room ? new NetSync(this, room) : null;
     // Online clients get soldiers, vehicles and events from the host.
     if (!this.netClient) {
+      if (scenario.landing && scenario.mode === 'infantry') {
+        this.landing = new LandingDirector(this, scenario.landing);
+        this.landing.start();
+      }
       this.populate();
       this.populateVehicles();
       this.stockBikes();
@@ -285,6 +298,7 @@ export class Battle implements BattleContext {
     for (const a of this.aircraft) yield a;
     for (const g of this.aaGuns) yield g;
     for (const v of this.vehicles) yield v;
+    for (const bt of this.boats) if (bt.alive) yield bt;
     for (const h of this.cavalry.horses) if (h.alive) yield h;
   }
 
@@ -306,7 +320,10 @@ export class Battle implements BattleContext {
 
   explode(point: Vector3, explosiveKg: number, source: Combatant | null, opts?: { walls?: boolean }): void {
     if (this.simDepth === 0) this.net?.onBoom(point, explosiveKg);
-    this.effects.explosion(point, explosiveKg);
+    // a shell in the sea throws up a column of water, not earth and fire
+    const wl = this.world.terrain.waterLevel;
+    if (point.y < wl + 1.2 && this.world.col.heightAt(point.x, point.z) < wl - 0.4) this.effects.waterBurst(new Vector3(point.x, wl, point.z), explosiveKg);
+    else this.effects.explosion(point, explosiveKg);
     audio.explosion(point, explosiveKg);
     // an artillery shell or a bomb by a house blows holes in the walls it reaches (a tank shell breaches the
     // wall it strikes on the way in: shellOnWall)
@@ -371,7 +388,7 @@ export class Battle implements BattleContext {
     this.kills.push({ time: this.time, text, player: playerInvolved });
     if (this.kills.length > 8) this.kills.shift();
     this.net?.onKill(text, victim, killer, how);
-    this.mission.onLoss(victim.faction, victim.tag);
+    if (victim.kind !== 'boat') this.mission.onLoss(victim.faction, victim.tag); // the men lost with a boat count, not the boat
     if (this.isPlayer(killer) && victim.faction !== this.playerFaction) {
       this.stats.kills++;
       profile.kills++;
@@ -539,7 +556,7 @@ export class Battle implements BattleContext {
       const owner = this.zoneOwner(sp.def.zone);
       if (owner !== null && owner !== f) return { ok: false, reason: f === this.scenario.attacker ? 'Capture the position first' : 'Position lost' };
     }
-    if (sp.def.kind !== 'base' && sp.def.kind !== 'airfield') {
+    if (sp.def.kind !== 'base' && sp.def.kind !== 'airfield' && sp.def.kind !== 'boat') {
       for (const c of this.combatants()) {
         if (!c.alive || c.faction === f || c.kind === 'aircraft') continue;
         if (Math.hypot(c.center.x - sp.pos.x, c.center.z - sp.pos.z) < 30) return { ok: false, reason: 'Enemy nearby' };
@@ -558,7 +575,7 @@ export class Battle implements BattleContext {
     if (chosen && this.spawnStatus(chosen, f).ok) base = chosen.pos;
     if (!base) {
       // AI reinforcements: forward positions are preferred over the main base.
-      const open = this.spawnsFor(f).filter((s) => this.spawnStatus(s, f).ok && s.def.kind !== 'airfield' && (!needVehicles || !!s.def.vehicles));
+      const open = this.spawnsFor(f).filter((s) => this.spawnStatus(s, f).ok && s.def.kind !== 'airfield' && s.def.kind !== 'boat' && (!needVehicles || !!s.def.vehicles));
       if (open.length) {
         const weights = open.map((s) => (s.def.kind === 'base' ? 1 : 2));
         let r = this.rng.next() * weights.reduce((a, b) => a + b, 0);
@@ -649,10 +666,17 @@ export class Battle implements BattleContext {
     return s;
   }
 
-  private spawnAISoldier(f: Faction, near?: Vector3): Soldier {
+  private spawnAISoldier(f: Faction, near?: Vector3, into?: LandingCraft): Soldier {
     const count = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length;
     const cls = SQUAD_CLASSES[count % SQUAD_CLASSES.length];
+    // an assault landing: most of the landing side's men come in by boat
+    const L = this.scenario.landing;
+    const place = into && into.freeSeat() >= 0
+      ? { boat: into, seat: into.freeSeat() }
+      : !near && this.landing && L && f === L.faction && this.rng.next() < L.aiShare ? this.landing.seatFor() : null;
+    if (place) near = place.boat.toWorld(place.boat.seatPos[place.seat]);
     const s = this.spawnSoldier(f, cls, near);
+    if (place) place.boat.board(s, place.seat);
     const ai = new SoldierAI(s, this.rng.range(0.35, 0.75));
     this.soldierAI.set(s, ai);
     const sq = this.squadFor(f, s.pos);
@@ -789,6 +813,7 @@ export class Battle implements BattleContext {
         if (s.model instanceof RiggedSoldier && !s.isPlayer) s.model.setDetail(d < 25 ? 0 : d < 80 ? 1 : d < 150 ? 2 : 3);
       }
       for (const v of this.vehicles) v.setViewDistance(Math.hypot(v.pos.x - cam.x, v.pos.z - cam.z));
+      for (const bt of this.boats) bt.setViewDistance(Math.hypot(bt.pos.x - cam.x, bt.pos.z - cam.z));
       // an aircraft whose span is under a pixel (a Ju 87 beyond ~11 km, in the haze) is not drawn: ~50 calls each
       for (const a of this.aircraft) if (a !== this.playerAircraft) a.model.visible = a.pos.distanceTo(cam) * 0.0012 < a.spec.wingSpan;
       this.bodies.update(cam, BODY_DRAW_DISTANCE);
@@ -1336,6 +1361,9 @@ export class Battle implements BattleContext {
       }
     }
     this.stopEngine();
+    // A boat spawn of an assault landing: into the landing craft loading in that lane
+    const spd = this.spawns.find((x) => x.def.id === choice.spawnId);
+    if (sc.mode === 'infantry' && spd?.def.kind === 'boat' && spd.def.lane) this.boardLanding(s, spd.def.lane);
     // Transport from the spawn point's motor pool: the soldier starts at the wheel (or on the saddle).
     if (sc.mode === 'infantry' && choice.vehicle && WHEELED.some((w) => w.id === choice.vehicle)) {
       const sp = this.spawns.find((x) => x.def.id === choice.spawnId);
@@ -1627,7 +1655,7 @@ export class Battle implements BattleContext {
 
     // AI
     this.updateSquads(dt);
-    for (const [s, ai] of this.soldierAI) if (s.alive && !s.mount && !this.crews.busy(s) && !this.cavalry.busy(s)) ai.update(dt, this);
+    for (const [s, ai] of this.soldierAI) if (s.alive && !s.mount && !s.boat && !this.crews.busy(s) && !this.cavalry.busy(s)) ai.update(dt, this);
     // crews of the emplaced weapons (their men are left alone by the infantry AI meanwhile)
     if (this.playerGun && (this.playerGun.gunner !== this.playerSoldier || !this.playerSoldier?.alive)) this.playerGun = null;
     this.crews.update(dt, this, (s) => this.soldierAI.has(s));
@@ -1639,7 +1667,10 @@ export class Battle implements BattleContext {
     // Other players and (on clients) the host's soldiers and vehicles
     this.net?.update(dt);
 
-    // Entities (the horses first: their riders sit where the horse is this frame)
+    // Entities (the horses and the boats first: their riders sit where they are this frame)
+    this.landing?.update(dt);
+    for (const bt of this.boats) bt.update(dt, this);
+    this.world.water?.setHoles(this.boats.map((bt) => bt.wellHole()).filter((h): h is NonNullable<typeof h> => !!h));
     this.cavalry.update(dt);
     for (const s of this.soldiers) s.update(dt, this);
     this.separateSoldiers();
@@ -1714,7 +1745,10 @@ export class Battle implements BattleContext {
     if (sc.mode !== 'aircraft' && !this.netClient) {
       for (const f of [Faction.Poland, Faction.Germany]) {
         this.spawnTimer[f] -= dt;
-        const alive = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length;
+        // men waiting offshore in a loading landing craft are not in the field yet: the next wave fills up while the
+        // last one fights (at most a boatload over the force size)
+        const waiting = Math.min(WAVE_EXTRA, this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer && s.boat instanceof LandingCraft && s.boat.run.phase === 'loading').length);
+        const alive = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length - waiting;
         if (alive < this.forceSize(f) && this.spawnTimer[f] <= 0 && this.mission.tickets[f] > 0 && !this.mission.result) {
           this.spawnTimer[f] = f === sc.attacker ? 2.5 : 4;
           this.spawnAISoldier(f);
@@ -1747,6 +1781,10 @@ export class Battle implements BattleContext {
         const on = v.alive && v.drive.engineOn;
         const rpm = Math.min(1, 0.22 + Math.abs(v.input.throttle) * 0.35 + Math.abs(v.drive.speed) / (v.spec.maxRoadKmh / 3.6) * 0.6);
         this.engine.set(v.pos, on ? rpm : 0, on ? 0.3 + Math.abs(v.input.throttle) * 0.5 : 0);
+      } else if (this.engineOwner instanceof LandingCraft) {
+        const bt = this.engineOwner;
+        if (this.playerSoldier?.boat !== bt || !bt.alive) this.stopEngine();
+        else this.engine.set(bt.pos, 0.3 + 0.6 * Math.min(1, Math.abs(bt.speed) / 4.6), 0.35 + 0.5 * Math.min(1, Math.abs(bt.speed) / 4.6));
       } else if (this.engineOwner === this.playerTank && this.playerTank) {
         const t = this.playerTank;
         const rpm = Math.min(1, 0.25 + Math.abs(t.throttle) * 0.5 + Math.abs(t.drive.speed) / 12);
@@ -1834,7 +1872,7 @@ export class Battle implements BattleContext {
   }
 
   private separateSoldiers(): void {
-    const list = this.soldiers.filter((s) => s.alive && !s.inVehicle && !s.mount);
+    const list = this.soldiers.filter((s) => s.alive && !s.inVehicle && !s.mount && !s.boat);
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
       for (let j = i + 1; j < list.length; j++) {
@@ -2029,6 +2067,65 @@ export class Battle implements BattleContext {
         sk.dispose();
       }
     });
+  }
+
+  /** A landing craft in a lane: loading at (x, z), to land at (tx, tz). */
+  spawnBoat(f: Faction, lane: string, x: number, z: number, tx: number, tz: number, wait: number): LandingCraft {
+    const bt = new LandingCraft(f, wait, Math.floor(this.rng.next() * 1e6));
+    bt.tag = lane;
+    bt.target.x = tx;
+    bt.target.z = tz;
+    bt.place(x, z, Math.atan2(-(tx - x), -(tz - z)), this.world.terrain.waterLevel);
+    this.adoptBoat(bt);
+    return bt;
+  }
+
+  adoptBoat(bt: LandingCraft): void {
+    this.world.scene.add(bt.model);
+    this.boats.push(bt);
+  }
+
+  removeBoat(bt: LandingCraft): void {
+    const i = this.boats.indexOf(bt);
+    if (i < 0) return;
+    for (const s of [...bt.seats, ...bt.exiting.map((e) => e.s)]) if (s) bt.unboard(s);
+    this.world.scene.remove(bt.model);
+    this.boats.splice(i, 1);
+  }
+
+  /** The player into the landing craft loading in a lane (online clients: one of the host's boats). */
+  private boardLanding(s: Soldier, lane: string): void {
+    const bt = this.landing ? this.landing.boatFor(lane) : loadingBoat(this.boats, lane, true);
+    const seat = bt ? bt.board(s, this.landing ? -1 : bt.freeSeat(true)) : -1;
+    if (!bt || seat < 0) {
+      this.say('Beachmaster', 'No landing craft loading in that lane: you go in with the men already in the water.');
+      return;
+    }
+    // a wave with him: the men waiting offshore join his boat, new men make up the rest
+    if (this.landing) {
+      const owed = this.landing.gatherFor(bt);
+      for (let i = 0; i < owed && bt.freeSeat() >= 0 && this.mission.tickets[s.faction] > 0; i++) this.spawnAISoldier(s.faction, undefined, bt);
+    }
+    s.yaw = bt.yaw;
+    s.pitch = 0;
+    s.setStance('crouch');
+    this.stopEngine();
+    this.engine = audio.engine('tank');
+    this.engineOwner = bt;
+    this.say('Coxswain', bt.run.wait - bt.run.t > 2 ? 'Get in and keep your heads down! We go as soon as she is full.' : 'Keep your heads down! Going in!');
+  }
+
+  /** The landing craft the player stands in, if any. */
+  get playerBoat(): LandingCraft | null {
+    const b = this.playerSoldier?.boat;
+    return b instanceof LandingCraft ? b : null;
+  }
+
+  /** F at the ramp of a grounded boat: the coxswain drops it now (online, the host is asked). */
+  requestRamp(bt: LandingCraft): void {
+    if (!bt.grounded || bt.run.ramp > 0) return;
+    if (bt.remote) this.net?.onRampRequest(bt);
+    else bt.openRequested = true;
   }
 
   adoptVehicle(v: WheeledVehicle): void {
