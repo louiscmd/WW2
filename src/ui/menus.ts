@@ -38,6 +38,12 @@ import { loadSeen, markSeen, NEWS, type NewsItem, newestUnseen, newsDate } from 
 let battleList: ScenarioDef[] | null = null;
 /** Built-in battles plus the story maps in Battle Mode. */
 export const allScenarios = (): ScenarioDef[] => (battleList ??= [...SCENARIOS, ...battleModeScenarios()]);
+/**
+ * Battles left out of the Infantry and Multiplayer lists (owner, 11 Dec 2026: about five maps per country, so the
+ * player has a choice without being overloaded). Their code stays, and their Story Mode missions and cards still work.
+ */
+const HIDDEN_FROM_INFANTRY = new Set(['westerplatte', 'battle-bzura-crossing', 'battle-jordanow', 'battle-tomaszow']);
+const infantryList = (list: ScenarioDef[]): ScenarioDef[] => list.filter((x) => x.mode === 'infantry' && !HIDDEN_FROM_INFANTRY.has(x.id));
 
 export interface UiActions {
   startMission(sc: ScenarioDef, faction: Faction): void;
@@ -351,7 +357,7 @@ export class Ui {
         tank: 'Tank combat with angle-dependent armour penetration, ricochets, module and crew damage, gunner/driver/commander views.',
         aircraft: 'Flight with a six-degree-of-freedom model calibrated from each aircraft’s real performance, cockpit and external cameras.',
       }[mode];
-      panel.innerHTML = `<h2>${s.toUpperCase()}</h2><p class="muted">${text}</p>${this.missionCards(allScenarios().filter((x) => x.mode === mode))}`;
+      panel.innerHTML = `<h2>${s.toUpperCase()}</h2><p class="muted">${text}</p>${this.missionCards(mode === 'infantry' ? infantryList(allScenarios()) : allScenarios().filter((x) => x.mode === mode))}`;
       this.bindMissionCards(panel);
     } else if (s === 'missions') {
       panel.innerHTML = `<h2>Missions</h2>${SCENARIOS.map((sc) => `
@@ -391,7 +397,7 @@ export class Ui {
       panel.innerHTML = `<h2>Multiplayer</h2><p class="warn">Online play needs the game's Supabase connection, which this build does not have. Nothing here works offline.</p>`;
       return;
     }
-    const battles = allScenarios().filter((x) => x.mode === 'infantry');
+    const battles = infantryList(allScenarios());
     const sidePick = (attr: string, cur: Faction): string => `<div class="faction-pick">${[Faction.Poland, Faction.Germany].map((f) => `<button class="card ${f === cur ? 'selected' : ''}" ${attr}="${f}"><div class="k">${factionName(f)}</div></button>`).join('')}</div>`;
     const r = this.room;
     if (!r) {

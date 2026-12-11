@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-11-infantry-list', date: '2026-12-11', title: 'A shorter Polish map list',
+    text: 'Infantry mode now offers six Polish battles: Railway Town, Warsaw, Last Resistance, Mokra, Wizna and Mława. Westerplatte and the Bzura stay in Story Mode. More countries are coming, starting with the Americans on Omaha Beach.',
+    art: { word: 'POLSKA', tone: 'red' }, action: { open: 'infantry' },
+  },
+  {
     id: '2026-12-08-armour-hit-marker', date: '2026-12-08', title: 'Hit markers on tanks',
     text: 'Every hit on an enemy tank now shows on the crosshair like a hit on a soldier, with a metal clink and a "Tank hit" note when rifle or machine-gun rounds bounce off the armour. Grenades, bundles and shells show what they did.',
     art: { word: 'CLINK', tone: 'steel' }, action: { open: 'tanks' },
