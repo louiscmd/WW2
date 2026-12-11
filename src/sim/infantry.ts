@@ -135,6 +135,9 @@ function WEAPONS_1944(): WeaponSpec[] {
     // A two-man team (the loader carried the rockets and wired them in); the player loads it alone, slowly. Front
     // sight studs for 100, 200 and 300 yards (91, 183, 274 m). Danger zone behind the tube: some 25 yd (estimated).
     us(W('bazooka', 'M1A1 Bazooka', US, 'launcher', 'single', 'm6a1', 83, 10, 1, 5, 7.5, 1.2, 0.5, 3.0, 0.22, 55, 5.9, 1.38, 0), { short: 'Bazooka', sightRanges: [91, 183, 274], backblastM: 8 }),
+    // Browning M1919A4 in the tanks (coaxial and bow guns of the Sherman): .30-06 from 250-round cloth belts, 400-500
+    // rpm (450 here), 14 kg, 1.04 m, one tracer in five. Not carried by infantry here (no reserve, no hand-held model).
+    us(W('m1919a4_tank', 'M1919A4 (tank)', US, 'mg', 'auto', '3006_m2', 853, 450, 250, 0, 6.0, 0.6, 0.3, 1.0, 0.25, 50, 14.0, 1.04, 5), { short: 'M1919A4' }),
     // MP 40: 9 mm, 32 rounds, about 500 rpm, 4.0 kg, 833 mm with the stock out.
     de(W('mp40', 'MP 40', DE, 'smg', 'auto', '9x19', 400, 500, 32, 160, 2.8, 0.9, 0.5, 2.0, 0.55, 60, 4.0, 0.833, 0), { short: 'MP 40' }),
     // MG 42: 7.92 mm, 50-round belt drums (and 250-round belt boxes carried by the No. 2), about 1,200 rpm,

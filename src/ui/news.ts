@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-11-shermans', date: '2026-12-11', title: 'Shermans on Omaha',
+    text: 'The M4A1 Sherman of the 743rd Tank Battalion lands at Dog Green: drive one ashore from the waterline on its deep-wading trunks, or swim in from the shallows in a DD with its canvas screen up. 75 mm gun with APC and HE, the M70 telescope, olive drab and white stars. AI Shermans land with the waves, the shingle slows every tank to a crawl, and the Vierville draw opens once the engineers blow the wall. The beach sand is now a proper damp tan, darker where the tide has just gone out.',
+    art: { word: 'SHERMAN', tone: 'olive' }, action: { play: 'battle-omaha' },
+  },
+  {
     id: '2026-12-11-omaha-sand', date: '2026-12-11', title: 'Sand that looks like sand',
     text: 'The Omaha tidal flat and every beach in the game are now warm golden sand instead of grey-green, and the D-Day morning light is a little warmer.',
     art: { word: 'SAND', tone: 'paper' }, action: { play: 'battle-omaha' },

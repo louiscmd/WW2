@@ -1,6 +1,7 @@
 // Tanks: specifications, drive model, armour penetration, ricochets and the module/crew damage model.
 import { clamp, DEG, GRAVITY, moveToward, Rng, smoothstep } from '../core/math';
 import { Faction, isExplosive, Munition, penetrationAt } from './ballistics';
+import type { CountryId } from './countries';
 
 export type ArmorZone = 'hullFront' | 'hullSide' | 'hullRear' | 'turretFront' | 'turretSide' | 'turretRear' | 'top' | 'trackL' | 'trackR';
 export type CrewRole = 'commander' | 'gunner' | 'loader' | 'driver' | 'radio';
@@ -47,10 +48,45 @@ export interface TankSpec {
   frontSlopeDeg: number;
   crew: CrewRole[];
   color: number;
+  /** Nation that built and fielded it (default: Poland or Germany by side, the 1939 tanks). */
+  nation?: CountryId;
+  /** Year of the battles it belongs to (default 1939). The 1944 tanks appear only in battles of their nation. */
+  era?: 1939 | 1944;
+  /**
+   * Deepest water it drives through (m, default 0.8). Deep-wading trunks raise it; a DD tank swims: up to `fordM`
+   * it drives on, slowed to `swimKmh` once the water is deeper than WADE_SWIM_DEPTH.
+   */
+  fordM?: number;
+  /** Duplex Drive: a flotation screen raised in deep water and propellers (speed afloat in km/h). */
+  swimKmh?: number;
 }
+
+/** Water deeper than this lifts a DD tank's screen and puts it on its propellers. */
+export const WADE_SWIM_DEPTH = 0.9;
+/** Default fording depth of a tank without a wading kit. */
+export const DEFAULT_FORD_M = 0.8;
 
 const PL = Faction.Poland;
 const DE = Faction.Germany;
+
+// Medium Tank M4A1 (75 mm), mid production, as the 743rd Tank Battalion landed it at Omaha Beach (Dog Green and Dog
+// White) on 6 June 1944: cast hull, 51 mm glacis at about 56 degrees, 38 mm sides (25 mm applique over the ammunition
+// racks), cast turret 76 mm in front with the 89 mm M34A1 gun shield, 51 mm sides and rear, 19-25 mm roofs.
+// Continental R975 C1 radial, 400 hp gross, about 39 km/h; controlled differential (no pivot turn: slower hull
+// traverse); hydraulic turret traverse, 360 degrees in about 15 s; Westinghouse gyrostabiliser in elevation.
+// 75 mm Gun M3 (L/40): M61 APC (6.8 kg, 619 m/s) and M48 HE (6.3 kg, 0.67 kg TNT, 464 m/s with the reduced charge);
+// 90 rounds. Coaxial and bow .30 cal M1919A4 (4,750 rounds), .50 cal M2 on the turret roof (not fired in game).
+// Crew of five: commander, gunner, loader, driver, assistant driver (bow gunner, the 'radio' seat in game).
+const SHERMAN = {
+  side: PL, nation: 'US' as CountryId, era: 1944 as const,
+  massT: 30.3, powerKw: 298, maxRoadKmh: 39, maxReverseKmh: 10, turretTraverseDegS: 24, hullTraverseDegS: 20,
+  gunElevMin: -10, gunElevMax: 25, length: 5.84, width: 2.62, height: 2.74, turret: [1.88, 2.1, 0.78] as [number, number, number],
+  turretForward: 0.15, barrelLength: 2.45, gunName: '75 mm Gun M3', muzzleVelocity: 619,
+  ammo: [{ munition: '75_m3_m61', count: 40 }, { munition: '75_m3_m48', count: 50 }], reloadS: 4.5, clipSize: 1, clipFireRpm: 0,
+  mg: 'm1919a4_tank', mgAmmo: 4750,
+  armor: { hullFront: 51, hullSide: 38, hullRear: 38, turretFront: 76, turretSide: 51, turretRear: 51, top: 19 }, frontSlopeDeg: 56,
+  crew: ['commander', 'gunner', 'loader', 'driver', 'radio'] as CrewRole[], color: 0x4c4d33,
+};
 
 export const TANKS: readonly TankSpec[] = [
   {
@@ -127,7 +163,34 @@ export const TANKS: readonly TankSpec[] = [
     armor: { hullFront: 30, hullSide: 15, hullRear: 15, turretFront: 30, turretSide: 15, turretRear: 15, top: 10 }, frontSlopeDeg: 9,
     crew: ['commander', 'gunner', 'loader', 'driver', 'radio'], color: 0x4b4f4d,
   },
+  {
+    // The 743rd's tanks came ashore from LCTs at the waterline with the deep-wading kit (an intake trunk on the
+    // engine deck, an exhaust trunk on the rear): about 6 ft of water.
+    ...SHERMAN, id: 'm4a1', name: 'M4A1 Sherman',
+    note: 'US medium tank with the 75 mm M3 gun and deep-wading trunks, landed from LCTs at the waterline (743rd Tank Battalion).',
+    fordM: 1.8,
+  },
+  {
+    // Duplex Drive: the canvas flotation screen raised on struts and air pillars, two propellers driven off the
+    // idlers, about 4 knots afloat. At Omaha most of the 741st's DDs were launched 5,000-6,000 yd out into a heavy
+    // sea and sank; the 743rd's were carried in to the beach. Here they come in through the shallows.
+    ...SHERMAN, id: 'm4a1dd', name: 'M4A1 DD Sherman',
+    note: 'Duplex Drive Sherman: raises its canvas screen and swims in on its propellers through the shallows (741st/743rd Tank Battalions).',
+    massT: 31.5, fordM: 2.6, swimKmh: 7,
+  },
 ];
+
+/** Nation that fields a tank. */
+export const tankNation = (t: TankSpec): CountryId => t.nation ?? (t.side === DE ? 'DE' : 'PL');
+
+/** Year of a tank's battles. */
+export const tankEra = (t: TankSpec): 1939 | 1944 => t.era ?? 1939;
+
+/** The tanks of 1939 of a side (Poland or Germany), for the tank battles, the garage and the 1939 deploy screen. */
+export const tanks1939 = (f: Faction): TankSpec[] => TANKS.filter((t) => t.side === f && tankEra(t) === 1939 && tankNation(t) === (f === DE ? 'DE' : 'PL'));
+
+/** Deepest water a tank may drive into (m). */
+export const fordDepth = (t: TankSpec): number => t.fordM ?? DEFAULT_FORD_M;
 
 export function findTank(id: string): TankSpec {
   const t = TANKS.find((x) => x.id === id);

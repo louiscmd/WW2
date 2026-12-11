@@ -6,6 +6,7 @@ import { Faction } from '../sim/ballistics';
 import type { AircraftSpec } from '../sim/flight';
 import type { TankSpec } from '../sim/armor';
 import { Rng } from '../core/math';
+import type { CountryId } from '../sim/countries';
 
 export interface Scheme {
   name: string;
@@ -39,6 +40,22 @@ export const TANK_SCHEMES: Record<number, Scheme[]> = {
     { name: 'Dark grey overall', note: 'Plain dark grey (Panzergrau).', top: 0x4b4f4d, pattern: 'solid', bottom: 0x4b4f4d, insignia: true },
   ],
 };
+
+/**
+ * Tanks of the other nations (the 1944 battles), by nation: the US Army's olive drab (Olive Drab No. 9 / FS 33070,
+ * here as it reads in the sun, worn and salt-stained after the crossing).
+ */
+export const NATION_TANK_SCHEMES: Partial<Record<CountryId, Scheme[]>> = {
+  US: [
+    { name: 'Olive drab', note: 'US Army Olive Drab No. 9 overall, white Allied stars.', top: 0x45462a, pattern: 'solid', bottom: 0x45462a, insignia: true },
+    { name: 'Olive drab, mud-spattered', note: 'Olive drab with the dried mud and salt of the crossing and the beach.', top: 0x45462a, top2: 0x6a604a, pattern: 'mottle', bottom: 0x45462a, insignia: true },
+  ],
+};
+
+/** Paint schemes offered for a tank: its nation's (1944 tanks), else its side's 1939 schemes. */
+export function tankSchemes(t: TankSpec): Scheme[] {
+  return (t.nation && NATION_TANK_SCHEMES[t.nation]) || TANK_SCHEMES[t.side];
+}
 
 const hex = (n: number): string => `#${n.toString(16).padStart(6, '0')}`;
 const cache = new Map<string, MeshStandardMaterial>();
@@ -111,7 +128,7 @@ export function paintScheme(a: AircraftSpec, index: number): Scheme & { material
 }
 
 export function tankScheme(t: TankSpec, index: number): Scheme & { material: MeshStandardMaterial } {
-  const list = TANK_SCHEMES[t.side];
+  const list = tankSchemes(t);
   const s = list[Math.max(0, Math.min(list.length - 1, index))];
-  return { ...s, material: materialFor(s, `tank:${t.side}:${s.name}`, 29 + index) };
+  return { ...s, material: materialFor(s, `tank:${t.nation ?? t.side}:${s.name}`, 29 + index) };
 }

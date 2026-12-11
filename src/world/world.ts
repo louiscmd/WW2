@@ -1,7 +1,7 @@
 // A loaded map: streamed LOD terrain, water, roads, vegetation, sky, sun/shadows, collision,
 // navigation and cover points.
 import {
-  AmbientLight, BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, FogExp2, HemisphereLight, LineBasicMaterial, LineSegments, Material, Mesh,
+  AmbientLight, BackSide, BufferGeometry, Color, DirectionalLight, Float32BufferAttribute, FogExp2, HemisphereLight, LineBasicMaterial, LineSegments, Material, Mesh, MeshBasicMaterial,
   PMREMGenerator, Scene, ShaderMaterial, SphereGeometry, Texture, Vector3, WebGLRenderer,
 } from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
@@ -54,6 +54,9 @@ function weathered(a: Atmosphere, kind: WeatherKind): Atmosphere {
       return a;
   }
 }
+
+/** Radiance of the overcast sky dome used as image-based light (linear, before environmentIntensity). */
+const OVERCAST_ENV = 2.8;
 
 export class World {
   readonly scene = new Scene();
@@ -115,7 +118,13 @@ export class World {
     u.cloudElevation.value = this.weather === 'rain' || this.weather === 'overcast' ? 0.75 : 0.5;
     if (this.weather === 'overcast' || this.weather === 'rain') u.showSunDisc.value = 0;
     const envScene = new Scene();
-    envScene.add(sky.clone());
+    if (this.weather === 'overcast' || this.weather === 'rain') {
+      // Under unbroken low cloud the light comes evenly from a grey sky. The clear-sky model behind the cloud
+      // layer is blue-white and many times too bright, and as the image-based light it cast a cyan cast over
+      // everything (olive drab read teal, tan sand read grey-cream): light the scene from the cloud's grey instead.
+      envScene.add(new Mesh(new SphereGeometry(50, 16, 8),
+        new MeshBasicMaterial({ color: new Color(1.0, 0.97, 0.93).multiplyScalar(OVERCAST_ENV), side: BackSide, toneMapped: false, fog: false })));
+    } else envScene.add(sky.clone());
     const pmrem = new PMREMGenerator(renderer);
     this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
     this.scene.environmentIntensity = 0.38;

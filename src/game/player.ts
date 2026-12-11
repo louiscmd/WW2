@@ -35,6 +35,9 @@ const DRIVER_SEAT: Record<string, { side: number; back: number; below: number }>
   pz2c: { side: -0.22, back: 1.1, below: 0.1 },
   pz3e: { side: -0.22, back: 1.2, below: 0.12 },
   pz4c: { side: -0.166, back: 0.8, below: 0.26 }, // the model's cam_driver, just behind the Fahrersehklappe
+  // M4A1: the driver sits on the left and looks out through the M6 periscope in his hood (the model's cam_driver)
+  m4a1: { side: -0.21, back: 1.32, below: -0.04 },
+  m4a1dd: { side: -0.21, back: 1.32, below: -0.04 },
 };
 
 export type TankCam = 'third' | 'gunner' | 'driver' | 'commander';
@@ -746,7 +749,7 @@ export class PlayerController {
     }
     this.sightZoom = input.isDown('Mouse2');
     const cam = this.sightZoom ? 'gunner' : this.tankCam;
-    const sight = sightFor(t.spec.id, t.faction === Faction.Germany ? 'de' : 'pl');
+    const sight = sightFor(t.spec.id, t.faction === Faction.Germany ? 'de' : t.spec.nation === 'US' ? 'us' : 'pl');
     this.sight = sight;
     // Range drum: the wheel sets the sight range in 100 m steps (the gun superelevates for it).
     if (input.wheel !== 0 && !t.autoRange) {

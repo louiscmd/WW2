@@ -1,8 +1,8 @@
 // Tanks on call in infantry battles: the deploy screen offers every tank of the player's side, as often as he
 // likes (the owner's choice: no tickets, no unlock). A short cooldown stops spawn-spamming one spot, and the
 // player's own empty tanks and wrecks are capped so the map does not fill with them.
-import { kit1939 } from '../sim/nations';
-import { TANKS } from '../sim/armor';
+import { kit1939, nationOf, type SideNations, activeNations } from '../sim/nations';
+import { tankEra, tankNation, TANKS, tanks1939 } from '../sim/armor';
 import { Faction } from '../sim/ballistics';
 
 /** Seconds between two tank deployments of one player. */
@@ -10,16 +10,21 @@ export const TANK_DEPLOY_COOLDOWN = 5;
 /** Most of one player's requested tanks on the map at once (the one he is about to get included). */
 export const PLAYER_TANK_CAP = 2;
 
-/** Tank ids the player of a side may deploy in (infantry battles). */
-export function deployTanks(f: Faction): string[] {
-  // 1939 tanks belong to Poland and Germany; other nations get theirs later (TODO: vehicles part)
-  if (!kit1939(f)) return [];
-  return TANKS.filter((t) => t.side === f).map((t) => t.id);
+/**
+ * Tank ids the player of a side may deploy in (infantry battles): the 1939 tanks of Poland and Germany in a 1939
+ * battle; in a battle of other nations the 1944 tanks of the side's own nation (the US Shermans at Omaha). Nations
+ * without tanks of their own yet (Germany 1944) get none.
+ */
+export function deployTanks(f: Faction, n: SideNations = activeNations()): string[] {
+  if (f === Faction.None) return [];
+  if (kit1939(f, n)) return tanks1939(f).map((t) => t.id);
+  const nation = nationOf(f, n);
+  return TANKS.filter((t) => t.side === f && tankEra(t) === 1944 && tankNation(t) === nation).map((t) => t.id);
 }
 
 /** True when `id` is a tank of this side the player may deploy in. */
-export function isDeployTank(f: Faction, id: string | undefined): id is string {
-  return !!id && kit1939(f) && TANKS.some((t) => t.id === id && t.side === f);
+export function isDeployTank(f: Faction, id: string | undefined, n: SideNations = activeNations()): id is string {
+  return !!id && deployTanks(f, n).includes(id);
 }
 
 /** Seconds left before the player may deploy in a tank again (0 = now). `lastAt` < 0: never. */

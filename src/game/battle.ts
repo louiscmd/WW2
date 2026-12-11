@@ -8,7 +8,7 @@ import { aiDensity } from '../core/quality';
 import { Faction, opponent, type Munition } from '../sim/ballistics';
 import { kit1939, profileOf, setActiveNations, sideName } from '../sim/nations';
 import { AIRCRAFT, findAircraft, isBomber } from '../sim/flight';
-import { findTank } from '../sim/armor';
+import { findTank, fordDepth, type TankSpec } from '../sim/armor';
 import { crateOptions, findWeapon, InfantryClass } from '../sim/infantry';
 import { Mission } from '../sim/objectives';
 import { COUNTRYSIDE, TERRAINS, walkFloor } from '../sim/terrain';
@@ -812,6 +812,24 @@ export class Battle implements BattleContext {
     return t;
   }
 
+  /** An AI tank brought in by a battle script (the Shermans landing at Omaha), sent to `objective`. */
+  landAITank(f: Faction, id: string, x: number, z: number, yaw: number, objective: { x: number; z: number }, holdRadius = 15): Tank {
+    const t = this.spawnTank(f, id, new Vector3(x, 0, z), yaw, true);
+    const c = this.tankAI.get(t)!;
+    c.objective = objective;
+    c.holdRadius = holdRadius;
+    t.tag = 'landing';
+    return t;
+  }
+
+  /** A tank knocked out before the battle began (a burning wreck), placed by a battle script. */
+  placeTankWreck(f: Faction, id: string, x: number, z: number, yaw: number, turretYaw = 0): Tank {
+    const t = this.spawnTank(f, id, new Vector3(x, 0, z), yaw, false);
+    t.tag = 'wreck';
+    t.placeWreck(this, turretYaw);
+    return t;
+  }
+
   spawnAircraft(f: Faction, id: string, ai: boolean, role: 'fighter' | 'escort' | 'bomber', pos: Vector3, heading: number, speed: number): Aircraft {
     // AI aircraft wear the standard scheme; the player's uses the hangar choice.
     const a = new Aircraft(findAircraft(id), f, ai ? 0 : undefined);
@@ -1344,7 +1362,7 @@ export class Battle implements BattleContext {
       const at = this.spawns.find((x) => x.def.id === choice.spawnId)?.pos ?? s.pos;
       const target = this.mission.activeCapture?.zone?.def ?? { x: 0, z: 0 };
       const yaw = this.faceToward(at, target);
-      const spot = this.tankSpot(at.x, at.z, spec.width, spec.length, yaw);
+      const spot = this.tankSpot(at.x, at.z, spec.width, spec.length, yaw, spec);
       const t = this.spawnTank(choice.faction, id, new Vector3(spot.x, 0, spot.z), yaw, false, customization.tankCamo[id] ?? 0);
       t.applyAmmoMix(customization.tankAmmo?.[id] ?? 0);
       t.name = `${profile.callsign} (${t.spec.name})`;
@@ -1394,20 +1412,49 @@ export class Battle implements BattleContext {
     }
   }
 
-  /** Open ground near (x, z) for a tank: not in a building or water, clear of walls, vehicles and other tanks. */
-  private tankSpot(x: number, z: number, w: number, l: number, yaw: number): { x: number; z: number } {
-    const world = this.world, col = world.col;
+  /**
+   * Open ground near (x, z) for a tank: not in a building or water, clear of walls, vehicles and other tanks. A tank
+   * that wades or swims (`spec.fordM`: the Shermans landing at Omaha) may be put down in the water at a spawn on the
+   * beach: a DD out in the shallows deep enough to swim, a wading tank at the waterline.
+   */
+  private tankSpot(x: number, z: number, w: number, l: number, yaw: number, spec?: TankSpec): { x: number; z: number } {
+    const world = this.world, col = world.col, wl = world.terrain.waterLevel;
+    const wet = !!spec && fordDepth(spec) > 1 && world.heightAt(x, z) < wl + 0.3;
+    // landing in the water: the lane ahead (80 m up the beach, through the outer belt of Belgian gates) must be
+    // clear too, or the tank's first move ends against an obstacle
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const laneBlocked = (px: number, pz: number): boolean => {
+      const g = col.heightAt(px, pz);
+      return !!col.overlapsFootprint(px + fx * 40, pz + fz * 40, w / 2 + 1, 40, yaw, g + 0.2, g + 4.5);
+    };
+    if (wet && spec!.swimKmh !== undefined) {
+      // a DD: the nearest water between 1 and 1.6 m deep (the screen up, on its propellers)
+      for (let r = 6; r <= 90; r += 6) {
+        for (let k = 0; k < 12; k++) {
+          const a = (k / 12) * Math.PI * 2 + r * 0.3;
+          const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+          const d = wl - world.heightAt(px, pz);
+          if (d < 1.0 || d > 1.6) continue;
+          if (this.tanks.some((t) => Math.hypot(t.pos.x - px, t.pos.z - pz) < l / 2 + 1.5 + t.spec.length / 2)) continue;
+          if (col.overlapsFootprint(px, pz, w / 2 + 0.5, l / 2 + 0.5, yaw, world.heightAt(px, pz) + 0.3, world.heightAt(px, pz) + 2.5, true)) continue;
+          if (laneBlocked(px, pz)) continue;
+          return { x: px, z: pz };
+        }
+      }
+    }
+    const minH = wet ? wl - Math.min(0.7, fordDepth(spec!) - 0.4) : wl + 0.3;
     for (let r = 6; r <= 40; r += 3) {
       for (let k = 0; k < 12; k++) {
         const a = (k / 12) * Math.PI * 2 + r * 0.3;
         const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-        if (world.nav && !world.nav.isFree(px, pz)) continue;
-        if (world.insideBuilding(px, pz, Math.max(w, l) / 2 + 1) || world.heightAt(px, pz) < world.terrain.waterLevel + 0.3) continue;
+        if (world.nav && !world.nav.isFree(px, pz) && !(wet && world.heightAt(px, pz) < wl + 0.3)) continue;
+        if (world.insideBuilding(px, pz, Math.max(w, l) / 2 + 1) || world.heightAt(px, pz) < minH) continue;
         const g = col.heightAt(px, pz);
         if (col.overlapsFootprint(px, pz, w / 2 + 0.5, l / 2 + 0.5, yaw, g + 0.3, g + 2.5, true)) continue;
         const room = l / 2 + 1.5;
         if (this.vehicles.some((v) => Math.hypot(v.pos.x - px, v.pos.z - pz) < room + v.spec.length / 2)) continue;
         if (this.tanks.some((t) => Math.hypot(t.pos.x - px, t.pos.z - pz) < room + t.spec.length / 2)) continue;
+        if (wet && world.heightAt(px, pz) < wl + 0.3 && laneBlocked(px, pz)) continue;
         return { x: px, z: pz };
       }
     }
@@ -1609,6 +1656,7 @@ export class Battle implements BattleContext {
     this.grenades.update(dt, this);
     this.simDepth--;
     this.events.update(this);
+    this.scenario.everyStep?.(this, dt);
     for (let i = this.timers.length - 1; i >= 0; i--) {
       if (this.timers[i].at > this.time) continue;
       const t = this.timers[i];

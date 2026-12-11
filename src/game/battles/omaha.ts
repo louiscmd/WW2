@@ -7,7 +7,7 @@ import { Vector3 } from 'three';
 import { audio } from '../../core/audio';
 import { Faction } from '../../sim/ballistics';
 import { bluffTopZ, OMAHA, shingleZ } from '../../sim/terrains/omaha';
-import { omahaMines } from '../../world/maps/omaha';
+import { omahaMines, omahaWallPlug, omahaWrecks } from '../../world/maps/omaha';
 import type { Battle } from '../battle';
 import { barrage, distantGuns, ScriptedEvent, smoke } from '../events';
 import { rand } from '../fireplan';
@@ -22,7 +22,11 @@ const side = (b: Battle, us: string, de: string): string => (b.playerFaction ===
  * Omaha Beach, 6 June 1944. A Battle Mode battle (US against Germany, either side, against AI or online).
  * Three objectives in attack order: the shingle and the sea wall at Dog Green, the mouth of the Vierville draw
  * (WN 72), WN 70 on the bluff top. Until the landing craft come (part 5) the Americans spawn in the shallows at
- * the low-water line; no tanks yet (part 6).
+ * the low-water line. Armour: the US side may deploy in an M4A1 Sherman (wading kit, at the waterline) or an M4A1
+ * DD (out in the shallows, screen up); AI Shermans of the 743rd land with the waves and fire from the beach;
+ * three knocked-out Shermans burn at the waterline. The German side has no tanks here (the 352nd had none on the
+ * beach). Tanks cross the sea wall only through its gaps; the D-1 draw opens to them when the engineers blow the
+ * anti-tank wall, after the draw is taken.
  */
 export function omahaBattle(): ScenarioDef {
   const O = OMAHA, S = O.spawns, Z = O.zones;
@@ -58,12 +62,16 @@ export function omahaBattle(): ScenarioDef {
       { id: 'de_vierville', name: 'Vierville-sur-Mer', kind: 'position', faction: DE, x: S.de_vierville.x, z: S.de_vierville.z, crate: true },
     ],
     extraTanks: {}, motorPool: [], convoys: [],
+    everyStep: (bb, dt) => breachTimer(bb, dt),
     briefing: {
       [US]: 'H-Hour, 06:30. A Company of the 116th lands at Dog Green, the Rangers of C Company at Charlie on the right. Get off the beach: through the obstacles, ' +
         'over the shingle to the sea wall, then the mouth of the Vierville draw and its casemates, then WN 70 on the bluff top. Do not stop on the open sand, ' +
-        'use the obstacles and shell holes, keep moving in the water. The draw is shut by a concrete wall: climb the bluffs. Mines on the slopes: watch for the signs.',
+        'use the obstacles and shell holes, keep moving in the water. The draw is shut by a concrete wall: climb the bluffs. Mines on the slopes: watch for the signs. ' +
+        'Shermans of the 743rd Tank Battalion land with you: deploy in one at the beach (a DD swims in from the shallows). They cross the sea wall only at its gaps; ' +
+        'the engineers will blow the wall in the draw once it is taken.',
       [DE]: 'The 352nd Infantry Division holds the bluffs over the beach at Vierville. The Americans are landing at low tide. Hold the sea wall and the villas, the ' +
-        'casemates of WN 72 at the draw, and WN 70 on the bluff top. Machine guns in the Tobruks cover the beach; the 88 at the draw fires along it.',
+        'casemates of WN 72 at the draw, and WN 70 on the bluff top. Machine guns in the Tobruks cover the beach; the 88 at the draw fires along it. ' +
+        'American tanks are coming ashore: the 88 and the 50 mm at the draw, and Panzerfausts at close range, are what stops them.',
     },
     historical:
       'On 6 June 1944 A Company of the 116th Infantry, 29th Division, landed at Dog Green in front of the Vierville draw and was almost destroyed within minutes; ' +
@@ -71,6 +79,67 @@ export function omahaBattle(): ScenarioDef {
       'bluffs between the strongpoints in the morning, and the D-1 draw was opened in the afternoon after destroyers shelled the strongpoints from close in. The 1st ' +
       'Division\'s 16th Infantry landed at Easy Red, further east. The ground is compressed: the Les Moulins draw stands much closer to Vierville than it did.',
   };
+}
+
+/** The 743rd's Shermans still to come ashore after the first wave lands, and how many fight on the beach at once. */
+const TANK_WAVE_EVERY = 200;
+const AI_TANKS_MAX = 3;
+
+/** Lands an AI Sherman at x: a DD out in the shallows (screen up) or a wading tank from an LCT at the waterline. */
+function landSherman(bb: Battle, x: number, dd: boolean): void {
+  const O = OMAHA;
+  const z = dd ? O.lowWaterZ - rand(bb.rng, 40, 60) : O.lowWaterZ + rand(bb.rng, 0, 8);
+  // to the shingle in front of the fight, where they stood and fired at the strongpoints on 6 June
+  const ox = x + rand(bb.rng, -20, 20);
+  bb.landAITank(US, dd ? 'm4a1dd' : 'm4a1', x, z, Math.PI + rand(bb.rng, -0.15, 0.15), { x: ox, z: shingleZ(ox) - rand(bb.rng, 16, 26) }, 10);
+}
+
+/** Seconds since the draw was taken (the engineers prepare the charges), -1 while it is not. */
+let breachClock = -1;
+
+/**
+ * The engineers blow the anti-tank wall across the D-1 draw some time after it is taken (on 6 June it was blown in
+ * the evening): the plug over the road goes, so the tanks can drive up the Vierville road. Runs on every machine.
+ */
+function breachTimer(bb: Battle, dt: number): void {
+  steerLandingTanks(bb);
+  const plug = omahaWallPlug;
+  if (plug.blown || !plug.mesh) return;
+  if (bb.zoneOwner('draw') !== US) {
+    breachClock = -1;
+    return;
+  }
+  breachClock = breachClock < 0 ? 0 : breachClock + dt;
+  if (breachClock < 25) return;
+  plug.blown = true;
+  for (const c of plug.colliders) bb.world.col.removeBox(c);
+  plug.mesh.visible = false;
+  const y = bb.world.col.heightAt(plug.x, plug.z);
+  for (const dx of [-2.5, 0, 2.5]) {
+    const p = new Vector3(plug.x + dx, y + 1.2, plug.z);
+    if (bb.netClient) bb.effects.explosion(p, 25);
+    else bb.explode(p, 25, null, {});
+  }
+  const r = 14;
+  bb.world.nav?.reopen(plug.x - r, plug.x + r, plug.z - r, plug.z + r);
+  bb.world.navVehicle?.reopen(plug.x - r, plug.x + r, plug.z - r, plug.z + r);
+  bb.say('Radio', side(bb, 'Engineers have blown the anti-tank wall in the draw! Tanks, up the Vierville road!',
+    'The Americans have blown the wall in the draw. Their tanks will come up the road!'));
+}
+
+/**
+ * The AI Shermans leave the beach by the D-1 draw, not up the bluff faces: sent on to the bluff top they wait at the
+ * mouth of the draw until the wall is blown, then drive up the Vierville road before turning for WN 70.
+ */
+function steerLandingTanks(bb: Battle): void {
+  if (bb.netClient || bb.mission.activeCapture?.zone?.def.id !== 'bluff') return;
+  const O = OMAHA, road = { x: -312, z: 0 };
+  for (const [t, ai] of bb.tankAI) {
+    if (!t.alive || t.tag !== 'landing' || !ai.objective) continue;
+    const want = !omahaWallPlug.blown ? { x: O.zones.draw.x, z: O.zones.draw.z } : t.pos.z < road.z - 15 ? road : null;
+    if (want && Math.hypot(ai.objective.x - want.x, ai.objective.z - want.z) > 20) ai.objective = { ...want };
+    else if (!want && Math.hypot(ai.objective.x - O.zones.bluff.x, ai.objective.z - O.zones.bluff.z) > 30) ai.objective = { x: O.zones.bluff.x, z: O.zones.bluff.z };
+  }
 }
 
 /** Distance from (px, pz) to the segment (ax, az)-(bx, bz). */
@@ -107,6 +176,24 @@ export function omahaEvents(): ScriptedEvent[] {
         'Landing craft at the low-water line, Dog Green and Charlie! All positions, open fire!')),
     },
     // the naval bombardment lifted from the beach at H-Hour onto the bluffs and the draws
+    // the 743rd lands with the first wave (its tanks touched down a few minutes before the infantry): two DDs carried
+    // in close and a wading tank from an LCT, then more LCTs with the following waves
+    {
+      id: 'tanks-1', at: 6,
+      run: (bb) => {
+        landSherman(bb, -250, true);
+        landSherman(bb, -150, false);
+        landSherman(bb, -40, true);
+        bb.say('Radio', side(bb, 'Tanks are ashore! The Shermans will give you fire from the waterline.', 'Tanks at the waterline! The 88 is to take them first.'));
+      },
+    },
+    {
+      id: 'tanks-wave', at: 6 + TANK_WAVE_EVERY, repeat: TANK_WAVE_EVERY, jitter: 30,
+      run: (bb) => {
+        const alive = bb.tanks.filter((t) => t.alive && t.faction === US && t.tag === 'landing').length;
+        for (let i = alive; i < Math.min(alive + 2, AI_TANKS_MAX); i++) landSherman(bb, rand(bb.rng, -430, 60), false);
+      },
+    },
     {
       id: 'naval-1', at: 8, jitter: 3,
       run: (bb) => {
@@ -154,13 +241,13 @@ export function omahaEvents(): ScriptedEvent[] {
       id: 'eighty-eight', at: 70, jitter: 10,
       run: (bb) => bb.say('Radio', side(bb, 'There is an eighty-eight in a casemate at the draw, firing right down the beach! Stay off the open sand!', 'The eighty-eight at WN 72 is firing along the beach.')),
     },
-    // the vehicles burning at the waterline and the smoke of the burning grass on the bluffs
+    // the Shermans burning at the waterline and the smoke of the burning grass on the bluffs
     {
       id: 'burning', at: 1,
       run: (bb) => {
-        smoke(bb, -128, shingleZ(-128) - 34, 1.6);
-        smoke(bb, -212, shingleZ(-212) - 52, 1.4);
-        smoke(bb, 18, shingleZ(18) - 26, 1.5);
+        breachClock = -1;
+        for (const w of omahaWrecks) bb.placeTankWreck(US, w.dd ? 'm4a1dd' : 'm4a1', w.x, w.z, w.yaw + Math.PI, w.turret);
+        for (const w of omahaWrecks) smoke(bb, w.x, w.z, 1.5);
         smoke(bb, -60, bluffTopZ(-60) - 40, 2.4);
         smoke(bb, -380, bluffTopZ(-380) - 30, 2.0);
       },
@@ -205,7 +292,7 @@ export function omahaEvents(): ScriptedEvent[] {
     },
     {
       id: 'draw-taken', when: (bb) => bb.zoneOwner('draw') === US,
-      run: (bb) => bb.say('Radio', side(bb, 'WN 72 is silent. The draw is still blocked by the wall: up the bluff to WN 70!', 'WN 72 has fallen. Hold the bluff top!')),
+      run: (bb) => bb.say('Radio', side(bb, 'WN 72 is silent. Engineers to the wall in the draw with the charges! Infantry, up the bluff to WN 70!', 'WN 72 has fallen. Hold the bluff top!')),
     },
     {
       // Cota, assistant commander of the 29th Division, on the Dog White sea wall that morning

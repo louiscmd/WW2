@@ -9,7 +9,7 @@ import { clamp, DEG, Rng } from '../core/math';
 import { blastRadius, Faction, findMunition, isExplosive, Munition, zeroElevation } from '../sim/ballistics';
 import {
   applyBlast, ArmorZone, canDrive, canFire, crewAlive, DriveState, fieldRepair, hitExposedCommander, isSmallArms,
-  newTankDamage, reloadFactor, resolveProjectileHit, stepDrive, TankDamage, TankSpec, tankHealth, tickFire, traverse,
+  fordDepth, newTankDamage, reloadFactor, resolveProjectileHit, stepDrive, WADE_SWIM_DEPTH, TankDamage, TankSpec, tankHealth, tickFire, traverse,
 } from '../sim/armor';
 import { findWeapon, WeaponSpec } from '../sim/infantry';
 import { mat, tankCrossMaterial } from '../world/assets';
@@ -261,6 +261,10 @@ export class Tank implements Combatant {
   private readonly tracks: TrackRig[] = [];
   private readonly recoilParts: { obj: Object3D; z: number }[] = [];
   private muzzleNode: Object3D | null = null;
+  /** DD tanks: the flotation screen folded on the deck and raised (top-level meshes of the glb, never LOD-switched). */
+  private ddScreen: { up: Object3D; down: Object3D } | null = null;
+  /** Depth of water under the hull (m), updated every step. */
+  waterDepth = 0;
   private mgNode: Object3D | null = null;
   /** Height of the trunnion axis above the turret ring (authored model). */
   private gunHeight = 0;
@@ -373,6 +377,13 @@ export class Tank implements Combatant {
         c.traverse((o) => {
           if ((o as Mesh).isMesh && !link) link = o as Mesh;
         });
+        continue;
+      }
+      if (name === 'dd_screen_up' || name === 'dd_screen_down') {
+        this.model.add(c);
+        if (name === 'dd_screen_up') c.visible = false;
+        const up = name === 'dd_screen_up' ? c : this.ddScreen?.up, down = name === 'dd_screen_down' ? c : this.ddScreen?.down;
+        this.ddScreen = { up: up ?? c, down: down ?? c };
         continue;
       }
       if (/^track_[LR]$/.test(name)) {
@@ -816,8 +827,22 @@ export class Tank implements Combatant {
     const hF = col.heightAt(this.pos.x + fwd.x * half, this.pos.z + fwd.z * half);
     const hB = col.heightAt(this.pos.x - fwd.x * half, this.pos.z - fwd.z * half);
     const slope = (hF - hB) / (2 * half);
-    const offRoad = ctx.world.terrain.surface(this.pos.x, this.pos.z, this.pos.y) !== 'road';
+    const terrain = ctx.world.terrain;
+    const offRoad = terrain.surface(this.pos.x, this.pos.z, this.pos.y) !== 'road';
     stepDrive(this.spec, this.drive, { throttle: this.throttle, steer: this.steer }, clamp(slope, -0.7, 0.7), offRoad, this.damage.engine * Math.min(1, this.damage.transmission + 0.3), mobile, dt);
+    // Ground that holds a tank back (loose shingle, soft sand): the terrain's going factor caps the speed.
+    const going = terrain.tankGoing ? terrain.tankGoing(this.pos.x, this.pos.z, this.pos.y) : 1;
+    // In the water: a DD swims on its propellers once it is deep enough, a wading tank crawls.
+    this.waterDepth = Math.max(0, terrain.waterLevel - col.groundAt(this.pos.x, this.pos.z, this.pos.y + 1.2));
+    const swim = this.spec.swimKmh !== undefined && this.waterDepth > WADE_SWIM_DEPTH;
+    const wade = this.waterDepth > 0.4 ? clamp(1 - (this.waterDepth - 0.4) / 2.5, 0.45, 1) : 1;
+    const cap = swim ? this.spec.swimKmh! / 3.6 : (this.spec.maxRoadKmh / 3.6) * Math.min(going, wade);
+    if (Math.abs(this.drive.speed) > cap) this.drive.speed = Math.sign(this.drive.speed) * cap;
+    if (this.ddScreen) {
+      const raised = this.waterDepth > WADE_SWIM_DEPTH * 0.6;
+      this.ddScreen.up.visible = raised;
+      this.ddScreen.down.visible = !raised;
+    }
     // A smashed visor block: the driver creeps along on what he can see through the cracked glass.
     if (this.damage.visionDriver < 1) {
       const cap = (this.spec.maxRoadKmh / 3.6) * (0.55 + 0.45 * this.damage.visionDriver);
@@ -833,7 +858,8 @@ export class Tank implements Combatant {
     // timber now stands above its tracks) may back out of it: reversing is never blocked by what it already touches.
     const wedged = this.drive.speed < 0 && this.footprintBlocked(col, this.pos.x, this.pos.z, this.yaw);
     const blocked = (!wedged && this.footprintBlocked(col, nx, nz, newYaw))
-      || col.groundAt(nx, nz, this.pos.y + 1.2) < ctx.world.terrain.waterLevel - 0.8 // deep water, not a bridge deck
+      || (col.groundAt(nx, nz, this.pos.y + 1.2) < ctx.world.terrain.waterLevel - fordDepth(this.spec) // deep water, not a bridge deck
+        && col.groundAt(nx, nz, this.pos.y + 1.2) < col.groundAt(this.pos.x, this.pos.z, this.pos.y + 1.2)) // (it may always climb out)
       || this.blockedByVehicle(nx, nz, ctx);
     if (blocked) {
       this.drive.speed *= -0.2;
@@ -1177,6 +1203,34 @@ export class Tank implements Combatant {
     f.rotation.y = Math.sin(this.quiet * 0.4) * 0.5;
   }
 
+  /**
+   * A tank knocked out before the battle (the burning wrecks at the waterline at Omaha): dead, darkened, the turret
+   * turned where it was hit, smoke and fire for a while; no kill is reported.
+   */
+  placeWreck(ctx: BattleContext, turretYaw = 0, burnS = 600): void {
+    if (!this.alive) return;
+    this.alive = false;
+    this.damage.destroyed = true;
+    this.damage.structure = 0;
+    this.damage.cause = 'knocked out';
+    this.drive.speed = 0;
+    this.turretYaw = turretYaw;
+    this.gunPitch = -0.08;
+    ctx.effects.burn(() => (this.model.parent ? this.center : null), burnS, 'fire');
+    this.darken(0.14); // burnt out: the paint scorched black and rust brown
+    this.syncModel();
+  }
+
+  private darken(f = 0.35): void {
+    this.model.traverse((o) => {
+      if (o instanceof Mesh && !Array.isArray(o.material)) {
+        const m = o.material.clone();
+        if ('color' in m) (m as { color: { multiplyScalar(n: number): void } }).color.multiplyScalar(f);
+        o.material = m;
+      }
+    });
+  }
+
   destroy(killer: Combatant | null, ctx: BattleContext): void {
     if (!this.alive) return;
     this.alive = false;
@@ -1193,14 +1247,7 @@ export class Tank implements Combatant {
     }
     // The fire goes out with the wreck when it is taken off the map (a tank may be placed on that spot next).
     ctx.effects.burn(() => (this.model.parent ? this.center : null), 150, 'fire');
-    // Darken the wreck.
-    this.model.traverse((o) => {
-      if (o instanceof Mesh && !Array.isArray(o.material)) {
-        const m = o.material.clone();
-        if ('color' in m) (m as { color: { multiplyScalar(n: number): void } }).color.multiplyScalar(0.35);
-        o.material = m;
-      }
-    });
+    this.darken();
     if (this.occupant && this.occupant.alive) this.occupant.die(by, 'tank destroyed', ctx);
     void isExplosive;
   }

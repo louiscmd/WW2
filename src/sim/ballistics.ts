@@ -85,6 +85,11 @@ export const MUNITIONS: readonly Munition[] = [
   // capped AP shell (6.8 kg, small bursting charge, 385 m/s, about 41 mm at 100 m)
   M('75_kwk37_he', '7.5 cm Sprgr. 34 (KwK 37)', 'shellHE', 5.74, 75, 1.35, 420, 10, 400, 0.66, 74, 0),
   M('75_kwk37_ap', '7.5 cm K.Gr.rot Pz. (KwK 37)', 'shellAPHE', 6.8, 75, 1.3, 385, 41, 420, 0.08, 66, 6),
+  // 75 mm Gun M3 (M4 Sherman): M61 APC (armour-piercing capped with a ballistic cap and a small Explosive D filler,
+  // 6.79 kg, 619 m/s, about 88 mm at 100 m at normal impact) and M48 HE (6.3 kg, 0.67 kg TNT, 464 m/s with the reduced
+  // charge the tank guns fired)
+  M('75_m3_m61', '75 mm APC M61', 'shellAPHE', 6.79, 75, 1.15, 619, 88, 450, 0.064, 68, 5),
+  M('75_m3_m48', '75 mm HE M48', 'shellHE', 6.3, 75, 1.35, 464, 12, 420, 0.67, 74, 0),
   // Anti-aircraft guns: high-explosive tracer shells with a nose percussion fuze and a self-destroying element
   M('40_bofors_he', '40 mm Bofors wz. 36 HE-T', 'shellHE', 0.9, 40, 1.15, 850, 8, 260, 0.06, 72, 0),
   M('20_flak_he', '2 cm Sprgr. L/Spur (Flak 30)', 'shellHE', 0.115, 20, 1.4, 900, 4, 120, 0.006, 70, 0),

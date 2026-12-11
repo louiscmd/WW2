@@ -48,6 +48,11 @@ export interface TerrainDef {
   sandyShore: boolean;
   height(x: number, z: number): number;
   surface(x: number, z: number, h: number): Surface;
+  /**
+   * Going for tracked vehicles (optional): the fraction of its road speed a tank can make here, for ground that holds
+   * it back more than ordinary country (loose shingle, soft sand). Default 1 (the off-road rule still applies).
+   */
+  tankGoing?(x: number, z: number, h: number): number;
   /** 0..1 tree density. */
   forest(x: number, z: number): number;
   /** 0..1 cultivated strip fields. */

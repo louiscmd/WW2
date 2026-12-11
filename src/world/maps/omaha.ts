@@ -17,7 +17,8 @@
 // grown with hedges and trees, apple orchards; the German assembly area in a farm in the bocage.
 //
 // Coordinates: x = east, z = south (the sea is at negative z). Layout in src/sim/terrains/omaha.ts (OMAHA).
-import { BoxGeometry, CanvasTexture, CylinderGeometry, DoubleSide, IcosahedronGeometry, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector3 } from 'three';
+import { BoxGeometry, CanvasTexture, CylinderGeometry, DoubleSide, IcosahedronGeometry, Mesh, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector3 } from 'three';
+import type { Collider } from '../collision';
 import { Faction } from '../../sim/ballistics';
 import { Vec2 } from '../../sim/terrain';
 import {
@@ -44,6 +45,18 @@ const GREY = {
 
 /** Live mines on the bluffs (src/game/battles/omaha.ts sets them off when a man treads on one). */
 export const omahaMines: { x: number; z: number; live: boolean }[] = [];
+
+/**
+ * The Shermans knocked out at the waterline before the battle (the battle script puts burning M4A1 wrecks here):
+ * x, z, yaw (three.js yaw of the hull's long axis, tank yaw = yaw + PI faces inland) and the turret's traverse.
+ */
+export const omahaWrecks: { x: number; z: number; yaw: number; turret: number; dd: boolean }[] = [];
+
+/**
+ * The middle stretch of the anti-tank wall across the D-1 draw, over the road, that the engineers blow once the
+ * draw is taken (battle script): its colliders and its mesh (not merged, so it can be taken away).
+ */
+export const omahaWallPlug: { colliders: Collider[]; mesh: Mesh | null; x: number; z: number; blown: boolean } = { colliders: [], mesh: null, x: 0, z: 0, blown: false };
 
 const KEEP: { x: number; z: number; r: number }[] = [
   { ...O.germanBase, r: 28 },
@@ -211,18 +224,16 @@ function beachCrater(b: Builder, x: number, z: number, r: number): void {
   b.cover.push({ x, y: g, z: z - 0.1, nx: 0, nz: 1, claimedBy: -1 });
 }
 
-/** A burnt-out vehicle on the beach (a lorry or a half-track hit as it came ashore): blackened hull, wheels. */
-function wreck(b: Builder, x: number, z: number, yaw: number): void {
+/**
+ * A Sherman knocked out as it came ashore (the battle script places the burning M4A1 itself, see omahaWrecks): here
+ * its armour as a collider (bullets and men stop against it, tanks can not drive through) and the cover behind it.
+ */
+function wreck(b: Builder, x: number, z: number, yaw: number, turret: number, dd = false): void {
   const g = b.ground(x, z), c = Math.cos(yaw), s = Math.sin(yaw);
   const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
-  const burnt = 0x2e2b27;
-  b.box(x, g + 0.4, z, 2.2, 1.0, 5.6, yaw, burnt, 'steel', { roll: 0.06 });
-  b.box(...at(0, -1.6), g + 1.4, 2.0, 0.9, 1.6, yaw, 0x26231f, 'steel');
-  for (const [lx, lz] of [[-1.1, -1.8], [1.1, -1.8], [-1.1, 0.8], [1.1, 0.8], [-1.1, 1.9], [1.1, 1.9]]) {
-    const [px, pz] = at(lx, lz);
-    b.add(new CylinderGeometry(0.48, 0.48, 0.3, 12), mat(0x1c1b19), px, g + 0.45, pz, yaw + Math.PI / 2, 0, Math.PI / 2);
-  }
-  coverLine(b, ...at(-2.4, -2.5), ...at(-2.4, 2.5), { x, z: z + 100 });
+  b.col.addBox(x, g + 1.0, z, 1.28, 0.95, 2.85, yaw, 'steel');
+  omahaWrecks.push({ x, z, yaw, turret, dd });
+  coverLine(b, ...at(-2.0, -2.4), ...at(-2.0, 2.4), { x, z: z + 100 });
 }
 
 /** Round shingle stones scattered on the bank (merged, visual only). */
@@ -583,10 +594,12 @@ export function buildOmaha(w: World): MapLayout {
     if (clearOf(x, z, 4) && !inFootprint(b, x, z, 2)) beachCrater(b, x, z, b.rng.range(1.5, 2.6));
   }
   shingleStones(b);
-  // vehicles hit as they came ashore with the first waves, burning (the battle script lights them)
-  wreck(b, -128, shingleZ(-128) - 34, 0.3);
-  wreck(b, -212, shingleZ(-212) - 52, -0.5);
-  wreck(b, 18, shingleZ(18) - 26, 0.15);
+  // Shermans of the 743rd knocked out as they came ashore (the 88 of WN 72 and the 50 mm at the draw fired along the
+  // beach), burning (the battle script places and lights them)
+  omahaWrecks.length = 0;
+  wreck(b, -128, shingleZ(-128) - 34, 0.3, 0.6);
+  wreck(b, -212, shingleZ(-212) - 52, -0.5, -0.4, true);
+  wreck(b, 18, shingleZ(18) - 26, 0.15, 1.2);
 
   // ======================== The sea wall, the promenade, the villas ========================
   seaWall(b);
@@ -602,7 +615,22 @@ export function buildOmaha(w: World): MapLayout {
   // the anti-tank wall across the draw: concrete, 3.4 m high, from slope to slope
   {
     const zW = O.antiTankWallZ, ax = D1_AXIS[1].x;
-    b.wall(ax - 40, zW, ax + 40, zW + 1, 3.4, 2.4, CONC, 'concrete', [], 4);
+    // the stretch over the road (8 m) is built apart: the engineers blow it once the draw is taken
+    b.wall(ax - 40, zW, ax + 40, zW + 1, 3.4, 2.4, CONC, 'concrete', [[36, 44]], 4);
+    {
+      const px = ax, pz = zW + 0.5, yaw = Math.atan2(-1, 80);
+      const g = Math.min(b.ground(px - 3, pz), b.ground(px + 3, pz), b.ground(px, pz)) - 0.3;
+      const mesh = new Mesh(new BoxGeometry(8.04, 3.7, 2.4), mat(CONC));
+      mesh.position.set(px, g + 1.85, pz);
+      mesh.rotation.y = yaw;
+      mesh.castShadow = mesh.receiveShadow = true;
+      b.scene.add(mesh);
+      omahaWallPlug.mesh = mesh;
+      omahaWallPlug.colliders = [b.col.addBox(px, g + 1.85, pz, 4.02, 1.85, 1.2, yaw, 'concrete')];
+      omahaWallPlug.x = px;
+      omahaWallPlug.z = pz;
+      omahaWallPlug.blown = false;
+    }
     coverLine(b, ax - 36, zW - 2.2, ax + 36, zW - 1.2, { x: ax, z: zW + 100 });
   }
   // Tobruks with machine guns either side of the draw mouth (MG 42s; the MG 34 on the Lafette tripod stands in)

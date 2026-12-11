@@ -25,7 +25,8 @@ Previews: `tools/blender/preview_soldier44.py -- <out_prefix> [glb]` (1939 soldi
 
 ## Tanks: `public/models/tanks/<id>.glb`, scripts `tools/blender/tanks/<id>.py`
 
-Ids are the `TankSpec.id` values in `src/sim/armor.ts` (`7tp`, `vickers_e`, `tks`, `pz1b`, `pz2c`, `pz3e`).
+Ids are the `TankSpec.id` values in `src/sim/armor.ts` (`7tp`, `vickers_e`, `tks`, `pz1b`, `pz2c`, `pz3e`, `pz4c`, and the
+1944 `m4a1` and `m4a1dd`, both built by `tools/blender/tanks/m4a1.py`).
 The list of authored tanks is `public/models/tanks/index.json` (`{"ids": [...]}`); a listed id whose file is
 missing falls back to the procedural model, so the index may list tanks before they exist.
 
@@ -52,6 +53,20 @@ so keep it a plain material; give it UVs in metres for the scheme's pattern), `s
 tactical numbers: separate thin meshes with their own textured material). Weathering (dirt, chipped edges)
 may be baked into a `paint` detail texture only if the game still tints it; otherwise into separate decal
 meshes.
+
+Optional extras (the game ignores what it does not look for): crew eye empties `cam_driver` (top level), `cam_gunner`
+(child of `gun`), `cam_commander` (child of `turret`); `bow_mg_muzzle` (top level, a hull MG). DD tanks: the top-level
+meshes `dd_screen_down` (folded flotation screen) and `dd_screen_up` (raised), material `canvas`; the game shows the
+raised one in water deeper than about 0.55 m and never LOD-switches them. White national markings and bumper codes
+of the 1944 tanks are flat meshes in a plain `decal_white` material.
+
+M4A1 (75 mm, mid production, 743rd Tank Battalion at Omaha): cast hull lofted from rings, small-hatch hoods with
+applique, VVSS (3 bogies, trailing return rollers), T51 rubber-block track link (rubber block, steel connectors and
+guide horn: the link template has two materials), M34A1 gun shield with the coax on the left and the M70 telescope on
+the right, .50 cal on the roof. `m4a1` carries the deep-wading trunks; `m4a1dd` the DD screen and propellers. The
+measured length (about 6.5 m) is over the barrel and the trunks or the screen's bow; the hull is the spec's 5.84 m.
+Build and previews: `blender -b --factory-startup --python tools/blender/tanks/m4a1.py -- [--only m4a1|m4a1dd]
+[--preview <dir> [--views a,b] [--screen-down]]`.
 
 ## Buildings: `public/models/buildings/<id>.glb`, scripts `tools/blender/buildings/<id>.py`
 

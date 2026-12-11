@@ -9,7 +9,7 @@ import { acceptFriend, account, addFriend, configured, listFriends, login, logou
 import { FACES, HEADGEAR, UNIFORMS } from '../sim/uniforms';
 import { AIRCRAFT_SCHEMES, TANK_SCHEMES } from '../world/liveries';
 import { Faction, factionName, findMunition, opponent } from '../sim/ballistics';
-import { findTank, TANKS } from '../sim/armor';
+import { findTank, TANKS, tankNation, tanks1939 } from '../sim/armor';
 import { deployTanks, isDeployTank } from '../game/tankDeploy';
 import { AIRCRAFT, aeroFor, findAircraft, isBomber } from '../sim/flight';
 import { CLASS_NAMES, crateOptions, findGrenade, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, WEAPONS } from '../sim/infantry';
@@ -249,7 +249,7 @@ export class Ui {
         ${a.bombs.length ? `<div class="opts">${opt('bombs:1', `Bombs (${Math.round(bombKg)} kg)`, lo.bombs)}${opt('bombs:0', 'No bombs', !lo.bombs)}</div>` : ''}
         <p class="muted small">Take-off mass ${Math.round(mass)} kg · wing loading ${Math.round(mass / a.wingArea)} kg/m². Less fuel and no bombs climb and turn better; the flight model uses this mass.</p>`;
     } else if (tab === 'tank') {
-      const list = TANKS.filter((t) => t.side === faction);
+      const list = tanks1939(faction);
       if (!list.some((t) => t.id === c.tank)) c.tank = list[0].id;
       const t = TANKS.find((x) => x.id === c.tank)!;
       const camo = c.tankCamo[t.id] ?? 0;
@@ -617,7 +617,7 @@ export class Ui {
       return `<tr><td>${esc(a.name)}</td><td>${factionName(a.side)}</td><td>${a.role}</td><td>${a.maxSpeedKmh} @ ${a.maxSpeedAltitude} m</td>
         <td>${Math.round(a.maxTakeoffMass / a.wingArea)} kg/m²</td><td>${a.crew}</td><td>${a.guns.length + a.gunners.length}</td><td>${ae.cd0.toFixed(3)}</td></tr>`;
     }).join('');
-    const tanks = TANKS.map((t) => `<tr><td>${esc(t.name)}</td><td>${factionName(t.side)}</td><td>${t.massT} t</td><td>${t.maxRoadKmh} km/h</td>
+    const tanks = TANKS.map((t) => `<tr><td>${esc(t.name)}</td><td>${esc(COUNTRIES[tankNation(t)].name)}</td><td>${t.massT} t</td><td>${t.maxRoadKmh} km/h</td>
       <td>${t.armor.hullFront} / ${t.armor.hullSide} mm</td><td>${esc(t.gunName ?? findWeapon(t.mg).name)}</td>
       <td>${t.ammo.length ? Math.round(findMunition(t.ammo[0].munition).penetrationMm) + ' mm' : '—'}</td></tr>`).join('');
     const weapons = WEAPONS.filter((w) => w.category !== 'aircraftGun' && w.category !== 'tankGun').map((w) => `<tr><td>${esc(w.name)}</td><td>${factionName(w.side)}</td>
@@ -1065,7 +1065,7 @@ export class Ui {
           ${l.secondary ? `<p><b>${esc(findWeapon(l.secondary).name)}</b></p>` : ''}
           <p class="muted">Bandages ${l.bandages}${l.medKits ? ` · Medical kits ${l.medKits}` : ''}${l.repairKits ? ` · Repair kits ${l.repairKits}` : ''}</p>${transport}${tanks}`;
       } else if (sc.mode === 'tank') {
-        cards = TANKS.filter((t) => t.side === faction).map((t) => `<button class="card ${t.id === vehicle ? 'selected' : ''}" data-v="${t.id}"><div class="k">${esc(t.name)}</div><div class="s">${t.massT} t · ${t.armor.hullFront} mm front · ${esc(t.gunName ?? 'MG only')}</div></button>`).join('');
+        cards = tanks1939(faction).map((t) => `<button class="card ${t.id === vehicle ? 'selected' : ''}" data-v="${t.id}"><div class="k">${esc(t.name)}</div><div class="s">${t.massT} t · ${t.armor.hullFront} mm front · ${esc(t.gunName ?? 'MG only')}</div></button>`).join('');
         const t = TANKS.find((x) => x.id === vehicle)!;
         detail = `<div class="k" style="font-family:var(--stencil);font-size:20px">${esc(t.name)}</div><p>${esc(t.note)}</p>
           <p>Crew ${t.crew.length}: ${t.crew.join(', ')}<br>Road speed ${t.maxRoadKmh} km/h<br>Armour ${t.armor.hullFront}/${t.armor.hullSide}/${t.armor.hullRear} mm (front/side/rear)</p>

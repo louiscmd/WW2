@@ -283,7 +283,8 @@ export const omahaTerrain: TerrainDef = {
   },
   paint(x, z, h) {
     const sz = shingleZ(x) + 2 * fbm(x / 9, z / 9, 617, 2);
-    if (z < sz - 14) return h < 0.4 ? [[5, 0.35], [3, 1]] : [[3, 1]]; // the wet tidal flat
+    // the tidal flat: wet sand, darkest where the tide has just left it, drying toward the shingle
+    if (z < sz - 14) return [[5, 0.06 + 0.3 * (1 - smoothstep(0.1, 1.6, h))], [3, 1]];
     if (z < sz + 7 * wallMask(x) + 6) return [[4, 0.5], [6, 0.5]]; // shingle: grey-brown round stones
     const f = bluffFootZ(x);
     if (wallMask(x) < 0.5 && z < f + 8) return [[5, 0.6 + 0.2 * fbm(x / 40, z / 40, 619, 2)]]; // the marsh
@@ -306,6 +307,21 @@ export const omahaTerrain: TerrainDef = {
       return v > 0.15 ? 'fieldA' : v > -0.15 ? 'fieldB' : 'fieldC';
     }
     return 'grass';
+  },
+  tankGoing(x, z, h) {
+    // The bank of round shingle stones: tracks dig in and slip, the tanks of 6 June crawled over it or bogged and
+    // waited for the dozers. The wet tidal flat is firm; the soft dry sand at the foot of the shingle less so.
+    const sz = shingleZ(x);
+    if (z > sz - 14 && z < sz + 9) return 0.28;
+    if (h >= 0.4 && z > sz - 30 && z <= sz - 14) return 0.6;
+    // The bluff faces: steep, loose sand and grass, wire and mines. No tank went up them on 6 June; they left the
+    // beach by the draws. Here a tank only crawls on the face (the floor of a draw is free going).
+    const f = bluffFootZ(x);
+    if (z > f + 6 && z < f + rise(x) - 6) {
+      const inDraw = DRAWS.some((dr) => dr.half > 6 && axisDist(dr.pts, x, z).d < dr.half + 6);
+      if (!inDraw) return 0.1;
+    }
+    return 1;
   },
   forest() {
     // the trees of the bocage stand in the hedgerows (placed by the map)

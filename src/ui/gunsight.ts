@@ -11,12 +11,18 @@
 //   plausible inter-war pattern: a crosshair with a centre gap, a mil scale in tysięczne (1/6000 of a circle) on
 //   the horizontal, and a sliding range scale (hundreds of metres) per weapon read against a fixed index. All range
 //   graduations are placed from the real trajectory of the round in this game, so they are exact for its ballistics.
+// - US Telescope M70F (M4 Sherman, in the M34A1 gun mount beside the 75 mm M3): 3x, about 12 degree field. The
+//   graticule hangs from the aiming point at the top centre: a horizontal deflection (lead) line with a mark every
+//   5 mils (1 mil = 1/6400 of a circle) and a vertical range line below it with a cross line every 100 yards,
+//   numbered in hundreds every 200 (the range is held, not set: the gunner lays the line for the range on the
+//   target). Drawn at true angular scale; the range lines follow the round loaded (as the separate APC and HE
+//   scales of the real graticule did).
 // Magnification and field below are the commonly quoted figures; the Polish ones are an estimate.
 
 export interface SightSpec {
   /** Designation shown on the HUD. */
   label: string;
-  nation: 'de' | 'pl';
+  nation: 'de' | 'pl' | 'us';
   magnification: number;
   /** True field of view across the optic circle, degrees. */
   fieldDeg: number;
@@ -34,9 +40,11 @@ const SIGHTS: Record<string, SightSpec> = {
   '7tp': { label: 'CELOWNIK LUNETOWY', nation: 'pl', magnification: 2.5, fieldDeg: 22, gunMaxM: 1400, mgMaxM: 1000 },
   vickers_e: { label: 'CELOWNIK LUNETOWY', nation: 'pl', magnification: 2, fieldDeg: 24, gunMaxM: 1200, mgMaxM: 1000 },
   tks: { label: 'CELOWNIK LUNETOWY', nation: 'pl', magnification: 2.5, fieldDeg: 22, gunMaxM: 0, mgMaxM: 1000 },
+  m4a1: { label: 'TELESCOPE M70F', nation: 'us', magnification: 3, fieldDeg: 12, gunMaxM: 2700, mgMaxM: 1100 },
+  m4a1dd: { label: 'TELESCOPE M70F', nation: 'us', magnification: 3, fieldDeg: 12, gunMaxM: 2700, mgMaxM: 1100 },
 };
 
-export function sightFor(tankId: string, side: 'de' | 'pl'): SightSpec {
+export function sightFor(tankId: string, side: 'de' | 'pl' | 'us'): SightSpec {
   return SIGHTS[tankId] ?? { label: side === 'de' ? 'T.Z.F.' : 'CELOWNIK', nation: side, magnification: 2.5, fieldDeg: 25, gunMaxM: 1200, mgMaxM: 800 };
 }
 
@@ -127,6 +135,7 @@ export function drawGunsight(g: CanvasRenderingContext2D, W: number, H: number, 
   g.arc(cx, cy, R - 1, 0, Math.PI * 2);
   g.clip();
   if (spec.nation === 'de') germanGraticule(g, cx, cy, R, pxPerRad, px, hair, spec, v);
+  else if (spec.nation === 'us') usGraticule(g, cx, cy, R, pxPerRad, px, hair, spec, v);
   else polishGraticule(g, cx, cy, R, pxPerRad, px, hair, spec, v);
 
   // Where the gun is being laid to while the turret is still traversing.
@@ -362,4 +371,86 @@ function polishGraticule(
   g.moveTo(x0, cy + gap);
   g.lineTo(x0, cy + R * 0.72);
   g.stroke();
+}
+
+/** Yards to metres. */
+const YD = 0.9144;
+
+/**
+ * US M70F pattern: deflection line with 5-mil marks through the aiming point, range line hanging below it with a
+ * cross line every 100 yards for the round loaded (numbered every 200, in hundreds). The range set on the sight
+ * (or found by auto ranging) moves the gun; the lines then show where to hold for other ranges.
+ */
+export function usRangeMarks(el: (rangeM: number) => number, setRangeM: number, maxM: number, pxPerRad: number): { yd: number; dy: number }[] {
+  const setEl = el(Math.max(0, setRangeM));
+  const out: { yd: number; dy: number }[] = [];
+  for (let yd = 0; yd * YD <= maxM; yd += 100) out.push({ yd, dy: (el(yd * YD) - setEl) * pxPerRad });
+  return out;
+}
+
+function usGraticule(
+  g: CanvasRenderingContext2D, cx: number, cy: number, R: number, pxPerRad: number, px: (x: number) => number, hair: number,
+  spec: SightSpec, v: SightView,
+): void {
+  const mil = ((2 * Math.PI) / 6400) * pxPerRad;
+  g.shadowColor = 'rgba(232, 226, 200, 0.8)';
+  g.shadowBlur = 2.5 / hair;
+  g.strokeStyle = INK;
+  g.fillStyle = INK;
+  const y0 = px(cy) + hair / 2, x0 = px(cx) + hair / 2;
+  // deflection line with a mark every 5 mils, longer every 10, numbered every 20
+  g.lineWidth = 1.3;
+  g.beginPath();
+  g.moveTo(cx - R, y0);
+  g.lineTo(cx + R, y0);
+  g.stroke();
+  g.font = 'bold 11px "Courier New", Courier, monospace';
+  g.textAlign = 'center';
+  g.textBaseline = 'bottom';
+  for (let m = 5; m * mil < R * 0.9; m += 5) {
+    const h = m % 10 === 0 ? 7 : 4;
+    for (const s of [-1, 1]) {
+      const x = px(cx + s * m * mil) + hair / 2;
+      g.beginPath();
+      g.moveTo(x, y0 - h);
+      g.lineTo(x, y0 + h);
+      g.stroke();
+      if (m % 20 === 0) g.fillText(`${m}`, x, y0 - 9);
+    }
+  }
+  // range line below the aiming point
+  const el = v.gunElev && spec.gunMaxM > 0 ? v.gunElev : v.mgElev;
+  const maxM = v.gunElev && spec.gunMaxM > 0 ? spec.gunMaxM : spec.mgMaxM;
+  const set = v.autoRange ? Math.max(0, v.reticleRange) : v.setRange;
+  const marks = usRangeMarks(el, set, maxM, pxPerRad);
+  g.beginPath();
+  g.moveTo(x0, y0);
+  g.lineTo(x0, cy + R);
+  g.stroke();
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  // near the range set the lines crowd together: keep the lines at least 3 px apart and the numbers 12 px apart
+  let lastLine = -Infinity, lastLabel = -Infinity;
+  for (const { yd, dy } of marks) {
+    if (yd === 0 || dy <= 3 || cy + dy > cy + R * 0.95) continue;
+    if (dy - lastLine < 3) continue;
+    lastLine = dy;
+    // past 1,200 yards the lines close up: a line every 200, numbered every 400
+    if (yd > 1200 && yd % 200 !== 0) continue;
+    const major = yd > 1200 ? yd % 400 === 0 : yd % 200 === 0;
+    const w = major ? 12 : 6;
+    const y = px(cy + dy) + hair / 2;
+    g.beginPath();
+    g.moveTo(x0 - w, y);
+    g.lineTo(x0 + w, y);
+    g.stroke();
+    if (major && dy - lastLabel >= 12) {
+      g.fillText(`${yd / 100}`, x0 + w + 4, y);
+      lastLabel = dy;
+    }
+  }
+  // the round the lines are for, under the deflection line on the left
+  g.font = 'italic 12px Georgia, "Times New Roman", serif';
+  g.textAlign = 'right';
+  g.fillText(v.ammoScale === 'Sprgr.' ? 'HE M48' : v.gunElev && spec.gunMaxM > 0 ? 'APC M61' : 'CAL .30', cx - 22, cy + 24);
 }

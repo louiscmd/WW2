@@ -73,11 +73,17 @@ export class NavGrid {
   /** Cells carved through a doorway, with the door axis they belong to (waypoints snap onto it). */
   private readonly portal = new Map<number, { x: number; z: number; nx: number; nz: number }>();
   private readonly heap = new MinHeap();
+  private readonly col: CollisionWorld;
+  private readonly agentRadius: number;
+  private readonly maxSlope: number;
 
   /** `area`: only this part of the map (a local battle on a very large map); default the whole terrain. */
   constructor(col: CollisionWorld, cell: number, agentRadius: number, maxSlope = 0.6, doorways: { x: number; z: number; nx: number; nz: number }[] = [],
     area?: { minX: number; maxX: number; minZ: number; maxZ: number }) {
     const t = area ?? col.terrain;
+    this.col = col;
+    this.agentRadius = agentRadius;
+    this.maxSlope = maxSlope;
     this.cell = cell;
     this.minX = t.minX;
     this.minZ = t.minZ;
@@ -130,6 +136,43 @@ export class NavGrid {
       }
     }
     this.carve(doorways);
+  }
+
+  /**
+   * Works the cells of a rectangle out again after the colliders there changed (a wall blown away): water and slope
+   * as at the start, then every solid collider near each cell (removed ones are gone from the collision hash).
+   */
+  reopen(minX: number, maxX: number, minZ: number, maxZ: number): void {
+    const col = this.col, cell = this.cell, o = cell * 0.3;
+    const i0 = Math.max(0, Math.floor((minX - this.minX) / cell)), i1 = Math.min(this.cols - 1, Math.floor((maxX - this.minX) / cell));
+    const j0 = Math.max(0, Math.floor((minZ - this.minZ) / cell)), j1 = Math.min(this.rows - 1, Math.floor((maxZ - this.minZ) / cell));
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const k = j * this.cols + i;
+        const x = this.minX + (i + 0.5) * cell, z = this.minZ + (j + 0.5) * cell;
+        let blocked = 0;
+        const h = col.heightAt(x, z);
+        if (h < walkFloor(col.terrain, 0.15)) blocked = col.groundAt(x, z, col.terrain.waterLevel + 2.5, 0) < col.terrain.waterLevel + 0.5 ? 1 : 0;
+        else if (col.normalAt(x, z).y < 1 - this.maxSlope * 0.5) blocked = 1;
+        if (!blocked) {
+          const r = this.agentRadius + cell;
+          col.forEachNear(x - r - 8, x + r + 8, z - r - 8, z + r + 8, (c) => {
+            if (blocked || !c.solid) return;
+            const ground = col.heightAt(c.cx, c.cz);
+            if (c.cy + c.hy < ground + 0.45 || c.cy - c.hy > ground + 1.85) return;
+            for (let sz = -1; sz <= 1 && !blocked; sz++) {
+              for (let sx = -1; sx <= 1; sx++) {
+                if (col.pointInBoxXZ(c, x + sx * o, z + sz * o, this.agentRadius)) {
+                  blocked = 1;
+                  break;
+                }
+              }
+            }
+          });
+        }
+        this.blocked[k] = blocked;
+      }
+    }
   }
 
   /** Keeps a corridor open through each doorway, from 3 m inside to 3 m outside. */

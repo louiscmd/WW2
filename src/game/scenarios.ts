@@ -53,6 +53,11 @@ export interface ScenarioDef {
   extraEvents?: ScriptedEvent[];
   /** false = drop the map's default event script. */
   baseEvents?: boolean;
+  /**
+   * Runs every simulation step on every machine (host and online clients, which run no scripted events): changes to
+   * the map that both must see, such as a wall blown open once a zone is taken (zone ownership is synced).
+   */
+  everyStep?: (b: import('./battle').Battle, dt: number) => void;
   /** Infantry missions: AI tanks per side, starting at the side's main base. */
   extraTanks?: Record<number, string[]>;
   /** Replaces the map's default AI convoys (empty = none). */
