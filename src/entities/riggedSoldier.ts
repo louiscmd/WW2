@@ -151,6 +151,11 @@ function twoBoneIK(upper: Bone, lower: Bone, hand: Bone, target: Vector3, pole: 
   aimBone(lower, hand, hand2);
 }
 
+/** Shoulder-fired launchers (the bazooka); the Panzerfaust is fired from under the arm like a rifle hold. */
+const SHOULDER_FIRED = new Set(['bazooka']);
+/** Trigger grip of a shoulder-fired tube relative to the chest bone (soldier frame, metres; set by eye in game). */
+const SHOULDER_TUBE = new Vector3(0.17, 0.17, -0.2);
+
 /** Hand motions on top of holding the weapon. */
 export type HandAction = 'none' | 'reload' | 'bolt' | 'throw';
 
@@ -168,6 +173,8 @@ export class RiggedSoldier {
   private readonly actions: Record<string, AnimationAction> = {};
   private readonly bones: Record<string, Bone> = {};
   private weapon: WeaponModel | null = null;
+  /** Weapon carried on top of the right shoulder (the bazooka), not tucked in front of the chest. */
+  private shoulderFired = false;
   private phase = 0;
   private idleT = Math.random() * 2;
   private dead = false;
@@ -461,6 +468,7 @@ export class RiggedSoldier {
   }
 
   setWeapon(id: string, _len: number): void {
+    this.shoulderFired = SHOULDER_FIRED.has(id);
     if (this.weapon) this.gun.remove(this.weapon.low);
     this.weapon = weaponModel(id);
     if (this.weapon) this.gun.add(this.weapon.low);
@@ -607,7 +615,12 @@ export class RiggedSoldier {
       return;
     }
     const pistol = wm.length < 0.6;
-    if (sprint) {
+    if (this.shoulderFired) {
+      // The tube lies on top of the right shoulder beside the head (bore about 0.085 m above the trigger grip),
+      // most of it sticking out behind; carried there too on the move, muzzle a little up.
+      this.gun.position.set(p.x + SHOULDER_TUBE.x, p.y + SHOULDER_TUBE.y + Math.sin(aimPitch) * 0.06, p.z + SHOULDER_TUBE.z);
+      this.gun.rotation.set(sprint ? 0.25 : aimPitch, 0, 0);
+    } else if (sprint) {
       this.gun.position.set(p.x + 0.05, p.y - 0.05, p.z - 0.25);
       this.gun.rotation.set(0.5, 0.9, 0.2);
     } else {

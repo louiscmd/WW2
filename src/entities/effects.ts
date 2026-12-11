@@ -356,6 +356,18 @@ export class Effects {
     }
   }
 
+  /**
+   * Smoke trail behind a rocket or a Panzerfaust bomb in flight: the bazooka's motor has burnt out in the tube, so
+   * it is a thin grey wake of propellant smoke that drifts and spreads (heavier just after launch).
+   */
+  rocketTrail(pos: Vector3, vel: Vector3, dt: number): void {
+    const n = Math.max(1, Math.round(dt * 40));
+    for (let i = 0; i < n; i++) {
+      const p = this.tmpP.copy(pos).addScaledVector(vel, -dt * (i / n));
+      this.spawn(p, this.rv(0.4, 0.3), 1.6 + Math.random() * 1.2, 0.12, 1.1, 0xb9b5ac, 0.32, -0.15);
+    }
+  }
+
   /** Anti-aircraft shell burst: a flash and a lingering black puff. */
   flakBurst(pos: Vector3): void {
     this.spawn(pos, this.rv(1, 1), 0.12, 2, 4, 0xffc070, 1, 0, true);

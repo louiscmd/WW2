@@ -8,7 +8,7 @@
 // the rear plate, or under a track. A metre of air in between took most of the effect away, and the
 // thrower was in danger if he had not got down behind cover.
 import { Faction } from './ballistics';
-import { GRENADES, InfantryClass, type GrenadeSpec } from './infantry';
+import { GRENADES, InfantryClass, kitOf, type GrenadeSpec } from './infantry';
 import type { CrewRole, TankDamage, TankSpec } from './armor';
 
 export interface AntiTankGrenadeSpec extends GrenadeSpec {
@@ -52,6 +52,9 @@ export const MAX_AT_GRENADES = 2;
  */
 export function antiTankIssue(side: Faction, cls: InfantryClass): { id: string; count: number } | null {
   if (cls !== InfantryClass.AntiTank) return null;
+  // 1944: the bazooka gunner and the Panzerfaust man keep hand grenades (the bundles were a 1939 expedient)
+  const kit = kitOf(side);
+  if (kit === 'US' || kit === 'DE44') return null;
   return { id: antiTankGrenadeFor(side).id, count: side === Faction.Germany ? 1 : 2 };
 }
 

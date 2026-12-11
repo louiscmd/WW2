@@ -10,6 +10,7 @@ import type { PlayerController } from '../game/player';
 import type { Soldier } from '../entities/soldier';
 import type { Combatant } from '../entities/types';
 import type { Tank } from '../entities/tank';
+import { rangeLabel, type WeaponState } from '../entities/weapon';
 import type { KillEvent } from '../game/battle';
 import { sideLabel, sideName } from '../sim/nations';
 import { findGrenade, rankName } from '../sim/infantry';
@@ -19,7 +20,7 @@ import { drawEmplacedHud } from './emplacedHud';
 
 /** Short HUD names of the grenades. */
 const GRENADE_LABEL: Record<string, string> = {
-  stg24: 'Stg. 24', wz24: 'wz. 24', wz33: 'wz. 33', geballte_ladung: 'Geballte Ladung', wiazka_wz33: 'Wiązka wz. 33',
+  stg24: 'Stg. 24', wz24: 'wz. 24', wz33: 'wz. 33', mk2: 'Mk 2', geballte_ladung: 'Geballte Ladung', wiazka_wz33: 'Wiązka wz. 33',
 };
 
 const FONT = '"Courier New", Courier, monospace';
@@ -303,7 +304,7 @@ export class Hud {
     const s = b.playerSoldier;
     if (s && killer === s) {
       if (b.playerGun && how !== 'explosion') return b.playerGun.spec.name;
-      if (how === 'explosion') return findGrenade(s.grenadeId).name;
+      if (how === 'explosion') return s.lastBlastWeapon || findGrenade(s.grenadeId).name;
       return s.weapon.spec.name;
     }
     const v = b.playerVehicle;
@@ -577,9 +578,16 @@ export class Hud {
     const sw = 76, sh = 54, gap = 4;
     const x0 = W - 20 - (sw * 6 + gap * 5), y0 = H - 20 - sh;
     const short = (n: string, max = 12): string => (n.length > max ? `${n.slice(0, max - 1)}.` : n);
+    // the BAR's rate (S / F) or a launcher's sight setting, after the round count
+    const modeTag = (w: WeaponState): string => {
+      const r = w.spec.rates;
+      if (r && r.length > 1) return w.rpm === Math.min(...r) ? ' S' : ' F';
+      if (w.spec.sightRanges && w.spec.sightRanges.length > 1) return ` ${rangeLabel(w.spec, w.sightRange)}`;
+      return '';
+    };
     const slots: { label: string; count: string; icon: (x: number, y: number) => void; has: boolean }[] = [
-      { label: short(s.weapons[0].spec.name), count: `${s.weapons[0].ammo}/${s.weapons[0].reserve}`, icon: (x, y) => this.iconGun(x, y, s.weapons[0].spec.category), has: true },
-      { label: s.weapons[1] ? short(s.weapons[1].spec.name) : '—', count: s.weapons[1] ? `${s.weapons[1].ammo}/${s.weapons[1].reserve}` : '', icon: (x, y) => this.iconGun(x, y, s.weapons[1]?.spec.category ?? 'pistol'), has: s.weapons.length > 1 },
+      { label: s.weapons[0].spec.short ?? short(s.weapons[0].spec.name), count: `${s.weapons[0].ammo}/${s.weapons[0].reserve}${modeTag(s.weapons[0])}`, icon: (x, y) => this.iconGun(x, y, s.weapons[0].spec.category), has: true },
+      { label: s.weapons[1] ? s.weapons[1].spec.short ?? short(s.weapons[1].spec.name) : '—', count: s.weapons[1] ? `${s.weapons[1].ammo}/${s.weapons[1].reserve}` : '', icon: (x, y) => this.iconGun(x, y, s.weapons[1]?.spec.category ?? 'pistol'), has: s.weapons.length > 1 },
       { label: GRENADE_LABEL[s.grenadeId] ?? 'wz. 33', count: `×${s.grenades}`, icon: (x, y) => this.iconGrenade(x, y, s.grenadeId === 'stg24' || s.grenadeId === 'geballte_ladung'), has: s.grenades > 0 },
       { label: 'Bandage', count: `×${s.bandages}`, icon: (x, y) => this.iconBandage(x, y), has: s.bandages > 0 },
       s.repairKits > 0
@@ -672,6 +680,12 @@ export class Hud {
     if (cat === 'pistol') {
       g.fillRect(cx - 10, cy - 5, 18, 5);
       g.fillRect(cx + 2, cy - 1, 6, 9);
+      return;
+    }
+    if (cat === 'launcher') {
+      // a tube with a grip under it (and the warhead of a Panzerfaust would sit at the right end)
+      g.fillRect(cx - 22, cy - 3, 44, 5);
+      g.fillRect(cx - 2, cy + 2, 4, 6);
       return;
     }
     const long = cat === 'rifle' || cat === 'sniper' || cat === 'atRifle';
@@ -1041,7 +1055,6 @@ export class Hud {
       g.fillRect(W / 2 - 1, H / 2 - 1, 2, 2);
     }
     const inj = s.injury;
-    this.inventory(b, pc, s);
     // Suppression and damage vignette
     const sup = inj.suppression;
     if (sup > 0.05 || inj.health < 40) {
@@ -1067,9 +1080,16 @@ export class Hud {
       g.lineTo(W / 2 + H * 0.42, H / 2);
       g.moveTo(W / 2, H / 2 + 6);
       g.lineTo(W / 2, H / 2 + H * 0.42);
+      if (s.weapon.spec.reticle === 'cross') {
+        // US M73B1: a plain crosshair, the upper wire too
+        g.moveTo(W / 2, H / 2 - 6);
+        g.lineTo(W / 2, H / 2 - H * 0.42);
+      }
       g.stroke();
       g.lineWidth = 1;
     }
+    // weapons and ammo over the scope mask (it used to hide the round count while looking through a scope)
+    this.inventory(b, pc, s);
     this.healthBlock(b, s);
   }
 

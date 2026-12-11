@@ -40,6 +40,8 @@ function impactSound(material: string, terrainSurface: string | null): ImpactKin
 const TRACER_PL = new Color(1.0, 0.45, 0.25);
 const TRACER_DE = new Color(1.0, 0.75, 0.35);
 const TRACER_SHELL = new Color(1.0, 0.85, 0.55);
+/** A rocket or Panzerfaust bomb: no tracer, only the dull glint of its body (the smoke trail does the rest). */
+const ROCKET_BODY = new Color(0.42, 0.38, 0.3);
 const _exit = new Vector3();
 const _exitN = new Vector3();
 const _from = new Vector3();
@@ -89,7 +91,7 @@ export class ProjectileSystem {
       source: p.source,
       faction: p.source?.faction ?? 0,
       tracer: !!p.tracer,
-      color: shell ? TRACER_SHELL : (p.source?.faction ?? 0) === 1 ? TRACER_PL : TRACER_DE,
+      color: p.munition.kind === 'heat' ? ROCKET_BODY : shell ? TRACER_SHELL : (p.source?.faction ?? 0) === 1 ? TRACER_PL : TRACER_DE,
       ignore: new Set(p.ignore ?? (p.source ? [p.source] : [])),
       alive: true,
       fuse: p.fuseS ?? 0,
@@ -119,9 +121,10 @@ export class ProjectileSystem {
         if (p.alive && p.fuse > 0 && p.time >= p.fuse) this.selfDestruct(p, ctx);
       }
       if (p.time > maxAge || p.pos.y < ctx.world.terrain.waterLevel - 50) p.alive = false;
+      if (p.alive && p.m.kind === 'heat') ctx.effects.rocketTrail(p.pos, p.vel, dt);
       if (p.alive && p.tracer) {
         const v = p.vel.length();
-        const tail = Math.min(18, v * 0.025);
+        const tail = p.m.kind === 'heat' ? 0.5 : Math.min(18, v * 0.025);
         this.segs.push({ a: p.pos.clone().addScaledVector(p.vel, -tail / Math.max(v, 1)), b: p.pos.clone(), color: p.color });
       }
     }

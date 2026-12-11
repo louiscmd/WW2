@@ -13,7 +13,7 @@ import { RiggedSoldier } from '../entities/riggedSoldier';
 import type { Soldier } from '../entities/soldier';
 import { findGrenade } from '../sim/infantry';
 import { isAntiTankGrenade } from '../sim/atGrenade';
-import { bundleMesh, bundleModelReady } from '../entities/grenade';
+import { bundleMesh, bundleModelReady, grenadeModel } from '../entities/grenade';
 
 /**
  * Eye to rear sight when aiming down the sights (metres). The MG 34 butt is long; the MP 38 is aimed
@@ -33,8 +33,12 @@ import { bundleMesh, bundleModelReady } from '../entities/grenade';
 // from the sight than a real cheek weld would (some 64 cm behind the wz. 35 notch, 66 cm behind the PzB 38's), and
 // the aimed view is barely magnified (ADS_FOV), so the receiver is a small block under the notch and the field
 // around it stays clear. The sight picture itself is unchanged.
+// 1944: the M1 rifle's and the Thompson's rear peeps sit close to the eye like the BAR's (a ring seen round the front
+// post); the bazooka's peep is close to the cheek on the left of the tube; the Panzerfaust is fired from under the
+// arm, the eye well behind its sight leaf, looking over the top edge of the warhead.
 const EYE_RELIEF: Record<string, number> = {
   rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, mors_wz39: 0.36, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085, kb_ppanc_wz35: 0.64, pzb38: 0.66,
+  m1garand: 0.12, thompson: 0.14, bar: 0.13, mp40: 0.27, mg42: 0.40, stg44: 0.30, bazooka: 0.08, panzerfaust: 0.42,
 };
 const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.38 : spec.scoped ? 0.085 : 0.22);
 /**
@@ -47,7 +51,9 @@ const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.cat
  * the view. The sights lie on the view axis, so the screen centre (where the bullet goes) is the same
  * in both layers.
  */
-const ADS_FOV: Record<string, number> = { rifle: 24, smg: 24, mg: 20, lmg: 38, pistol: 22, atRifle: 48 };
+const ADS_FOV: Record<string, number> = { rifle: 24, smg: 24, mg: 20, lmg: 38, pistol: 22, atRifle: 48, launcher: 50 };
+/** Weapons whose sight wants another aimed field than their category's: the aperture (peep) sights. */
+const ADS_FOV_ID: Record<string, number> = { m1garand: 36, thompson: 36 };
 const FORWARD = new Vector3(0, 0, -1);
 const IDENTITY = new Quaternion();
 
@@ -152,6 +158,13 @@ export class ViewModel {
         m.position.set(0.0, g.id === 'geballte_ladung' ? 0.13 : 0.1, -0.2);
         m.traverse((o) => { o.frustumCulled = false; });
         this.item.add(m);
+      } else if (grenadeModel(s.grenadeId)) {
+        // Mk 2 held lever against the palm, fuze up
+        const m = grenadeModel(s.grenadeId)!;
+        m.rotation.set(0, 0, Math.PI / 2);
+        m.position.set(0.01, 0.01, -0.03);
+        m.traverse((o) => { o.frustumCulled = false; });
+        this.item.add(m);
       } else if (s.grenadeId === 'stg24') {
         add(new CylinderGeometry(0.035, 0.035, 0.08, 10), mat(0x4c5246), 0.01, 0.13, -0.03);
         add(new CylinderGeometry(0.014, 0.014, 0.26, 8), mat(0x7a5a38), 0.01, 0.0, -0.01);
@@ -208,8 +221,12 @@ export class ViewModel {
       // and a little forward, so the receiver sits in the bottom corner and only the barrel crosses the view.
       const mg = spec.category === 'mg' || spec.category === 'lmg';
       const at = spec.category === 'atRifle';
+      // Launchers: the bazooka rides on the right shoulder (the tube passes beside the head), the Panzerfaust is
+      // carried under the right arm with the warhead forward.
+      const launcher = spec.category === 'launcher';
       this.hipPose = pistol ? { x: 0.12, y: -0.14, z: -0.34 } : mg ? { x: 0.17, y: -0.27, z: -0.2 }
-        : at ? { x: 0.18, y: -0.36, z: -0.34 } : { x: 0.13, y: -0.15, z: -0.17 };
+        : at ? { x: 0.18, y: -0.36, z: -0.34 } : launcher ? (spec.disposable ? { x: 0.16, y: -0.26, z: -0.16 } : { x: 0.15, y: -0.16, z: -0.28 })
+          : { x: 0.13, y: -0.15, z: -0.17 };
       if (this.arms) {
         this.gun.traverse((o) => {
           o.frustumCulled = false;
@@ -352,7 +369,7 @@ export class ViewModel {
     const ease = this.aim * this.aim * (3 - 2 * this.aim);
     this.camera.aspect = aspect;
     // Aimed: the weapon layer narrows to the sight field of view (never wider than the world view).
-    const adsFov = this.model && !w.spec.scoped ? Math.min(fov, ADS_FOV[w.spec.category] ?? fov) : fov;
+    const adsFov = this.model && !w.spec.scoped ? Math.min(fov, ADS_FOV_ID[w.spec.id] ?? ADS_FOV[w.spec.category] ?? fov) : fov;
     this.camera.fov = lerp(fov, adsFov, ease);
     // Sky light from behind the shooter on the faces turned to the eye (world sky strength, dimmer under a roof).
     this.eyeFill.intensity = this.sky.intensity * (2.5 + 8.5 * ease) * (0.55 + 0.45 * this.sunShade);
@@ -409,6 +426,13 @@ export class ViewModel {
         this.model.bolt.rotation.x = 0;
         this.model.bolt.position.x = 0;
       }
+    }
+    // Magazine out during the reload (and the M1's clip and the Panzerfaust's warhead gone once fired)
+    if (this.model?.mags.length) {
+      const r = w.reloading ? w.reloadPhase : -1;
+      let show = !(r >= 0.15 && r < 0.7);
+      if (w.spec.enBloc || w.spec.category === 'launcher') show = (w.ammo > 0 && !w.reloading) || r >= 0.6;
+      for (const m of this.model.mags) m.visible = show;
     }
     // Reload: dip and roll the weapon
     if (w.reloading) {

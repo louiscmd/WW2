@@ -1162,7 +1162,7 @@ export class Ui {
     let msg = '';
     let msgBad = false;
     const kindName: Record<ItemKind, string> = { weapon: 'Weapons', ammo: 'Ammunition', grenade: 'Grenades', bandage: 'Medical', medkit: 'Medical', repairkit: 'Tools', binoculars: 'Optics' };
-    const CAT: Record<string, string> = { rifle: 'Rifle', sniper: 'Scoped rifle', smg: 'Submachine gun', lmg: 'Light machine gun', mg: 'Machine gun', atRifle: 'Anti-tank rifle', pistol: 'Pistol' };
+    const CAT: Record<string, string> = { rifle: 'Rifle', sniper: 'Scoped rifle', smg: 'Submachine gun', lmg: 'Light machine gun', mg: 'Machine gun', atRifle: 'Anti-tank rifle', launcher: 'Anti-tank launcher', pistol: 'Pistol' };
     const detail = (kind: ItemKind, id: string): string => {
       const info = itemInfo(kind, id);
       if (kind === 'weapon') {

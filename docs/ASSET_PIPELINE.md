@@ -131,6 +131,17 @@ worn bright and oil in the crevices, the Ur's bolt in the white, oiled stock woo
 handled edges, Bakelite and rubber. The diffuse pass scales the colour of metallic materials by (1 - metallic),
 which made the older blued steel bake almost black; move other weapons to `pbr.py` when they are next rebuilt.
 
+## Hand weapons of June 1944: `tools/blender/weapons44.py`
+
+US (M1 Garand, M1903A4, Thompson M1A1, BAR M1918A2, M1911A1, M1A1 bazooka, Mk 2 grenade) and German 1944 (MP 40, MG 42,
+P 38, Gewehr 43 and G 43 with ZF 4, StG 44, Panzerfaust 30). Same contract as `weapons.py` (it imports its helpers), all
+with the `pbr.py` finishes (Parkerized US steel, olive drab or dark yellow paint on the launchers). Extra nodes: `magazine`
+(magazine, M1 clip, MG 42 belt drum, the Panzerfaust's warhead) and `rounds` (cartridges in the M1's open receiver); the
+game hides them while a magazine is out and once a single-shot launcher is empty. Point `mag` = magazine centre. The
+bazooka's sights are on the LEFT of the tube (sight line 40 mm left, 30 mm up). Build:
+`blender -b --factory-startup --python tools/blender/weapons44.py -- [ids]`; previews (side, three-quarter, sight picture
+from the game's eye relief): `... --python tools/blender/preview44.py -- <out_dir> id [id ...]`.
+
 ## Animals: `public/models/animals/<id>.glb`, script `tools/blender/horse.py`
 
 List: `public/models/animals/index.json` (`{"ids": ["horse_pl"]}`). Build:

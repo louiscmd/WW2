@@ -393,6 +393,41 @@ export class AudioSystem {
     }
   }
 
+  /**
+   * A rocket or a Panzerfaust leaving the tube: a short hard bang of the propellant with the rush of the backblast
+   * (a deeper, longer whoosh for the bazooka's rocket motor burning out in the tube).
+   */
+  rocketLaunch(pos: Vector3, panzerfaust: boolean): void {
+    if (!this.ctx) return;
+    const [out, t] = this.chain(pos, 8);
+    this.burst(out, t, 'bandpass', panzerfaust ? 1600 : 1200, 0.6, 1.1, 0.002, 0.10);
+    this.thump(out, t, 110, 38, 1.1, 0.25);
+    this.burst(out, t + 0.01, 'lowpass', panzerfaust ? 900 : 1500, 0.5, 0.7, 0.04, panzerfaust ? 0.6 : 0.9);
+    if (!panzerfaust) this.burst(out, t + 0.05, 'highpass', 2500, 0.5, 0.25, 0.05, 0.5);
+  }
+
+  /** The M1 rifle's empty en-bloc clip flying out: the bright ringing "ping" of sprung steel. */
+  clipPing(pos: Vector3): void {
+    if (!this.ctx) return;
+    const [out, t] = this.chain(pos, 2);
+    const ctx = this.ctx;
+    const at = this.at(t + 0.02);
+    for (const [f, g, d] of [[3150, 0.16, 0.55], [4720, 0.09, 0.35], [6980, 0.05, 0.22]] as const) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, at);
+      o.frequency.exponentialRampToValueAtTime(f * 0.985, at + d);
+      const gn = ctx.createGain();
+      gn.gain.setValueAtTime(0.0001, at);
+      gn.gain.exponentialRampToValueAtTime(g, at + 0.003);
+      gn.gain.exponentialRampToValueAtTime(0.0001, at + d);
+      o.connect(gn).connect(out);
+      o.start(at);
+      o.stop(at + d + 0.05);
+    }
+    this.burst(out, t + 0.02, 'highpass', 5000, 0.8, 0.12, 0.001, 0.02);
+  }
+
   explosion(pos: Vector3, kg: number): void {
     if (!this.ctx) return;
     if (this.bank) {

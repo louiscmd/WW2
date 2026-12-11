@@ -219,6 +219,7 @@ export interface ArmorHitResult {
  */
 export function evaluateArmorHit(m: Munition, impactVelocity: number, thicknessMm: number, angleDeg: number, rand: number): ArmorHitResult {
   const pen = penetrationAt(m, impactVelocity);
+  if (m.kind === 'heat') return evaluateShapedCharge(m, pen, thicknessMm, angleDeg, rand);
   const overmatch = m.diameterMm >= 3 * thicknessMm;
   const angle = clamp(angleDeg, 0, 89);
   const normalized = overmatch ? angle * 0.3 : Math.max(0, angle - m.normalizationDeg);
@@ -227,6 +228,22 @@ export function evaluateArmorHit(m: Munition, impactVelocity: number, thicknessM
     const ricochetChance = smoothstep(m.ricochetAngleDeg - 5, m.ricochetAngleDeg + 5, angle);
     if (rand < ricochetChance) return { outcome: 'ricochet', effectiveThicknessMm: eff, penetrationMm: pen, residualMm: 0 };
   }
+  if (pen >= eff) return { outcome: 'penetrated', effectiveThicknessMm: eff, penetrationMm: pen, residualMm: pen - eff };
+  return { outcome: 'blocked', effectiveThicknessMm: eff, penetrationMm: pen, residualMm: 0 };
+}
+
+/**
+ * Shaped charge (bazooka rocket, Panzerfaust): the jet goes through the line-of-sight thickness of the plate
+ * (no normalisation, no overmatch: a hollow charge does not turn into the plate like an AP shot), whatever the
+ * striking velocity. At very oblique impacts the nose fuze may fail to fire or the head skids off (the bazooka's
+ * known weakness past about 60-70 degrees): `ricochetAngleDeg` sets where that begins. Penetration figures: M6A1
+ * about 80-100 mm (90 used), Panzerfaust 30 about 200 mm (munitions in ballistics.ts).
+ */
+export function evaluateShapedCharge(m: Munition, pen: number, thicknessMm: number, angleDeg: number, rand: number): ArmorHitResult {
+  const angle = clamp(angleDeg, 0, 89);
+  const eff = thicknessMm / Math.max(Math.cos(angle * DEG), 0.12);
+  const dud = smoothstep(m.ricochetAngleDeg - 15, m.ricochetAngleDeg + 5, angle);
+  if (rand < dud) return { outcome: 'ricochet', effectiveThicknessMm: eff, penetrationMm: pen, residualMm: 0 };
   if (pen >= eff) return { outcome: 'penetrated', effectiveThicknessMm: eff, penetrationMm: pen, residualMm: pen - eff };
   return { outcome: 'blocked', effectiveThicknessMm: eff, penetrationMm: pen, residualMm: 0 };
 }
@@ -309,7 +326,9 @@ function checkDestroyed(d: TankDamage, cause: string): void {
 /** Applies the effect of a penetrating hit inside the given zone. */
 export function applyPenetration(t: TankSpec, d: TankDamage, zone: ArmorZone, m: Munition, residualMm: number, rng: Rng): void {
   const bullet = m.kind === 'apBullet' || m.kind === 'bullet';
-  const severity = bullet ? 0.35 : isExplosive(m) ? 1.5 : 0.6 + Math.min(0.8, residualMm / 25);
+  // a hollow-charge jet sprays molten metal and spall into the fighting compartment: heavy, but less than an HE
+  // filler bursting inside (more with the residual jet behind the plate)
+  const severity = bullet ? 0.35 : m.kind === 'heat' ? 1.0 + Math.min(0.5, residualMm / 60) : isExplosive(m) ? 1.5 : 0.6 + Math.min(0.8, residualMm / 25);
   for (const mod of ZONE_MODULES[zone]) {
     if (rng.next() > (bullet ? 0.45 : 0.75)) continue;
     const amount = severity * (0.5 + 0.5 * rng.next());

@@ -453,7 +453,7 @@ export class SoldierAI {
     const w = s.weapon;
     const eye = s.eye();
     const dist = p.distanceTo(eye);
-    if (moving || dist > 420 || dist < 15 || s.busy > 0 || w.ammo <= 0 && w.reserve <= 0) return false;
+    if (moving || dist > 420 || dist < 15 || s.busy > 0 || w.ammo <= 0 && w.reserve <= 0 || w.spec.category === 'launcher') return false;
     const aim = p.clone().add(new Vector3(Math.sin(ctx.time * 1.7 + s.id) * 2.5, 0.4, Math.cos(ctx.time * 1.3 + s.id) * 2.5));
     // Suppressive fire goes at the ground where the enemy is, at body height: a stale point taken off a
     // vehicle roof or a man on a bridge deck never lifts the burst into the sky.
@@ -966,7 +966,13 @@ export class SoldierAI {
       const w = s.weapon;
       const canHurt = this.target.kind === 'soldier' || this.target.kind === 'vehicle' || w.munition.penetrationMm > 12;
       const clear = this.lineOfFireClear(ctx, eye, this.target.center, dist);
-      if (this.reaction <= 0 && err < 3 * DEG && canHurt && clear && this.shotWait <= 0 && s.busy <= 0) {
+      // Launchers: the sight set for his estimate of the range; rockets kept for vehicles and for men within the
+      // weapon's reach but not on top of him (the bazooka against a machine-gun nest, never at 5 m).
+      const launcher = w.spec.category === 'launcher';
+      if (launcher) w.setSightRange(dist * (0.9 + aiRand() * 0.2));
+      const reach = launcher ? (w.spec.disposable ? 45 : 160) : Infinity;
+      const launcherOk = !launcher || (dist <= reach && (this.target.kind !== 'soldier' || (dist > 15 && dist < reach * 0.7)));
+      if (this.reaction <= 0 && err < 3 * DEG && canHurt && clear && launcherOk && this.shotWait <= 0 && s.busy <= 0) {
         if (w.spec.mode === 'auto') {
           if (this.burst <= 0) {
             this.burst = 4 + Math.floor(aiRand() * 8);

@@ -31,7 +31,9 @@ interface Live {
 // ---------------------------------------------------------------------------------------------
 // Bundle models (tools/blender/weapons.py): loaded once, cloned per throw.
 // ---------------------------------------------------------------------------------------------
-const BUNDLE_IDS = ['geballte_ladung', 'wiazka_wz33'];
+const BUNDLE_IDS = ['geballte_ladung', 'wiazka_wz33', 'mk2'];
+/** Distance from the model origin (base, item along +X) to its centre. The Mk 2 is a hand grenade (weapons44.py). */
+const CENTRE_X: Record<string, number> = { geballte_ladung: 0.038, wiazka_wz33: 0.045, mk2: 0.055 };
 const bundleScenes = new Map<string, Object3D>();
 let bundleLoading: Promise<void> | null = null;
 
@@ -42,7 +44,7 @@ export function loadBundleModels(): Promise<void> {
     const root = new Group();
     for (const c of [...g.scene.children]) if ((c as Mesh).isMesh) root.add(c);
     // Model origin is at the base of the heads, stick along +X; centre it on the heads.
-    for (const c of root.children) c.position.x -= id === 'geballte_ladung' ? 0.038 : 0.045;
+    for (const c of root.children) c.position.x -= CENTRE_X[id] ?? 0.045;
     root.traverse((o) => {
       if ((o as Mesh).isMesh) o.castShadow = true;
     });
@@ -56,6 +58,15 @@ const restLift = (spec: GrenadeSpec): number => (spec.id === 'geballte_ladung' ?
 
 /** True once the bundle's Blender model has loaded (before that, bundleMesh gives a simple stand-in). */
 export const bundleModelReady = (id: string): boolean => bundleScenes.has(id);
+
+/** A hand grenade's Blender model (the Mk 2), centred, along +X; null until loaded or if it has none. */
+export function grenadeModel(id: string): Group | null {
+  const src = bundleScenes.get(id);
+  if (!src) return null;
+  const g = new Group();
+  g.add(src.clone());
+  return g;
+}
 
 /** A bundle model: the Blender model when loaded, otherwise a simple stand-in. Origin at the heads, stick along +X. */
 export function bundleMesh(spec: AntiTankGrenadeSpec): Group {
@@ -119,6 +130,8 @@ export class GrenadeSystem {
     let mesh = new Group();
     if (isAntiTankGrenade(spec)) {
       mesh = bundleMesh(spec);
+    } else if (grenadeModel(spec.id)) {
+      mesh = grenadeModel(spec.id)!;
     } else if (spec.id === 'stg24') {
       const head = new Mesh(new CylinderGeometry(0.035, 0.035, 0.08, 10), mat(0x4c5246));
       head.position.y = 0.17;

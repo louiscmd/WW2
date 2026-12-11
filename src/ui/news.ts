@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-11-omaha-weapons', date: '2026-12-11', title: 'Garand, Thompson, MG 42',
+    text: 'The weapons of D-Day: the Americans carry the M1 Garand (listen for the ping of the empty clip), the Thompson, the BAR with its slow and fast rates, the M1911, the scoped M1903A4, Mk 2 grenades and the bazooka. The Germans of 1944 answer with the MG 42, the MP 40, the Gewehr 43, the P 38 and the Panzerfaust; a rare StG 44 waits in their crates. N changes the BAR\'s rate and the bazooka\'s sight range.',
+    art: { word: 'GARAND', tone: 'olive' }, action: { open: 'infantry' },
+  },
+  {
     id: '2026-12-11-us-de-1944-soldiers', date: '2026-12-11', title: 'GIs and the 1944 Wehrmacht',
     text: 'New soldiers for the first step to D-Day: American assault infantry of Omaha Beach in M1 helmets, life belts and leggings with the 29th Division patch, facing German soldiers of 1944 in M43 uniforms and M42 helmets.',
     art: { word: 'D-DAY', tone: 'steel' }, action: { open: 'infantry' },

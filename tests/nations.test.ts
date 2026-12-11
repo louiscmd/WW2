@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Faction, findMunition } from '../src/sim/ballistics';
 import { activeNations, DEFAULT_NATIONS, kit1939, nationOf, nativeKit, profileOf, scenarioNations, setActiveNations, sideArmy, sideLabel, sideName, soldierVariant } from '../src/sim/nations';
-import { crateOptions, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, rankName, US_PLANNED } from '../src/sim/infantry';
+import { crateOptions, findLoadout, findWeapon, INFANTRY_CLASSES, InfantryClass, rankName } from '../src/sim/infantry';
 import { CATALOG } from '../src/sim/countries';
 import { deployTanks } from '../src/game/tankDeploy';
 import { spawnVehicles } from '../src/sim/vehicles';
@@ -90,23 +90,33 @@ describe('US vs Germany test battle', () => {
     expect(headgearFor(DE)[0].kind).toBe('helmetDE');
   });
 
-  it('gives every US class a working placeholder loadout and crate', () => {
+  it('gives every US class its 1944 weapons and crate', () => {
     setActiveNations(sc.nations);
+    const want: Record<InfantryClass, string> = {
+      [InfantryClass.Rifleman]: 'm1garand', [InfantryClass.Medic]: 'm1911', [InfantryClass.MachineGunner]: 'bar', [InfantryClass.Sniper]: 'm1903a4',
+      [InfantryClass.Engineer]: 'm1garand', [InfantryClass.AntiTank]: 'bazooka', [InfantryClass.SquadLeader]: 'thompson',
+    };
     for (const cls of INFANTRY_CLASSES) {
       const l = findLoadout(PL, cls);
       expect(l.side).toBe(PL);
-      expect(l.primary).toBe(US_PLANNED[cls].fallback);
-      expect(() => findWeapon(l.primary)).not.toThrow();
-      if (l.secondary) expect(() => findWeapon(l.secondary!)).not.toThrow();
-      // the planned weapon is a real catalogue entry of the United States
-      expect(CATALOG.find((w) => w.id === US_PLANNED[cls].planned)?.country).toBe('US');
+      expect(l.primary).toBe(want[cls]);
+      expect(findWeapon(l.primary).nation).toBe('US');
+      if (l.secondary) expect(findWeapon(l.secondary).nation).toBe('US');
+      // every US weapon is a catalogue entry of the United States that exists in game
+      expect(CATALOG.find((w) => w.id === l.primary)).toMatchObject({ country: 'US', inGame: true });
       const c = crateOptions(PL, cls);
-      for (const w of [...c.primary, ...c.secondary]) expect(() => findWeapon(w)).not.toThrow();
+      for (const w of [...c.primary, ...c.secondary]) expect(findWeapon(w).nation).toBe('US');
       for (const a of c.ammo) expect(() => findMunition(a)).not.toThrow();
       expect(c.primary).toContain(l.primary);
+      expect(c.grenades).toEqual(['mk2']);
     }
-    // the German team keeps its own kit
+    // the German team in Normandy carries its 1944 kit
     expect(findLoadout(DE, InfantryClass.Rifleman).primary).toBe('kar98k');
+    expect(findLoadout(DE, InfantryClass.MachineGunner).primary).toBe('mg42');
+    expect(findLoadout(DE, InfantryClass.SquadLeader).primary).toBe('mp40');
+    expect(findLoadout(DE, InfantryClass.AntiTank).primary).toBe('panzerfaust');
+    expect(findLoadout(DE, InfantryClass.Medic).primary).toBe('p38');
+    expect(crateOptions(DE, InfantryClass.Sniper).primary).toEqual(['kar98k_zf', 'g43_zf4']);
     expect(findLoadout(PL, InfantryClass.MachineGunner).notes).toMatch(/BAR/);
   });
 });

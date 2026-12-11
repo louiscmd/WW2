@@ -3,10 +3,10 @@
 import { clamp01 } from '../core/math';
 import { Faction } from './ballistics';
 import type { CountryId } from './countries';
-import { DEFAULT_NATIONS, nationOf, nationRank } from './nations';
+import { DEFAULT_NATIONS, nationOf, nationRank, soldierVariant } from './nations';
 
 export type FireMode = 'bolt' | 'single' | 'semi' | 'auto';
-export type WeaponCategory = 'rifle' | 'pistol' | 'smg' | 'lmg' | 'mg' | 'sniper' | 'atRifle' | 'aircraftGun' | 'tankGun';
+export type WeaponCategory = 'rifle' | 'pistol' | 'smg' | 'lmg' | 'mg' | 'sniper' | 'atRifle' | 'launcher' | 'aircraftGun' | 'tankGun';
 
 export interface WeaponSpec {
   id: string;
@@ -31,10 +31,39 @@ export interface WeaponSpec {
   tracerEvery: number;
   /** Optional sight magnification (scoped rifles). */
   scoped?: boolean;
+  /** Nation that made and issued it (default: the team's 1939 nation, Poland or Germany). */
+  nation?: CountryId;
+  /** Short name for the HUD slots ('M1 Garand', 'MG 42'). */
+  short?: string;
+  /**
+   * Selectable cyclic rates (rounds a minute), switched with the fire-mode key: the BAR M1918A2's rate reducer
+   * (slow and fast). `rpm` is the rate it is carried on.
+   */
+  rates?: number[];
+  /**
+   * En-bloc clip (M1 Garand): loaded as a whole clip, thrown out with its "ping" after the last round; a part
+   * used clip is ejected (the rounds go back in the pouch) before a full one goes in.
+   */
+  enBloc?: boolean;
+  /**
+   * Range marks of the sight (metres), first = the one it is carried on; the fire-mode key steps through them and
+   * the bore is elevated for the mark set (launchers: bazooka studs, the Panzerfaust's 30 m aperture).
+   */
+  sightRanges?: number[];
+  /** Vertical field of view (degrees) through a telescope (default 15). */
+  scopeFov?: number;
+  /** Telescope reticle: a crosshair (US M73B1) or the German post with side bars (default). */
+  reticle?: 'cross' | 'post';
+  /** Rocket or recoilless launcher: depth (m) of the danger zone of the blast behind the shooter. */
+  backblastM?: number;
+  /** Single-shot disposable launcher (Panzerfaust): each spare round is a whole new launcher. */
+  disposable?: boolean;
 }
 
 const PL = Faction.Poland;
 const DE = Faction.Germany;
+/** The US Army of 1944 plays on the Allied team (Faction.Poland in the code). */
+const US = PL;
 
 const W = (
   id: string, name: string, side: Faction, category: WeaponCategory, mode: FireMode, munition: string,
@@ -76,7 +105,54 @@ export const WEAPONS: readonly WeaponSpec[] = [
   W('mg17', 'MG 17', DE, 'aircraftGun', 'auto', '792_smk', 785, 1200, 500, 0, 0, 0, 0, 0.25, 0.25, 50, 10.2, 1.21, 3),
   W('mg15', 'MG 15 (flexible)', DE, 'aircraftGun', 'auto', '792_smk', 785, 1000, 75, 375, 3.0, 0, 0, 0.6, 0.6, 50, 8.1, 1.08, 3),
   W('mg_ff', 'MG FF 20 mm', DE, 'aircraftGun', 'auto', '20_mgff_he', 600, 520, 60, 0, 0, 0, 0, 0.35, 0.35, 50, 26.3, 1.37, 1),
+  ...WEAPONS_1944(),
 ];
+
+/**
+ * June 1944 (Omaha Beach): the US Army's weapons and the German Army's of 1944. Figures from the field manuals of
+ * the time (FM 23-5, 23-7, 23-15, 23-35; TM 9-294; German D-manuals) and standard references.
+ */
+function WEAPONS_1944(): WeaponSpec[] {
+  const us = (w: WeaponSpec, extra: Partial<WeaponSpec>): WeaponSpec => ({ ...w, nation: 'US', ...extra });
+  const de = (w: WeaponSpec, extra: Partial<WeaponSpec>): WeaponSpec => ({ ...w, nation: 'DE', ...extra });
+  return [
+    // M1 Garand: .30-06, 8-round en-bloc clip, semi-automatic, 4.31 kg, 1.107 m, 853 m/s. The rifleman's belt held
+    // ten clips and most men landed with one or two cloth bandoleers more (reserve: 11 clips). Reloading a clip is
+    // quick (about 2 s); rpm is the fastest the trigger can be worked (aimed fire was some 40-50 a minute).
+    us(W('m1garand', 'M1 Garand', US, 'rifle', 'semi', '3006_m2', 853, 300, 8, 88, 2.3, 3.0, 0.8, 2.2, 0.05, 55, 4.31, 1.107, 0), { short: 'M1 Garand', enBloc: true }),
+    // M1903A4: the M1903A3 with the Weaver M73B1 (2.5x, crosshair); 5 rounds loaded singly with the scope over the
+    // action (slow reload). Vertical field through a 2.5x scope about 26 degrees (the M73B1's true field is ~9.6 deg).
+    us(W('m1903a4', 'M1903A4 Springfield', US, 'sniper', 'bolt', '3006_m2', 853, 40, 5, 40, 6.0, 3.4, 0.8, 2.6, 0.03, 15, 4.4, 1.097, 0, true), { short: 'M1903A4', scopeFov: 26, reticle: 'cross' }),
+    // Thompson M1A1: .45 ACP, 20- or 30-round box (the 30 here), about 700 rpm, 285 m/s from the 10.5 in barrel,
+    // 4.8 kg empty, 813 mm. Five 30-round magazines in the pouch.
+    us(W('thompson', 'Thompson M1A1', US, 'smg', 'auto', '45acp', 285, 700, 30, 150, 3.0, 1.0, 0.55, 2.0, 0.5, 60, 4.8, 0.813, 0), { short: 'Thompson' }),
+    // BAR M1918A2: .30-06, 20-round box, two rates (slow ~300-450, fast ~500-650; 300 and 600 here), 8.8 kg,
+    // 1.214 m, bipod. Twelve magazines in the BAR belt (one in the rifle).
+    us(W('bar', 'M1918A2 BAR', US, 'lmg', 'auto', '3006_m2', 853, 300, 20, 220, 3.2, 1.6, 0.7, 3.2, 0.26, 55, 8.8, 1.214, 0), { short: 'BAR', rates: [300, 600] }),
+    // M1911A1: .45 ACP, 7-round magazine, 253 m/s, 1.1 kg, 216 mm; two spare magazines.
+    us(W('m1911', 'M1911A1', US, 'pistol', 'semi', '45acp', 253, 240, 7, 14, 2.2, 3.2, 1.1, 1.7, 0.32, 65, 1.1, 0.216, 0), { short: 'M1911A1' }),
+    // M1A1 bazooka: the M6A1 rocket at 83 m/s, effective ~100 m against tanks (to 300 yd against area targets).
+    // A two-man team (the loader carried the rockets and wired them in); the player loads it alone, slowly. Front
+    // sight studs for 100, 200 and 300 yards (91, 183, 274 m). Danger zone behind the tube: some 25 yd (estimated).
+    us(W('bazooka', 'M1A1 Bazooka', US, 'launcher', 'single', 'm6a1', 83, 10, 1, 5, 7.5, 1.2, 0.5, 3.0, 0.22, 55, 5.9, 1.38, 0), { short: 'Bazooka', sightRanges: [91, 183, 274], backblastM: 8 }),
+    // MP 40: 9 mm, 32 rounds, about 500 rpm, 4.0 kg, 833 mm with the stock out.
+    de(W('mp40', 'MP 40', DE, 'smg', 'auto', '9x19', 400, 500, 32, 160, 2.8, 0.9, 0.5, 2.0, 0.55, 60, 4.0, 0.833, 0), { short: 'MP 40' }),
+    // MG 42: 7.92 mm, 50-round belt drums (and 250-round belt boxes carried by the No. 2), about 1,200 rpm,
+    // 11.6 kg with the bipod, 1.22 m. The light machine gun of the 1944 rifle squad.
+    de(W('mg42', 'MG 42', DE, 'mg', 'auto', '792_ss', 755, 1200, 50, 250, 5.0, 1.0, 0.7, 4.5, 0.32, 55, 11.6, 1.22, 5), { short: 'MG 42' }),
+    // Walther P 38: 9 mm, 8 rounds, 0.8 kg; one spare magazine in the holster.
+    de(W('p38', 'Walther P 38', DE, 'pistol', 'semi', '9x19', 350, 240, 8, 8, 2.2, 2.3, 0.9, 1.6, 0.3, 65, 0.8, 0.216, 0), { short: 'P 38' }),
+    // Gewehr 43: 7.92 mm, 10-round magazine (topped up with chargers), semi-automatic, 745 m/s, 4.4 kg, 1.13 m.
+    de(W('g43', 'Gewehr 43', DE, 'rifle', 'semi', '792_ss', 745, 240, 10, 60, 3.0, 3.2, 0.8, 2.3, 0.055, 55, 4.4, 1.13, 0), { short: 'G 43' }),
+    // Gewehr 43 with the Zielfernrohr 4 (4x): field about 17 degrees vertical in game terms.
+    de(W('g43_zf4', 'Gewehr 43 (ZF 4)', DE, 'sniper', 'semi', '792_ss', 745, 200, 10, 50, 3.4, 3.4, 0.8, 2.6, 0.035, 15, 4.9, 1.13, 0, true), { short: 'G 43 ZF 4', scopeFov: 17, reticle: 'post' }),
+    // StG 44: 7.92 x 33 mm Kurz, 30 rounds, about 550 rpm, 4.6 kg, 940 mm. Few were in Normandy (crates only, rare).
+    de(W('stg44', 'StG 44', DE, 'smg', 'auto', '792_kurz', 685, 550, 30, 120, 3.0, 1.3, 0.6, 2.2, 0.15, 58, 4.6, 0.94, 0), { short: 'StG 44' }),
+    // Panzerfaust 30: 30 m/s, effective 30 m, single shot, thrown away after firing; a soldier carried two. The
+    // blast reaches some 10 m behind the tube ("Achtung! Feuerstrahl!"), lethal within about 3 m.
+    de(W('panzerfaust', 'Panzerfaust 30', DE, 'launcher', 'single', 'pzf30', 30, 10, 1, 1, 3.5, 1.0, 0.4, 3.0, 0.35, 55, 5.1, 1.045, 0), { short: 'Panzerfaust', sightRanges: [30], backblastM: 10, disposable: true }),
+  ];
+}
 
 export function findWeapon(id: string): WeaponSpec {
   const w = WEAPONS.find((x) => x.id === id);
@@ -84,7 +160,7 @@ export function findWeapon(id: string): WeaponSpec {
   return w;
 }
 
-export const fireInterval = (w: WeaponSpec): number => 60 / w.rpm;
+export const fireInterval = (w: WeaponSpec, rpm = w.rpm): number => 60 / rpm;
 
 // ---------------------------------------------------------------------------------------------
 // Classes and loadouts
@@ -156,48 +232,57 @@ export const LOADOUTS: readonly Loadout[] = [
 ];
 
 /**
- * United States, PLACEHOLDER kit. TODO part 3: the real US weapons (models and stats). Until they exist each class
- * carries the closest existing weapon: `planned` is the catalogue weapon (sim/countries.ts) it stands in for.
+ * United States, June 1944 (29th and 1st Infantry Divisions on Omaha Beach). The rifle squad carried M1 rifles and
+ * one BAR; the squad leader often a Thompson (officially an M1); the 2.36 in rocket launcher came from the company
+ * weapons; aidmen went unarmed under the Geneva Convention, some carried a pistol anyway.
  */
-export const US_PLANNED: Record<InfantryClass, { planned: string; plannedName: string; fallback: string }> = {
-  [InfantryClass.Rifleman]: { planned: 'm1garand', plannedName: 'M1 Garand', fallback: 'kb_wz98a' },
-  [InfantryClass.Medic]: { planned: 'm1911', plannedName: 'M1911A1', fallback: 'vis_wz35' },
-  [InfantryClass.MachineGunner]: { planned: 'bar', plannedName: 'M1918A2 BAR', fallback: 'rkm_wz28' },
-  [InfantryClass.Sniper]: { planned: 'm1903', plannedName: 'M1903A4 Springfield', fallback: 'kbk_wz29_scoped' },
-  [InfantryClass.Engineer]: { planned: 'm1garand', plannedName: 'M1 Garand', fallback: 'kb_wz98a' },
-  [InfantryClass.AntiTank]: { planned: 'bazooka', plannedName: 'M1 Bazooka', fallback: 'kb_ppanc_wz35' },
-  [InfantryClass.SquadLeader]: { planned: 'thompson', plannedName: 'Thompson M1A1', fallback: 'mp38' },
-};
-/** TODO part 3: Browning M1919A4 (crewed MG), M1911A1 sidearm (stand-in Vis wz. 35), Mk 2 grenade (stand-in wz. 33). */
-export const US_PLANNED_EXTRA = { mg: 'm1919', pistol: 'm1911', grenade: 'mk2' } as const;
-
-const US = PL; // placeholder side; findLoadout gives each entry the team that uses it
 const US_LOADOUTS: readonly Loadout[] = [
-  L(US, InfantryClass.Rifleman, US_PLANNED[InfantryClass.Rifleman].fallback, undefined, 2, 0, 0, 1.0, 'Rifleman. M1 Garand coming (stand-in rifle for now).'),
-  L(US, InfantryClass.Medic, US_PLANNED[InfantryClass.Medic].fallback, undefined, 4, 12, 0, 1.0, 'Aidman: treats wounded comrades (H). M1911 coming (stand-in pistol).'),
-  L(US, InfantryClass.MachineGunner, US_PLANNED[InfantryClass.MachineGunner].fallback, 'vis_wz35', 2, 0, 0, 0.88, 'BAR man, the squad\'s base of fire (the Polish wz. 28 is a BAR).'),
-  L(US, InfantryClass.Sniper, US_PLANNED[InfantryClass.Sniper].fallback, 'vis_wz35', 2, 0, 0, 1.0, 'Sniper. M1903A4 coming (stand-in scoped rifle).'),
-  L(US, InfantryClass.Engineer, US_PLANNED[InfantryClass.Engineer].fallback, undefined, 2, 0, 6, 1.0, 'Combat engineer: repairs vehicles (H near a vehicle).'),
-  L(US, InfantryClass.AntiTank, US_PLANNED[InfantryClass.AntiTank].fallback, 'vis_wz35', 2, 0, 0, 0.85, 'Bazooka team. M1 Bazooka coming (stand-in AT rifle).'),
-  L(US, InfantryClass.SquadLeader, US_PLANNED[InfantryClass.SquadLeader].fallback, 'vis_wz35', 2, 0, 0, 1.0, 'Squad leader. Thompson coming (stand-in SMG); AI squad follows you.'),
+  L(US, InfantryClass.Rifleman, 'm1garand', undefined, 2, 0, 0, 1.0, 'Rifleman with the M1 Garand: eight rounds semi-automatic, the clip pings out empty.'),
+  L(US, InfantryClass.Medic, 'm1911', undefined, 4, 12, 0, 1.0, 'Aidman: treats wounded comrades (H). Unarmed by the rules; a pistol in the bag.'),
+  L(US, InfantryClass.MachineGunner, 'bar', undefined, 2, 0, 0, 0.88, 'BAR man, the squad\'s base of fire. Two rates of fire: change with the fire-mode key.'),
+  L(US, InfantryClass.Sniper, 'm1903a4', 'm1911', 2, 0, 0, 1.0, 'Sniper with the M1903A4 and its 2.5x Weaver scope.'),
+  L(US, InfantryClass.Engineer, 'm1garand', undefined, 2, 0, 6, 1.0, 'Combat engineer: repairs vehicles (H near a vehicle).'),
+  L(US, InfantryClass.AntiTank, 'bazooka', 'm1911', 2, 0, 0, 0.88, 'Bazooka gunner, loading alone: slow to reload. Keep the area behind the tube clear.'),
+  L(US, InfantryClass.SquadLeader, 'thompson', 'm1911', 2, 0, 0, 1.0, 'Squad leader with the Thompson M1A1; AI squad follows you.'),
 ];
 
+/** German infantry of 1944 (Normandy): MG 42, MP 40, Panzerfaust and P 38; the Kar 98k stays the rifle. */
+const DE44_LOADOUTS: readonly Loadout[] = [
+  L(DE, InfantryClass.Rifleman, 'kar98k', undefined, 2, 0, 0, 1.0, 'Schuetze with the Karabiner 98k.'),
+  L(DE, InfantryClass.Medic, 'p38', undefined, 4, 12, 0, 1.0, 'Sanitaeter: treats wounded comrades (H).'),
+  L(DE, InfantryClass.MachineGunner, 'mg42', 'p38', 2, 0, 0, 0.85, 'MG 42 gunner, the squad\'s base of fire (some 1,200 rounds a minute).'),
+  L(DE, InfantryClass.Sniper, 'kar98k_zf', 'p38', 2, 0, 0, 1.0, 'Scharfschuetze; the Gewehr 43 with the ZF 4 is in the crates.'),
+  L(DE, InfantryClass.Engineer, 'kar98k', undefined, 2, 0, 6, 1.0, 'Pionier: repairs vehicles (H near a vehicle).'),
+  L(DE, InfantryClass.AntiTank, 'panzerfaust', 'p38', 2, 0, 0, 0.9, 'Two Panzerfaust 30: one shot each, 30 m. Nobody behind you when you fire.'),
+  L(DE, InfantryClass.SquadLeader, 'mp40', 'p38', 2, 0, 0, 1.0, 'Gruppenfuehrer with the MP 40; AI squad follows you.'),
+];
+
+/** Kit of a team: a nation's, and Germany's of 1939 or of 1944 (against anyone but Poland, as its uniforms). */
+export type KitId = 'PL' | 'DE' | 'DE44' | 'US';
+
 /** Infantry kit by nation. A nation without its own kit uses its team's 1939 kit (Poland or Germany). */
-const KITS: Partial<Record<CountryId, readonly Loadout[]>> = {
+const KITS: Record<KitId, readonly Loadout[]> = {
   PL: LOADOUTS.filter((l) => l.side === PL),
   DE: LOADOUTS.filter((l) => l.side === DE),
+  DE44: DE44_LOADOUTS,
   US: US_LOADOUTS,
 };
 
 /** Nation whose kit a team carries in the active battle. */
 export const kitNation = (side: Faction): CountryId => {
   const n = nationOf(side);
-  return KITS[n] ? n : DEFAULT_NATIONS[side] ?? 'PL';
+  return n in KITS ? n : DEFAULT_NATIONS[side] ?? 'PL';
+};
+
+/** Kit a team carries in the active battle: Germany's 1944 kit goes with its 1944 soldiers (soldierVariant). */
+export const kitOf = (side: Faction): KitId => {
+  const n = kitNation(side) as KitId;
+  return n === 'DE' && soldierVariant(side) === 'de44' ? 'DE44' : n;
 };
 
 const sided = new Map<Loadout, Loadout>();
 export function findLoadout(side: Faction, cls: InfantryClass): Loadout {
-  const l = KITS[kitNation(side)]?.find((x) => x.cls === cls);
+  const l = KITS[kitOf(side)]?.find((x) => x.cls === cls);
   if (!l) throw new Error(`No loadout for ${side}/${cls}`);
   if (l.side === side) return l;
   // the same kit on the other team (e.g. a placeholder table): one copy per entry, with the team that uses it
@@ -322,6 +407,8 @@ export const GRENADES: readonly GrenadeSpec[] = [
   { id: 'wz33', name: 'Granat obronny wz. 33', side: PL, fuse: 3.5, explosiveKg: 0.06, fragmentation: true, massKg: 0.6, throwSpeed: 16, note: 'Defensive fragmentation grenade: throw from cover.' },
   { id: 'wz24', name: 'Granat zaczepny wz. 24', side: PL, fuse: 3.5, explosiveKg: 0.1, fragmentation: false, massKg: 0.45, throwSpeed: 17, note: 'Offensive blast grenade for clearing positions.' },
   { id: 'stg24', name: 'Stielhandgranate 24', side: DE, fuse: 4.5, explosiveKg: 0.17, fragmentation: false, massKg: 0.6, throwSpeed: 20, note: 'Stick grenade: long throw, blast effect.' },
+  // Mk 2 "pineapple": 595 g, about 57 g of flaked TNT (EC powder in the early ones), M204 or M10A3 fuze of 4-5 s.
+  { id: 'mk2', name: 'Mk 2 fragmentation grenade', side: US, fuse: 4.5, explosiveKg: 0.057, fragmentation: true, massKg: 0.595, throwSpeed: 16.5, note: 'Cast-iron "pineapple" defensive grenade: throw from cover, splinters fly far.' },
 ];
 
 export const findGrenade = (id: string): GrenadeSpec => {
@@ -352,7 +439,7 @@ interface Armoury {
   rifles: string[];
   lmg: string;
   lmgAmmo: string[];
-  sniper: string;
+  sniper: string[];
   at: string;
   atAmmo: string;
   leader: string[];
@@ -361,32 +448,37 @@ interface Armoury {
   ball: string;
 }
 
-const ARMOURY: Partial<Record<CountryId, Armoury>> = {
+const ARMOURY: Record<KitId, Armoury> = {
   PL: {
-    pistol: 'vis_wz35', rifles: ['kbk_wz29', 'kb_wz98a'], lmg: 'rkm_wz28', lmgAmmo: ['792_s_pl'], sniper: 'kbk_wz29_scoped',
+    pistol: 'vis_wz35', rifles: ['kbk_wz29', 'kb_wz98a'], lmg: 'rkm_wz28', lmgAmmo: ['792_s_pl'], sniper: ['kbk_wz29_scoped'],
     at: 'kb_ppanc_wz35', atAmmo: '792_ds', leader: ['mors_wz39', 'kbk_wz29', 'kb_wz98a'], leaderAmmo: ['9x19', '792_s_pl'], nades: ['wz33', 'wz24'], ball: '792_s_pl',
   },
   DE: {
-    pistol: 'p08', rifles: ['kar98k', 'gew98'], lmg: 'mg34', lmgAmmo: ['792_ss', '792_smk'], sniper: 'kar98k_zf',
+    pistol: 'p08', rifles: ['kar98k', 'gew98'], lmg: 'mg34', lmgAmmo: ['792_ss', '792_smk'], sniper: ['kar98k_zf'],
     at: 'pzb38', atAmmo: '792_p318', leader: ['mp38', 'kar98k'], leaderAmmo: ['9x19', '792_ss'], nades: ['stg24'], ball: '792_ss',
   },
-  // PLACEHOLDER, TODO part 3: M1 Garand, M1 Carbine, Thompson, BAR, M1919, M1903A4, bazooka, M1911, Mk 2 grenades.
+  // Germany 1944 (Normandy). The StG 44 is not issued here: a rare crate item (few reached Normandy).
+  DE44: {
+    pistol: 'p38', rifles: ['kar98k', 'g43'], lmg: 'mg42', lmgAmmo: ['792_ss', '792_smk'], sniper: ['kar98k_zf', 'g43_zf4'],
+    at: 'panzerfaust', atAmmo: 'pzf30', leader: ['mp40', 'kar98k', 'g43'], leaderAmmo: ['9x19', '792_ss'], nades: ['stg24'], ball: '792_ss',
+  },
+  // US Army 1944. Still to come: the M1 Carbine, the M1919A4 (crewed) and the M3 "Grease Gun".
   US: {
-    pistol: 'vis_wz35', rifles: ['kb_wz98a', 'kbk_wz29'], lmg: 'rkm_wz28', lmgAmmo: ['792_s_pl'], sniper: 'kbk_wz29_scoped',
-    at: 'kb_ppanc_wz35', atAmmo: '792_ds', leader: ['mp38', 'kb_wz98a'], leaderAmmo: ['9x19', '792_s_pl'], nades: ['wz33'], ball: '792_s_pl',
+    pistol: 'm1911', rifles: ['m1garand'], lmg: 'bar', lmgAmmo: ['3006_m2', '3006_ap'], sniper: ['m1903a4'],
+    at: 'bazooka', atAmmo: 'm6a1', leader: ['thompson', 'm1garand'], leaderAmmo: ['45acp', '3006_m2'], nades: ['mk2'], ball: '3006_m2',
   },
 };
 
 export function crateOptions(side: Faction, cls: InfantryClass): CrateOptions {
-  const a = ARMOURY[kitNation(side)] ?? ARMOURY[side === DE ? 'DE' : 'PL']!;
+  const a = ARMOURY[kitOf(side)];
   const base: CrateOptions = { primary: a.rifles, secondary: [], grenades: a.nades, maxGrenades: 2, ammo: [a.ball], bandages: 3, medKits: 0, repairKits: 0, binoculars: false };
   switch (cls) {
     case InfantryClass.Medic:
-      return { ...base, primary: [a.pistol], secondary: [], maxGrenades: 0, ammo: ['9x19'], bandages: 6, medKits: 12 };
+      return { ...base, primary: [a.pistol], secondary: [], maxGrenades: 0, ammo: [findWeapon(a.pistol).munition], bandages: 6, medKits: 12 };
     case InfantryClass.MachineGunner:
       return { ...base, primary: [a.lmg], secondary: [a.pistol], maxGrenades: 1, ammo: a.lmgAmmo };
     case InfantryClass.Sniper:
-      return { ...base, primary: [a.sniper], secondary: [a.pistol], maxGrenades: 1 };
+      return { ...base, primary: a.sniper, secondary: [a.pistol], maxGrenades: 1 };
     case InfantryClass.Engineer:
       return { ...base, maxGrenades: 3, repairKits: 6 };
     case InfantryClass.AntiTank:

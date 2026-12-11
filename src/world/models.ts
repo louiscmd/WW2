@@ -21,10 +21,24 @@ const WEAPON_FILES: Record<string, string> = {
   p08: 'p08',
   kb_ppanc_wz35: 'kb_ppanc_wz35',
   pzb38: 'pzb38',
+  // June 1944 (tools/blender/weapons44.py)
+  m1garand: 'm1garand',
+  m1903a4: 'm1903a4',
+  thompson: 'thompson',
+  bar: 'bar',
+  m1911: 'm1911',
+  bazooka: 'bazooka',
+  mp40: 'mp40',
+  mg42: 'mg42',
+  p38: 'p38',
+  g43: 'g43',
+  g43_zf4: 'g43_zf4',
+  stg44: 'stg44',
+  panzerfaust: 'panzerfaust',
 };
 
 /** Models with the physically based finishes of tools/blender/pbr.py (see limitSkyGlare). */
-const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38', 'mors_wz39']);
+const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38', 'mors_wz39', 'm1garand', 'm1903a4', 'thompson', 'bar', 'm1911', 'bazooka', 'mp40', 'mg42', 'p38', 'g43', 'g43_zf4', 'stg44', 'panzerfaust']);
 
 const IBL_LINE = 'radiance += iblRadiance;';
 
@@ -56,6 +70,11 @@ export interface WeaponModel {
   low: Group;
   /** Moving part (bolt or slide) inside `high`, if any. */
   bolt: Object3D | null;
+  /**
+   * Magazine, clip and cartridges inside `high` (the `magazine` and `rounds` nodes): hidden while the magazine is
+   * out during a reload, and once a single-shot launcher has fired (the Panzerfaust's warhead).
+   */
+  mags: Object3D[];
   /** Points in the model frame (metres). */
   points: Record<'grip' | 'support' | 'muzzle' | 'sight_rear' | 'sight_front' | 'ejection', Vector3>;
   length: number;
@@ -134,15 +153,17 @@ export function weaponModel(id: string): WeaponModel | null {
   const high = build(false);
   const low = build(true);
   let bolt: Object3D | null = null;
+  const mags: Object3D[] = [];
   high.traverse((o) => {
     if (o.name === 'bolt') bolt = o;
+    if (o.name === 'magazine' || o.name === 'rounds') mags.push(o);
   });
   const points = {
     grip: new Vector3(), support: toGame(pts.support ?? grip), muzzle: toGame(pts.muzzle ?? grip),
     sight_rear: toGame(pts.sight_rear ?? grip), sight_front: toGame(pts.sight_front ?? grip), ejection: toGame(pts.ejection ?? grip),
   };
   const length = Math.abs(points.muzzle.z) + 0.45;
-  const wm: WeaponModel = { high, low, bolt, points, length };
+  const wm: WeaponModel = { high, low, bolt, mags, points, length };
   cache.set(id, wm);
   return wm;
 }

@@ -351,6 +351,8 @@ export class Soldier implements Combatant {
   /** Grenade type and count carried. */
   grenadeId: string;
   grenades: number;
+  /** Name of the last explosive this soldier set off (grenade or launcher round), for the kill card. */
+  lastBlastWeapon = '';
   binoculars = false;
   /** Inventory slot in hand: 1 primary, 2 secondary, 3 grenade, 4 bandage, 5 medical/repair kit, 6 binoculars. */
   slot = 1;
@@ -530,6 +532,7 @@ export class Soldier implements Combatant {
     dir.y += 0.25;
     dir.normalize();
     const origin = this.eye().addScaledVector(dir, 0.5);
+    this.lastBlastWeapon = spec.name;
     ctx.throwGrenade(origin, dir.multiplyScalar(spec.throwSpeed * strength).add(this.vel), spec, this);
     if (this.grenades === 0 && this.slot === 3) this.selectSlot(1);
     return true;
@@ -558,6 +561,7 @@ export class Soldier implements Combatant {
     this.grenades--;
     this.grenadeCooldown = 1.2;
     this.yaw = Math.atan2(-dx, -dz);
+    this.lastBlastWeapon = spec.name;
     ctx.throwGrenade(eye.addScaledVector(vel.clone().normalize(), 0.5), vel, spec, this);
     return true;
   }
@@ -784,19 +788,54 @@ export class Soldier implements Combatant {
     const a = ctx.rng.next() * Math.PI * 2;
     dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r + w.zero).normalize();
     const origin = this.eye().addScaledVector(this.lookDir(), 0.4);
-    const tracer = w.spec.tracerEvery > 0 && w.ammo % w.spec.tracerEvery === 0;
+    const launcher = w.spec.category === 'launcher';
+    // a rocket or a Panzerfaust bomb is always seen in flight (its smoke trail and the glint of its body)
+    const tracer = launcher || (w.spec.tracerEvery > 0 && w.ammo % w.spec.tracerEvery === 0);
     ctx.fire({ origin, velocity: dir.multiplyScalar(w.spec.muzzleVelocity), munition: w.munition, source: this, tracer, ignore: this.mount ? [this, this.mount] : undefined });
     const muzzle = this.eye().addScaledVector(this.lookDir(), 1.0).add(right.multiplyScalar(0.12));
-    ctx.effects.muzzleFlash(muzzle, this.lookDir(), w.spec.category === 'pistol' ? 0.6 : 1, this.isPlayer);
-    audio.shot(SHOT_KIND[w.spec.category] ?? 'rifle', this.eye());
+    ctx.effects.muzzleFlash(muzzle, this.lookDir(), w.spec.category === 'pistol' ? 0.6 : launcher ? 1.6 : 1, this.isPlayer);
+    if (launcher) {
+      this.lastBlastWeapon = w.spec.name;
+      audio.rocketLaunch(this.eye(), w.spec.disposable === true);
+      this.backblast(ctx);
+    } else audio.shot(SHOT_KIND[w.spec.category] ?? 'rifle', this.eye());
     if (this.isPlayer && w.spec.mode === 'bolt' && w.ammo > 0) audio.boltCycle();
+    if (w.clipEjected) {
+      w.clipEjected = false;
+      audio.clipPing(this.eye());
+    }
     this.recoil += w.spec.recoilPitchDeg * DEG * (this.stance === 'prone' ? 0.6 : this.stance === 'crouch' ? 0.8 : 1) * (this.aiming ? 0.85 : 1);
     if (w.ammo === 0 && w.reserve > 0) window.setTimeout(() => w.startReload(), 250);
     return true;
   }
 
   reload(): void {
-    if (this.busy <= 0) this.weapon.startReload();
+    if (this.busy <= 0 && this.weapon.startReload() && this.weapon.clipEjected) {
+      this.weapon.clipEjected = false;
+      audio.clipPing(this.eye());
+    }
+  }
+
+  /**
+   * The blast out of the rear of a rocket launcher or Panzerfaust: a cloud of smoke and dust behind the shooter,
+   * and anyone standing in the danger zone behind the tube is hurt (burns, blast; lethal close behind a Panzerfaust).
+   */
+  private backblast(ctx: BattleContext): void {
+    const depth = this.weapon.spec.backblastM ?? 0;
+    if (depth <= 0) return;
+    const look = this.lookDir();
+    const rear = this.eye().addScaledVector(look, -0.9);
+    ctx.effects.dust(rear.clone().addScaledVector(look, -1.2), 0x9a9286, 1.4);
+    ctx.effects.dust(rear.clone().addScaledVector(look, -2.6), 0x8a7b60, 1.0);
+    const kg = this.weapon.spec.disposable ? 0.1 : 0.03;
+    for (const c of ctx.combatants()) {
+      if (c === this || !c.alive || c.kind !== 'soldier') continue;
+      const to = c.center.clone().sub(rear);
+      const d = to.length();
+      if (d > depth || d < 1e-3 || to.dot(look) / d > -0.6) continue;
+      if (ctx.ownsDamage && !ctx.ownsDamage(c)) continue;
+      c.onBlast(rear, kg, this, ctx);
+    }
   }
 
   switchWeapon(index: number): void {

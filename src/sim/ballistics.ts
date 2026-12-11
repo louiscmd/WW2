@@ -16,7 +16,11 @@ export const opponent = (f: Faction): Faction =>
 export const factionName = (f: Faction): string =>
   f === Faction.Poland ? 'Poland' : f === Faction.Germany ? 'Germany' : 'Neutral';
 
-export type MunitionKind = 'bullet' | 'apBullet' | 'cannonHE' | 'shellAP' | 'shellAPHE' | 'shellHE' | 'bomb';
+/**
+ * `heat`: a hollow (shaped) charge, the rocket of the bazooka or the Panzerfaust warhead. Its penetration does not
+ * depend on the striking velocity (the jet of the charge does the work) and it bursts on whatever it strikes.
+ */
+export type MunitionKind = 'bullet' | 'apBullet' | 'cannonHE' | 'shellAP' | 'shellAPHE' | 'shellHE' | 'bomb' | 'heat';
 
 export interface Munition {
   id: string;
@@ -52,6 +56,20 @@ export const MUNITIONS: readonly Munition[] = [
   M('9x19', '9x19 Parabellum', 'bullet', 0.0080, 9.0, 1.9, 360, 2, 45, 0, 78, 0),
   M('792_ds', '7.92x107 DS (AT rifle)', 'apBullet', 0.0128, 8.2, 0.95, 1275, 36, 140, 0, 65, 2),
   M('792_p318', '7.92x94 Patrone 318', 'apBullet', 0.0146, 8.2, 0.95, 1210, 32, 140, 0, 65, 2),
+  // 1944. Cartridge, Ball, Caliber .30, M2 (152 gr flat-base bullet, 2,805 ft/s from the M1 rifle's 24-inch barrel)
+  // and the black-tipped AP M2 (168 gr, tungsten-chrome steel core, 2,775 ft/s; about 12 mm of plate at 100 m).
+  M('3006_m2', '.30-06 Ball M2', 'bullet', 0.00985, 7.8, 1.12, 853, 8, 110, 0, 75, 0),
+  M('3006_ap', '.30-06 AP M2', 'apBullet', 0.0109, 7.8, 1.0, 845, 12, 100, 0, 72, 0),
+  // Cartridge, Ball, Caliber .45, M1911: 230 gr round-nose at about 830 ft/s (pistol) to 920 ft/s (Thompson).
+  M('45acp', '.45 ACP Ball M1911', 'bullet', 0.0149, 11.5, 2.2, 265, 2, 55, 0, 78, 0),
+  // 7.92 x 33 mm Kurz (Pistolenpatrone 43 m.E.): 8.1 g bullet at about 685 m/s, the StG 44 cartridge.
+  M('792_kurz', '7.92x33 Kurz', 'bullet', 0.0081, 7.9, 1.1, 685, 6, 95, 0, 75, 0),
+  // Rockets and recoilless charges (hollow charge, penetration independent of velocity). M6A1: 1.59 kg, 60 mm, about
+  // 0.23 kg of pentolite, 83 m/s (270 ft/s), 80-100 mm of plate. Panzerfaust 30: the 149 mm warhead with 0.8 kg of
+  // TNT/RDX, about 2.9 kg in flight, 30 m/s; about 200 mm of plate (the 140 mm often quoted is the smaller-headed
+  // Panzerfaust 30 klein / Faustpatrone). Drag factors are estimates.
+  M('m6a1', '2.36 in rocket M6A1 (HEAT)', 'heat', 1.59, 60, 2.6, 83, 90, 300, 0.23, 80, 0),
+  M('pzf30', 'Panzerfaust 30 hollow charge', 'heat', 2.9, 149, 1.5, 30, 200, 400, 0.8, 80, 0),
   // Aircraft cannon
   M('20_mgff_he', '20 mm MG FF HE', 'cannonHE', 0.092, 20, 1.6, 600, 6, 160, 0.0186, 70, 0),
   // Tank guns
@@ -83,7 +101,7 @@ export function findMunition(id: string): Munition {
 }
 
 export const isExplosive = (m: Munition): boolean => m.explosiveKg > 0;
-export const isArmorPiercing = (m: Munition): boolean => m.kind === 'shellAP' || m.kind === 'shellAPHE' || m.kind === 'apBullet';
+export const isArmorPiercing = (m: Munition): boolean => m.kind === 'shellAP' || m.kind === 'shellAPHE' || m.kind === 'apBullet' || m.kind === 'heat';
 
 const CD_MACH = [0.0, 0.7, 0.85, 0.95, 1.0, 1.05, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0];
 const CD_VAL = [0.12, 0.12, 0.128, 0.2, 0.38, 0.401, 0.385, 0.351, 0.298, 0.265, 0.24, 0.215];
@@ -152,9 +170,12 @@ export function simulateToRange(m: Munition, muzzleVelocity: number, elevationRa
   return p;
 }
 
-/** Elevation (radians) at which the trajectory crosses the line of sight at rangeM. */
-export function zeroElevation(m: Munition, muzzleVelocity: number, rangeM: number): number {
-  let lo = -0.05, hi = 0.2;
+/**
+ * Elevation (radians) at which the trajectory crosses the line of sight at rangeM. `maxRad`: the highest
+ * elevation searched (slow rockets and the Panzerfaust need up to some 25 degrees).
+ */
+export function zeroElevation(m: Munition, muzzleVelocity: number, rangeM: number, maxRad = 0.2): number {
+  let lo = -0.05, hi = maxRad;
   for (let i = 0; i < 30; i++) {
     const mid = 0.5 * (lo + hi);
     const p = simulateToRange(m, muzzleVelocity, mid, rangeM, 0.001);
@@ -166,6 +187,7 @@ export function zeroElevation(m: Munition, muzzleVelocity: number, rangeM: numbe
 
 /** De Marre scaling of penetration with impact velocity. */
 export function penetrationAt(m: Munition, impactVelocity: number): number {
+  if (m.kind === 'heat') return m.penetrationMm; // the jet, not the striking velocity, goes through
   if (impactVelocity <= 0) return 0;
   return m.penetrationMm * Math.pow(impactVelocity / m.muzzleVelocity, 1.43);
 }

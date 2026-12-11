@@ -6,7 +6,8 @@
 // weapon that fires them. Limits are physical: one long arm and one pistol, pouch capacity per
 // weapon, grenade and dressing pouches, and total weight.
 import { Faction, findMunition } from './ballistics';
-import { findGrenade, findWeapon, InfantryClass, WEAPONS, type WeaponSpec } from './infantry';
+import { findGrenade, findWeapon, InfantryClass, kitOf, type KitId, WEAPONS, type WeaponSpec } from './infantry';
+import { COUNTRIES } from './countries';
 import { WeaponState } from '../entities/weapon';
 import { isAntiTankGrenade, MAX_AT_GRENADES } from './atGrenade';
 
@@ -52,6 +53,14 @@ export const AMMO_PACK: Record<string, { rounds: number; kg: number; unit: strin
   '9x19': { rounds: 16, kg: 0.2, unit: 'carton of 16 rounds' },
   '792_ds': { rounds: 4, kg: 0.28, unit: '4 rounds (one magazine load)' },
   '792_p318': { rounds: 5, kg: 0.45, unit: '5 rounds in a cardboard packet' },
+  // 1944. The M1 rifleman's cloth bandoleer: six 8-round en-bloc clips (48 rounds, about 1.4 kg).
+  '3006_m2': { rounds: 48, kg: 1.45, unit: '48 rounds in six 8-round clips (bandoleer)' },
+  '3006_ap': { rounds: 48, kg: 1.5, unit: '48 armour-piercing rounds in six clips' },
+  '45acp': { rounds: 30, kg: 0.65, unit: '30 rounds (one Thompson magazine load)' },
+  '792_kurz': { rounds: 30, kg: 0.55, unit: '30 rounds (one magazine load)' },
+  // A rocket in its fibre carrying tube; a Panzerfaust is a whole new launcher (the spare one carried).
+  m6a1: { rounds: 1, kg: 1.9, unit: 'one M6A1 rocket in its carrying tube' },
+  pzf30: { rounds: 1, kg: 5.1, unit: 'one Panzerfaust 30 (a whole launcher)' },
 };
 const pack = (munition: string) => AMMO_PACK[munition] ?? { rounds: 10, kg: 0.25, unit: '10 rounds' };
 
@@ -87,11 +96,24 @@ const WEAPON_NOTES: Record<string, string> = {
   mp38: 'German submachine gun with a folding stock, issued from 1938 to section leaders and vehicle crews. 32-round magazine.',
   mg34: 'German general-purpose machine gun fed by 50-round belts. The base of fire of every German infantry section.',
   pzb38: 'German single-shot anti-tank rifle firing the 7.92 mm Patrone 318. Few were in service in 1939.',
+  m1garand: 'US Rifle, Caliber .30, M1: the first semi-automatic rifle issued as an army\'s standard rifle (1936). Loaded with an eight-round en-bloc clip that flies out with a "ping" after the last shot; a part-used clip cannot be topped up.',
+  m1903a4: 'The Springfield M1903A3 fitted with the 2.5x Weaver M73B1 telescope for snipers, from 1943. No iron sights; with the scope over the action it is loaded a round at a time. Five rounds.',
+  thompson: 'Thompson submachine gun M1A1 (1942), the simplified wartime Thompson: .45 ACP, about 700 rounds a minute, 20- or 30-round box magazines, cocking knob on the right side.',
+  bar: 'Browning Automatic Rifle M1918A2, the US rifle squad\'s automatic weapon. Fires from a 20-round magazine at a slow or a fast rate (rate reducer in the butt), bipod on the flash hider.',
+  m1911: 'Pistol M1911A1, the US Army\'s .45 sidearm. Seven-round magazine; heavy recoil, a big slow bullet.',
+  bazooka: '2.36-inch rocket launcher M1A1. Fires the M6A1 hollow-charge rocket (about 90 mm of armour) at 83 m/s; good against tanks to about 100 m, bunkers and buildings further. Range studs on the front sight for 100, 200 and 300 yards; a two-man weapon, slow to reload alone. Mind the backblast.',
+  mp40: 'German submachine gun MP 40, the MP 38 simplified for mass production. 9 mm, 32-round magazine, about 500 rounds a minute.',
+  mg42: 'Maschinengewehr 42: stamped and riveted, about 1,200 rounds a minute ("Hitler\'s buzz saw"). The light machine gun of the German rifle squad in 1944; 50-round belt drums.',
+  p38: 'Walther P 38, the German Army\'s 9 mm pistol from 1940, double action. Eight-round magazine.',
+  g43: 'Gewehr 43, the German semi-automatic rifle of 1943, gas-operated with a 10-round detachable magazine. Issued a few to a company.',
+  g43_zf4: 'Gewehr 43 with the 4x Zielfernrohr 4 on the rail on the right of the receiver, the German sniper and marksman rifle of 1944.',
+  stg44: 'Sturmgewehr 44: the first assault rifle, firing the short 7.92 x 33 mm cartridge from a 30-round magazine. Few reached Normandy in June 1944.',
+  panzerfaust: 'Panzerfaust 30: a throw-away launcher with a 149 mm hollow-charge warhead that goes through about 200 mm of armour. Effective at 30 m; fire it from under the arm, nobody behind you.',
 };
 
 const MODE_NAME: Record<string, string> = { bolt: 'Bolt action', semi: 'Semi-automatic', auto: 'Automatic', single: 'Single shot' };
 export const fireModeName = (spec: WeaponSpec): string => MODE_NAME[spec.mode] ?? spec.mode;
-export const countryOf = (spec: WeaponSpec): string => (spec.side === Faction.Poland ? 'Poland' : 'Germany');
+export const countryOf = (spec: WeaponSpec): string => (spec.nation ? COUNTRIES[spec.nation].name : spec.side === Faction.Poland ? 'Poland' : 'Germany');
 /** A pistol is carried as the sidearm; everything else is the long arm. */
 export const isSidearm = (spec: WeaponSpec): boolean => spec.category === 'pistol';
 
@@ -99,7 +121,9 @@ export function itemInfo(kind: ItemKind, id: string): ItemInfo {
   switch (kind) {
     case 'weapon': {
       const w = findWeapon(id);
-      return { name: w.name, unit: `${fireModeName(w)}, ${w.magazine}-round ${w.mode === 'bolt' ? 'magazine' : 'magazine'}`, weightKg: w.weightKg, description: WEAPON_NOTES[id] ?? '' };
+      const feed = w.enBloc ? 'en-bloc clip' : w.category === 'mg' ? 'belt' : w.category === 'launcher' ? 'rocket' : 'magazine';
+      const unit = w.category === 'launcher' ? (w.disposable ? 'Single shot, disposable' : 'Single shot, loaded from the rear') : `${fireModeName(w)}, ${w.magazine}-round ${feed}`;
+      return { name: w.name, unit, weightKg: w.weightKg, description: WEAPON_NOTES[id] ?? '' };
     }
     case 'ammo': {
       const m = findMunition(id);
@@ -135,31 +159,49 @@ const BALL_792 = new Set(['792_s_pl', '792_ss']);
 export function compatible(spec: WeaponSpec, munition: string): boolean {
   const a = findMunition(spec.munition), b = findMunition(munition);
   const at = (id: string): boolean => id === '792_ds' || id === '792_p318';
-  return a.diameterMm === b.diameterMm && at(spec.munition) === at(munition) && (spec.munition === '9x19') === (munition === '9x19');
+  // the same bore is not enough where the cases differ: 7.92 x 57 and the StG 44's 7.92 x 33 Kurz
+  const kurz = (id: string): boolean => id === '792_kurz';
+  return a.diameterMm === b.diameterMm && at(spec.munition) === at(munition) && (spec.munition === '9x19') === (munition === '9x19') && kurz(spec.munition) === kurz(munition);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Crate stock
 // ---------------------------------------------------------------------------------------------
-const BASE_STOCK: Record<number, [ItemKind, string, number][]> = {
-  [Faction.Poland]: [
+const BASE_STOCK: Record<KitId, [ItemKind, string, number][]> = {
+  PL: [
     ['weapon', 'kbk_wz29', 6], ['weapon', 'kb_wz98a', 4], ['weapon', 'rkm_wz28', 1], ['weapon', 'kbk_wz29_scoped', 1], ['weapon', 'kb_ppanc_wz35', 1], ['weapon', 'vis_wz35', 3], ['weapon', 'mors_wz39', 2],
     ['ammo', '792_s_pl', 40], ['ammo', '9x19', 16], ['ammo', '792_ds', 8],
     ['grenade', 'wz33', 10], ['grenade', 'wz24', 8], ['grenade', 'wiazka_wz33', 2],
     ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
   ],
-  [Faction.Germany]: [
+  DE: [
     ['weapon', 'kar98k', 6], ['weapon', 'gew98', 3], ['weapon', 'mp38', 2], ['weapon', 'mg34', 1], ['weapon', 'kar98k_zf', 1], ['weapon', 'pzb38', 1], ['weapon', 'p08', 3],
     ['ammo', '792_ss', 40], ['ammo', '792_smk', 10], ['ammo', '9x19', 20], ['ammo', '792_p318', 8],
     ['grenade', 'stg24', 16], ['grenade', 'geballte_ladung', 2],
+    ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
+  ],
+  // Germany, Normandy 1944: one StG 44 at a main base only (rare there in June 1944)
+  DE44: [
+    ['weapon', 'kar98k', 6], ['weapon', 'g43', 2], ['weapon', 'mp40', 2], ['weapon', 'mg42', 1], ['weapon', 'kar98k_zf', 1], ['weapon', 'g43_zf4', 1],
+    ['weapon', 'panzerfaust', 2], ['weapon', 'p38', 3], ['weapon', 'stg44', 1],
+    ['ammo', '792_ss', 40], ['ammo', '792_smk', 10], ['ammo', '9x19', 20], ['ammo', '792_kurz', 4], ['ammo', 'pzf30', 4],
+    ['grenade', 'stg24', 16],
+    ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
+  ],
+  // US Army, June 1944
+  US: [
+    ['weapon', 'm1garand', 8], ['weapon', 'thompson', 2], ['weapon', 'bar', 1], ['weapon', 'm1903a4', 1], ['weapon', 'bazooka', 1], ['weapon', 'm1911', 3],
+    ['ammo', '3006_m2', 20], ['ammo', '3006_ap', 4], ['ammo', '45acp', 16], ['ammo', 'm6a1', 8],
+    ['grenade', 'mk2', 16],
     ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
   ],
 };
 
 /** Contents of a new crate: a main base holds the full stock, a forward position about half. */
 export function crateStock(faction: Faction, main: boolean): Stack[] {
-  return (BASE_STOCK[faction] ?? BASE_STOCK[Faction.Poland]).map(([kind, id, n]) => {
-    const count = main ? n : Math.ceil(n / 2);
+  return BASE_STOCK[kitOf(faction)].map(([kind, id, n]) => {
+    // the rare StG 44 is only at a main base
+    const count = main ? n : id === 'stg44' ? 0 : Math.ceil(n / 2);
     return { kind, id, count, full: count };
   });
 }

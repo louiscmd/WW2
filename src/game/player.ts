@@ -215,6 +215,11 @@ export class PlayerController {
         } else this.note(b, s.weaponInHand ? 'Keep at least one weapon' : 'Nothing to drop');
       }
       if (input.wasPressed(key('reload'))) s.reload();
+      // Fire mode: the BAR's slow / fast rate, a launcher's range marks
+      if (input.wasPressed(key('fireMode')) && s.weaponInHand) {
+        const label = s.weapon.cycleMode();
+        if (label) this.note(b, `${s.weapon.spec.short ?? s.weapon.spec.name}: ${label}`);
+      }
       if (input.wasPressed(key('bandage')) && !s.startBandage()) this.note(b, s.bandages === 0 ? 'No bandages left' : s.injury.bleedPerSecond <= 0 ? 'Not bleeding' : '');
       if (input.wasPressed(key('thirdPerson'))) this.thirdPerson = !this.thirdPerson;
       if (input.wasPressed(key('map'))) this.request = { kind: 'map' };
@@ -252,7 +257,7 @@ export class PlayerController {
     const baseFov = settings.fov;
     let targetFov = s.sprinting ? baseFov + 4 : baseFov;
     if (this.binocularView) targetFov = 9; // 6x binoculars
-    else if (s.aiming) targetFov = w.spec.scoped ? 15 : Math.min(baseFov, w.spec.aimFov + 10);
+    else if (s.aiming) targetFov = w.spec.scoped ? w.spec.scopeFov ?? 15 : Math.min(baseFov, w.spec.aimFov + 10);
     this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 12));
     this.camera.updateProjectionMatrix();
   }
@@ -332,7 +337,7 @@ export class PlayerController {
     const baseFov = settings.fov;
     let targetFov = g === 'gallop' ? baseFov + 4 : baseFov;
     if (this.binocularView) targetFov = 9;
-    else if (s.aiming) targetFov = w.spec.scoped ? 15 : Math.min(baseFov, w.spec.aimFov + 10);
+    else if (s.aiming) targetFov = w.spec.scoped ? w.spec.scopeFov ?? 15 : Math.min(baseFov, w.spec.aimFov + 10);
     this.camera.fov = lerp(this.camera.fov, targetFov, Math.min(1, dt * 12));
     this.camera.updateProjectionMatrix();
   }

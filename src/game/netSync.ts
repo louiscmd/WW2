@@ -114,7 +114,7 @@ const ownerOf = (nid: string): string => nid.slice(2, nid.lastIndexOf(':'));
 const LEND_TIMEOUT = 5;
 
 const round = (v: number, k = 100): number => Math.round(v * k) / k;
-const KIND: Record<string, ShotKind> = { rifle: 'rifle', sniper: 'rifle', pistol: 'pistol', smg: 'smg', lmg: 'mg', mg: 'mg', atRifle: 'atRifle' };
+const KIND: Record<string, ShotKind> = { rifle: 'rifle', sniper: 'rifle', pistol: 'pistol', smg: 'smg', lmg: 'mg', mg: 'mg', atRifle: 'atRifle', launcher: 'atRifle' };
 
 export class NetSync {
   readonly host: boolean;
