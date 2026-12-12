@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-coins', date: '2026-12-12', title: 'Earn coins',
+    text: 'Every battle now pays: 10 coins a kill (+5 for a headshot), 50 for a tank or an aircraft, 25 for fighting a battle to the end and 100 more for a victory. Your coins are saved to your profile (and your account, if you are signed in) and shown in the menu. Spend them later in the shop, on uniforms and kit for your own soldier.',
+    art: { word: 'COINS', tone: 'paper' }, action: { open: 'shop' },
+  },
+  {
     id: '2026-12-11-landing-craft', date: '2026-12-11', title: 'Higgins boats on Omaha',
     text: 'Ride in on a landing craft. Pick a boat wave (Dog Green, Charlie or Dog White) and you start crouched in the well of an LCVP offshore with your squad; the men waiting in the other boats join yours. She runs in at nine knots while bullets ring off the steel ramp and shells throw up water around you, grounds, and the ramp drops on the beach (F at the ramp drops it at once). Then out into the surf. Later waves wait offshore until they have a boatload. The waterline spawns are still there.',
     art: { word: 'RAMP', tone: 'steel' }, action: { play: 'battle-omaha' },

@@ -21,6 +21,9 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default now()
 );
 
+-- Coins (added 2026-12-12; additive migration, safe to re-run on an existing database).
+alter table public.profiles add column if not exists coins int not null default 0, add column if not exists lifetime_coins int not null default 0;
+
 alter table public.profiles enable row level security;
 
 drop policy if exists "profiles readable by signed-in players" on public.profiles;

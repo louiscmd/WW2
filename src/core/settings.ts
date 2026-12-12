@@ -106,6 +106,10 @@ export interface Profile {
   playtimeS: number;
   aircraftFlown: string[];
   vehiclesUsed: string[];
+  /** Coins to spend (src/game/coins.ts). */
+  coins: number;
+  /** Every coin ever earned (never goes down when the shop opens). */
+  lifetimeCoins: number;
 }
 
 export interface SoldierLook {
@@ -147,7 +151,7 @@ const DEFAULT_SETTINGS: Settings = {
   quality: 'high', aiDensity: 'medium', showFps: false, crouchToggle: true, bindings: { ...DEFAULT_BINDINGS },
 };
 const DEFAULT_PROFILE: Profile = {
-  callsign: 'Kapral', kills: 0, deaths: 0, aircraftKills: 0, tankKills: 0, missionsWon: 0, missionsPlayed: 0, playtimeS: 0, aircraftFlown: [], vehiclesUsed: [],
+  callsign: 'Kapral', kills: 0, deaths: 0, aircraftKills: 0, tankKills: 0, missionsWon: 0, missionsPlayed: 0, playtimeS: 0, aircraftFlown: [], vehiclesUsed: [], coins: 0, lifetimeCoins: 0,
 };
 const DEFAULT_CUSTOM: Customization = {
   faction: 1, infantryClass: 0, soldier: { 1: DEFAULT_LOOK(), 2: DEFAULT_LOOK() }, aircraft: 'pzl_p11c', aircraftPaint: {}, tank: '7tp', tankCamo: {},
@@ -183,7 +187,24 @@ if (!settings.aiDensity) settings.aiDensity = 'medium';
 // Older saves had an automatic-fullscreen option; fullscreen is now only F10.
 delete (settings as unknown as Record<string, unknown>).fullscreen;
 
+/** Sanity ceiling for a stored coin balance (corrupt or edited saves). */
+export const MAX_COIN_BALANCE = 10_000_000;
+
+/** A clean coin count from whatever a save holds. */
+export function sanitizeCoins(v: unknown): number {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(MAX_COIN_BALANCE, Math.floor(n));
+}
+
+/** Older saves have no coins: start at zero; the lifetime total is never below the balance. */
+export function migrateProfileCoins(p: { coins?: unknown; lifetimeCoins?: unknown }): void {
+  p.coins = sanitizeCoins(p.coins);
+  p.lifetimeCoins = Math.max(p.coins as number, sanitizeCoins(p.lifetimeCoins));
+}
+
 export const profile: Profile = load('ww2.profile', DEFAULT_PROFILE);
+migrateProfileCoins(profile);
 export const customization: Customization = load('ww2.custom', DEFAULT_CUSTOM);
 for (const f of [1, 2]) customization.soldier[f] = { ...DEFAULT_LOOK(), ...(customization.soldier[f] ?? {}) };
 export const campaignSave: CampaignSave = load('ww2.campaign', DEFAULT_CAMPAIGN);

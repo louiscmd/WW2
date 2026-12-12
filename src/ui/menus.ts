@@ -35,6 +35,7 @@ import { TERRAINS } from '../sim/terrain';
 import { Battle, DeployChoice, SpawnState } from '../game/battle';
 import { ScenarioDef, SCENARIOS } from '../game/scenarios';
 import { buildStamp } from './buildInfo';
+import { coinTally, formatCoins, tallySummary } from '../game/coins';
 import { loadSeen, markSeen, NEWS, type NewsItem, newestUnseen, newsDate } from './news';
 
 let battleList: ScenarioDef[] | null = null;
@@ -116,7 +117,7 @@ export class Ui {
           <div class="menu-foot"><button class="news-btn ${section === 'news' ? 'active' : ''}" data-s="news">What's new</button>
             <div class="build-stamp">${esc(buildStamp())}</div></div>
         </div>
-        ${landing ? `<div class="stage-area" id="stage"><div class="userbox"><div class="callsign">${esc(profile.callsign)}</div><div class="muted">${this.accountLine()} · ${kills} kills · ${won} missions won</div></div>
+        ${landing ? `<div class="stage-area" id="stage"><div class="userbox"><div class="callsign">${esc(profile.callsign)}</div><div class="muted">${this.accountLine()} · ${kills} kills · ${won} missions won</div><div class="coins-line" title="Coins: earned in battle, spent in the shop when it opens">${formatCoins(profile.coins)} coins</div></div>
           <div class="stage-hint muted">Drag to rotate · wheel to zoom · change the look in Customization · <kbd>F10</kbd> fullscreen</div></div>` : '<section class="panel" id="panel"></section>'}
       </div>`, landing ? 'screen clear' : 'screen');
     el.querySelectorAll<HTMLButtonElement>('nav.main button, .news-btn').forEach((b) => b.addEventListener('click', () => this.mainMenu(b.dataset.s as Section)));
@@ -190,6 +191,7 @@ export class Ui {
     const nations = [['Poland', 'Wojsko Polskie: rogatywka caps, wz. 31 helmets, greatcoats, kit'], ['Germany', 'Wehrmacht: field caps, M35 helmets, tunics, kit']];
     panel.innerHTML = `<h2>Shop</h2>
       <p class="shop-soon">Uniforms and kit for your own soldier. <b>Coming soon.</b></p>
+      <p class="coins-note">You have <b>${formatCoins(profile.coins)} coins</b> to spend when the shop opens. Earn them in battle: kills, tanks, aircraft and victories.</p>
       <div class="cards">${nations.map(([n, d]) => `<div class="card disabled" aria-disabled="true"><div class="k">${n}</div><div class="s">${d}</div><div class="d"><span class="tag">Coming soon</span></div></div>`).join('')}</div>
       <p class="muted small" style="margin-top:14px">More nations later.</p>
       <div class="row"><button class="btn secondary" id="shop-back">Back</button></div>`;
@@ -550,6 +552,7 @@ export class Ui {
       <tr><th>Tanks knocked out</th><td>${profile.tankKills}</td></tr>
       <tr><th>Deaths</th><td>${profile.deaths}</td></tr>
       <tr><th>Missions won / played</th><td>${profile.missionsWon} / ${profile.missionsPlayed}</td></tr>
+      <tr><th>Coins</th><td>${formatCoins(profile.coins)}</td></tr><tr><th>Coins earned (lifetime)</th><td>${formatCoins(profile.lifetimeCoins)}</td></tr>
       <tr><th>Story mode</th><td>${completed().length} / ${MISSIONS.length} missions</td></tr>
       <tr><th>Aircraft flown</th><td>${profile.aircraftFlown.length}</td></tr><tr><th>Vehicles driven</th><td>${profile.vehiclesUsed.length}</td></tr>
     </table>`;
@@ -900,6 +903,7 @@ export class Ui {
           <tr><th>Your kills</th><td>${b.stats.kills}</td></tr><tr><th>Deaths</th><td>${b.stats.deaths}</td></tr>
           <tr><th>Mission time</th><td>${Math.floor(b.mission.elapsed / 60)} min ${Math.round(b.mission.elapsed % 60)} s</td></tr>
         </table>
+        <p class="coins-earned">${esc(tallySummary(coinTally(b)))}</p>
         <div class="row" style="justify-content:center">
           ${won && next ? '<button class="btn" id="next">Next mission</button>' : ''}
           ${won && !next ? '<button class="btn" id="fin">Campaign complete</button>' : ''}
@@ -1344,6 +1348,7 @@ export class Ui {
           <tr><th>Shots fired</th><td>${b.stats.shots}</td></tr><tr><th>Kills per shot</th><td>${acc}%</td></tr>
           <tr><th>Mission time</th><td>${Math.floor(b.mission.elapsed / 60)} min ${Math.round(b.mission.elapsed % 60)} s</td></tr>
         </table>
+        <p class="coins-earned">${esc(tallySummary(coinTally(b)))}</p>
         <div class="row" style="justify-content:center"><button class="btn" id="a">Play again</button><button class="btn secondary" id="m">Main menu</button></div>
       </div>`, 'screen');
     el.querySelector('#a')!.addEventListener('click', onAgain);

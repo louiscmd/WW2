@@ -5,7 +5,7 @@
 // Without them, accounts are reported as "not configured" and the game stays fully local.
 import { createClient, Session, SupabaseClient, User } from '@supabase/supabase-js';
 import {
-  campaignSave, customization, onSaved, profile, saveCampaign, saveCustomization, saveProfile, saveSettings, settings,
+  campaignSave, customization, migrateProfileCoins, onSaved, profile, saveCampaign, saveCustomization, saveProfile, saveSettings, settings,
 } from '../core/settings';
 
 type Kind = 'settings' | 'profile' | 'custom' | 'campaign';
@@ -82,13 +82,25 @@ async function pushDirty(): Promise<void> {
   changed();
 }
 
+/** False once the live database said it has no coins columns (schema.sql migration not run yet). */
+let coinColumns = true;
+
 async function pushStats(): Promise<void> {
   if (!client || !account.user) return;
-  await client.from('profiles').update({
+  const base = {
     kills: profile.kills, deaths: profile.deaths, aircraft_kills: profile.aircraftKills, tank_kills: profile.tankKills,
     missions_won: profile.missionsWon, missions_played: profile.missionsPlayed,
     campaign_progress: (campaignSave.completed.september1939 ?? []).length, updated_at: new Date().toISOString(),
-  }).eq('id', account.user.id);
+  };
+  if (coinColumns) {
+    const { error } = await client.from('profiles').update({ ...base, coins: profile.coins, lifetime_coins: profile.lifetimeCoins }).eq('id', account.user.id);
+    if (!error) return;
+    // An older database without the coins columns: keep the coins locally (they still travel in the
+    // synced profile save) and update the other statistics without them.
+    if (!/coins|column|schema/i.test(error.message)) return;
+    coinColumns = false;
+  }
+  await client.from('profiles').update(base).eq('id', account.user.id);
 }
 
 /** Two-way sync after login: the newer of local and cloud wins for each kind of save. */
@@ -108,6 +120,7 @@ export async function syncNow(): Promise<void> {
       if (c && cloudT > localT) {
         applyingCloud = true;
         Object.assign(LOCAL[kind](), c.data);
+        if (kind === 'profile') migrateProfileCoins(profile);
         SAVE[kind]();
         applyingCloud = false;
         stamps[kind] = cloudT;

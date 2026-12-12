@@ -56,6 +56,7 @@ import { Cavalry } from './cavalry';
 import type { Horse } from '../entities/horse';
 import { LandingCraft } from '../entities/boat';
 import { LandingDirector, loadingBoat } from './landing';
+import { awardBattleEnd, awardKill } from './coins';
 
 /** Men waiting in boats offshore who do not count against the landing side's force size (one wave). */
 const WAVE_EXTRA = 12;
@@ -394,6 +395,7 @@ export class Battle implements BattleContext {
       profile.kills++;
       if (victim.kind === 'aircraft') profile.aircraftKills++;
       if (victim.kind === 'tank') profile.tankKills++;
+      awardKill(this, victim.kind, how, this.mission.elapsed); // coins (src/game/coins.ts)
     }
     if (this.isPlayer(victim)) {
       const survived = victim.kind === 'aircraft' && (victim as Aircraft).crewSurvived;
@@ -1812,6 +1814,7 @@ export class Battle implements BattleContext {
       this.resultRecorded = true;
       profile.missionsPlayed++;
       if (this.mission.result.winner === this.playerFaction) profile.missionsWon++;
+      awardBattleEnd(this, this.mission.result.winner === this.playerFaction, this.mission.elapsed); // coins
       saveProfile();
     }
   }
