@@ -142,22 +142,26 @@ const HANDLE_D = 0.085, HANDLE_N = 0.03;
 /** How far the hand's knuckle direction leans toward the forearm (0 = ideal grip, 1 = straight wrist). */
 const WRIST_STRAIGHT = 0.5;
 
+// scratch for twoBoneIK (run for every near soldier's arms each time he is animated): never passed in as target or pole
+const _ikA = new Vector3(), _ikB = new Vector3(), _ikC = new Vector3(), _ikDir = new Vector3(), _ikN = new Vector3();
+const _ikElbow = new Vector3(), _ikHand = new Vector3(), _ikT = new Vector3();
+
 /** Analytic two-bone IK: shoulder-elbow-wrist reach `target`, elbow bending toward `pole`. */
 function twoBoneIK(upper: Bone, lower: Bone, hand: Bone, target: Vector3, pole: Vector3): void {
-  const a = upper.getWorldPosition(new Vector3());
-  const b = lower.getWorldPosition(new Vector3());
-  const c = hand.getWorldPosition(new Vector3());
+  const a = upper.getWorldPosition(_ikA);
+  const b = lower.getWorldPosition(_ikB);
+  const c = hand.getWorldPosition(_ikC);
   const l1 = a.distanceTo(b), l2 = b.distanceTo(c);
-  const dir = target.clone().sub(a);
+  const dir = _ikDir.copy(target).sub(a);
   const d = clamp(dir.length(), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-3);
   dir.normalize();
   const cosA = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
   const sinA = Math.sqrt(1 - cosA * cosA);
-  const n = pole.clone().sub(a);
+  const n = _ikN.copy(pole).sub(a);
   n.addScaledVector(dir, -n.dot(dir)).normalize();
-  const elbow = a.clone().addScaledVector(dir, cosA * l1).addScaledVector(n, sinA * l1);
+  const elbow = _ikElbow.copy(a).addScaledVector(dir, cosA * l1).addScaledVector(n, sinA * l1);
   aimBone(upper, lower, elbow);
-  const hand2 = elbow.clone().addScaledVector(a.clone().addScaledVector(dir, d).sub(elbow).normalize(), l2);
+  const hand2 = _ikHand.copy(elbow).addScaledVector(_ikT.copy(a).addScaledVector(dir, d).sub(elbow).normalize(), l2);
   aimBone(lower, hand, hand2);
 }
 
@@ -165,6 +169,9 @@ function twoBoneIK(upper: Bone, lower: Bone, hand: Bone, target: Vector3, pole: 
 const SHOULDER_FIRED = new Set(['bazooka']);
 /** Trigger grip of a shoulder-fired tube relative to the chest bone (soldier frame, metres; set by eye in game). */
 const SHOULDER_TUBE = new Vector3(0.17, 0.17, -0.2);
+
+/** The left hand cupping a pistol's grip, from the grip (weapon frame). */
+const PISTOL_SUPPORT = new Vector3(-0.03, -0.01, 0);
 
 /** Hand motions on top of holding the weapon. */
 export type HandAction = 'none' | 'reload' | 'bolt' | 'throw';
@@ -215,6 +222,20 @@ export class RiggedSoldier {
     inner.traverse((o) => {
       if ((o as Bone).isBone) this.bones[o.name] = o as Bone;
     });
+    this.upper = this.bones.chest ?? inner;
+    if (!handFrames) handFrames = computeHandFrames(inner);
+    this.mixer = new AnimationMixer(inner);
+    for (const clip of src.animations as AnimationClip[]) {
+      const a = this.mixer.clipAction(clip);
+      if (clip.name === 'death') {
+        a.setLoop(LoopOnce, 1);
+        a.clampWhenFinished = true;
+      }
+      a.play();
+      a.setEffectiveWeight(0);
+      this.actions[clip.name] = a;
+    }
+    this.dress(inner, faction, look, cls);
     // One skeleton for all the soldier's skinned parts (body, kit, helmet, pack): the loader gives each
     // part its own copy, which means one bone texture and one bone-matrix update per part per frame.
     let shared: Skeleton | null = null;
@@ -230,20 +251,6 @@ export class RiggedSoldier {
         m.skeleton = shared;
       }
     });
-    this.upper = this.bones.chest ?? inner;
-    if (!handFrames) handFrames = computeHandFrames(inner);
-    this.mixer = new AnimationMixer(inner);
-    for (const clip of src.animations as AnimationClip[]) {
-      const a = this.mixer.clipAction(clip);
-      if (clip.name === 'death') {
-        a.setLoop(LoopOnce, 1);
-        a.clampWhenFinished = true;
-      }
-      a.play();
-      a.setEffectiveWeight(0);
-      this.actions[clip.name] = a;
-    }
-    this.dress(inner, faction, look, cls);
     if (!fp) {
       // Every man a little different: a mix of the face shape keys (tools/blender/soldier.py face_shapes)
       // and +-2 % in height (within the head hit sphere, so aiming is unaffected).
@@ -289,6 +296,19 @@ export class RiggedSoldier {
     this.hold(right, left, gunQuat ?? null, pistol, pole(0.7), pole(-0.7));
   }
 
+  // scratch for hold() and placeWeapon(), reused every time the soldier is animated
+  private readonly _dT = new Vector3();
+  private readonly _nT = new Vector3();
+  private readonly _wrist = new Vector3();
+  private readonly _fore = new Vector3();
+  private readonly _elbowPos = new Vector3();
+  private readonly _chest = new Vector3();
+  private readonly _grip = new Vector3();
+  private readonly _support = new Vector3();
+  private readonly _poleR = new Vector3();
+  private readonly _poleL = new Vector3();
+  private readonly _gunQ = new Quaternion();
+
   /** Two-bone IK for both arms, then the hands closed round their handles. */
   private hold(right: Vector3, left: Vector3 | null, gunQuat: Quaternion | null, pistol: boolean, poleR: Vector3, poleL: Vector3): void {
     const B = this.bones;
@@ -301,12 +321,12 @@ export class RiggedSoldier {
         return;
       }
       const h = HOLD[`${pistol ? 'pistol' : 'rifle'}${side}`];
-      const dT = h.d.clone().normalize().applyQuaternion(gunQuat), nT = h.n.clone().normalize().applyQuaternion(gunQuat);
-      const wrist = target.clone().addScaledVector(dT, -HANDLE_D).addScaledVector(nT, -HANDLE_N);
+      const dT = this._dT.copy(h.d).normalize().applyQuaternion(gunQuat), nT = this._nT.copy(h.n).normalize().applyQuaternion(gunQuat);
+      const wrist = this._wrist.copy(target).addScaledVector(dT, -HANDLE_D).addScaledVector(nT, -HANDLE_N);
       twoBoneIK(up, lo, hand, wrist, pole);
       // Keep the wrist close to straight: a hand turned far from its forearm twists the skin. The
       // knuckle direction leans toward the forearm's, then the arm is solved again for that hand.
-      const fore = hand.getWorldPosition(new Vector3()).sub(lo.getWorldPosition(new Vector3())).normalize();
+      const fore = hand.getWorldPosition(this._fore).sub(lo.getWorldPosition(this._elbowPos)).normalize();
       dT.lerp(fore, WRIST_STRAIGHT).normalize();
       nT.addScaledVector(dT, -nT.dot(dT)).normalize();
       wrist.copy(target).addScaledVector(dT, -HANDLE_D).addScaledVector(nT, -HANDLE_N);
@@ -354,11 +374,10 @@ export class RiggedSoldier {
       ...(v === 'usmc' ? (nco ? ['usmc_rank_sgt'] : cls >= 2 && cls <= 3 ? ['usmc_rank_pfc'] : []) : []),
       ...(v === 'jp' ? (nco ? ['jp_rank_po'] : cls >= 2 && cls <= 3 ? ['jp_rank_sea'] : []) : []),
     ]);
-    inner.traverse((o) => {
-      const m = o as SkinnedMesh;
-      if (!m.isMesh) return;
-      m.castShadow = true;
-      m.frustumCulled = false;
+    // The soldier file holds every nation's kit, headgear and levels of detail; the parts this man never shows
+    // leave his figure (below), or each would still have its matrices updated every frame he is animated.
+    const drop: Mesh[] = [];
+    const paint = (m: Mesh): void => {
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       const out = mats.map((mm) => {
         const std = mm as MeshStandardMaterial;
@@ -367,10 +386,18 @@ export class RiggedSoldier {
         return colours[base] !== undefined ? tinted(std, colours[base]) : std;
       });
       m.material = Array.isArray(m.material) ? out : out[0];
+    };
+    inner.traverse((o) => {
+      const m = o as SkinnedMesh;
+      if (!m.isMesh) return;
+      m.castShadow = true;
+      m.frustumCulled = false;
       const n = m.name;
       if (this.fp) {
         m.visible = n.startsWith('fp_arms');
         m.castShadow = false;
+        if (m.visible) paint(m);
+        else drop.push(m);
         return;
       }
       const lod = /^lod([12])_([a-z0-9]+)(?:_\d+)?$/.exec(n);
@@ -390,7 +417,11 @@ export class RiggedSoldier {
       // the figure's shadow: the far body and the larger kit (see setShadows)
       const big = (part && Number(part[2]) === 1) || n === 'pack' || isPart(n, 'pack_us') || isPart(n, 'pack_su') || isPart(n, 'pack_uk');
       if ((lod && lod[1] === '2' && lod[2] === v) || (m.visible && big && !small)) this.shadowCasters.add(m);
+      // kept: shown now, or one of his own levels of detail (switched by setDetail; lod2 also casts his shadow)
+      if (m.visible || (lod && lod[2] === v)) paint(m);
+      else drop.push(m);
     });
+    for (const m of drop) m.removeFromParent();
     // A living figure is culled with a sphere round its middle (2.2 m: any pose, prone included) instead of
     // being drawn behind the camera too; the skinned geometry's own bounds do not follow the bones. The
     // ragdoll turns culling off (the body can slide away from the root) until the body is frozen.
@@ -631,7 +662,7 @@ export class RiggedSoldier {
     const wm = this.weapon;
     if (!chest || !wm) return;
     this.root.updateMatrixWorld(true);
-    const p = chest.getWorldPosition(new Vector3());
+    const p = chest.getWorldPosition(this._chest);
     this.root.worldToLocal(p);
     if (dead) {
       this.gun.position.set(p.x + 0.25, Math.max(0.05, p.y - 0.2), p.z);
@@ -662,11 +693,12 @@ export class RiggedSoldier {
     }
     if (!this.ik) return;
     this.gun.updateMatrixWorld(true);
-    const grip = this.gun.localToWorld(wm.points.grip.clone());
-    const support = this.gun.localToWorld(pistol ? wm.points.grip.clone().add(new Vector3(-0.03, -0.01, 0.0)) : wm.points.support.clone());
-    const side = (x: number): Vector3 => this.root.localToWorld(new Vector3(x, p.y - 0.45, p.z + 0.05));
+    const grip = this.gun.localToWorld(this._grip.copy(wm.points.grip));
+    const support = this.gun.localToWorld(pistol ? this._support.copy(wm.points.grip).add(PISTOL_SUPPORT) : this._support.copy(wm.points.support));
+    const poleR = this.root.localToWorld(this._poleR.set(0.6, p.y - 0.45, p.z + 0.05));
+    const poleL = this.root.localToWorld(this._poleL.set(-0.6, p.y - 0.45, p.z + 0.05));
     const right = act === 'none' ? grip : this.handPath(act, t, grip, p, pistol);
-    this.hold(right, support, this.gun.getWorldQuaternion(new Quaternion()), pistol, side(0.6), side(-0.6));
+    this.hold(right, support, this.gun.getWorldQuaternion(this._gunQ), pistol, poleR, poleL);
   }
 
   /**
