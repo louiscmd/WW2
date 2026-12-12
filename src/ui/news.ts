@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-fixes', date: '2026-12-12', title: 'Fixes: sharper soldiers, cleaner battles',
+    text: 'A big round of fixes. Riflemen, anti-tank riflemen and bazooka men no longer fall silent after one shot, and soldiers no longer walk into minefields or walls at the end of a route. The reload bar starts from zero. Soldiers are lighter to draw, the last battle is cleared from memory when a new one starts, and some battles load faster. Stalingrad: Soviet reinforcements now arrive behind Pavlov\'s House and the wire in front of it has wider gaps. El Alamein: the British spawn after the strongpoint is closer to Miteirya Ridge. Tarawa: the Japanese sea-wall spawn sits further back. Omaha: no more doubled MG nests on the bluffs. Battle sounds, the Stuka siren and the ambience now stop when you leave a battle, pause is quiet in single player, and the Type 89 knee mortar sounds like a mortar. Cloud saves merge properly, never mix two accounts and retry failed uploads. Back on a briefing returns where you came from, and a battle that fails to load now takes you back to the menu.',
+    art: { word: 'FIXES', tone: 'steel' },
+  },
+  {
     id: '2026-12-12-alamein', date: '2026-12-12', title: 'El Alamein: through the minefields',
     text: 'A new battle for Great Britain: the Second Battle of El Alamein, October 1942. The Eighth Army attacks at first light after the night of the great barrage. Follow the swept lanes Boat, Bottle and Hat, marked with white tape and lamps, through the Axis minefields (step off the lane and you may set off a mine), take the outpost line and the strongpoint with its 88, then climb Miteirya Ridge against the Afrika Korps dug in behind wire and rock sangars. Burnt-out tanks smoke on the plain, flares and searchlights still hang over the ridge, and the old telegraph line and the railway mark the way west.',
     art: { word: 'ALAMEIN', tone: 'paper' }, action: { play: 'battle-alamein' },
