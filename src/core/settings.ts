@@ -110,6 +110,18 @@ export interface Profile {
   coins: number;
   /** Every coin ever earned (never goes down when the shop opens). */
   lifetimeCoins: number;
+  /**
+   * Rewards granted from the server (the owner writes them into the cloud profile, coins already added):
+   * shown once as a pop-up in the main menu, then removed.
+   */
+  rewards?: Reward[];
+}
+
+export interface Reward {
+  id: string;
+  title: string;
+  text: string;
+  coins: number;
 }
 
 export interface SoldierLook {

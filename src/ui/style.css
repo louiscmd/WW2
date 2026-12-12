@@ -411,3 +411,7 @@ table.binds td, table.binds th { padding: 3px 8px; }
   .poster-art { height: 90px; }
   .poster h2 { font-size: 24px; }
 }
+
+/* Reward pop-up (server-granted rewards such as "Number 1 player") */
+.poster.reward { border-color: #c9a646; }
+.reward-coins { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 18px 0 6px; font-family: var(--stencil); font-size: 40px; letter-spacing: 0.04em; color: #8a6510; }

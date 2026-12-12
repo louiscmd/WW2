@@ -5,7 +5,7 @@ import {
   saveCustomization, saveProfile, saveSettings, settings,
 } from '../core/settings';
 import { PreviewStage } from './preview';
-import { acceptFriend, account, addFriend, configured, listFriends, login, logout, register, removeFriend, resetPassword, syncNow } from '../online/account';
+import { acceptFriend, account, addFriend, configured, listFriends, login, logout, onAccountChange, register, removeFriend, resetPassword, syncNow } from '../online/account';
 import { FACES, HEADGEAR, UNIFORMS } from '../sim/uniforms';
 import { AIRCRAFT_SCHEMES, TANK_SCHEMES } from '../world/liveries';
 import { Faction, factionName, findMunition, opponent } from '../sim/ballistics';
@@ -132,10 +132,60 @@ export class Ui {
     this.showcase(0); // the soldier stands in the middle, between the menu and the coins column
     if (landing) this.stage.attach(el.querySelector<HTMLElement>('#stage')!);
     else this.section(el.querySelector<HTMLElement>('#panel')!, section);
-    if (landing) {
+    if (landing && !this.showReward()) {
       const n = newestUnseen(NEWS, loadSeen());
       if (n) this.poster(n);
     }
+  }
+
+  /** The coins banner and a pending reward follow the cloud profile when it arrives after sign-in. */
+  private watchAccount(): void {
+    if (this.accountWatched) return;
+    this.accountWatched = true;
+    onAccountChange(() => {
+      const amount = this.root.querySelector<HTMLElement>('.menu-wrap.landing .coins-amount');
+      if (!amount) return; // only on the main menu, never during a battle
+      amount.textContent = formatCoins(profile.coins);
+      this.showReward();
+    });
+  }
+  private accountWatched = false;
+
+  /** Shows the first reward waiting in the profile (e.g. "Number 1 player"); true when one is shown. */
+  private showReward(): boolean {
+    this.watchAccount();
+    const r = profile.rewards?.[0];
+    if (!r) return false;
+    if (this.posterEl) {
+      if (this.posterEl.dataset.reward === r.id) return true;
+      this.posterEl.remove(); // a reward goes before a What's new poster
+      this.posterEl = null;
+    }
+    const el = document.createElement('div');
+    el.className = 'poster-back';
+    el.dataset.reward = r.id;
+    el.innerHTML = `<div class="poster reward" role="dialog" aria-label="Reward">
+        <div class="poster-kicker">Reward</div>
+        <div class="reward-coins"><span class="coin-icon" aria-hidden="true"></span><span>+${formatCoins(r.coins)} coins</span></div>
+        <h2>${esc(r.title)}</h2><p>${esc(r.text)}</p>
+        <div class="row"><button class="btn" data-a="collect">Collect</button></div>
+      </div>`;
+    el.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('[data-a="collect"]')) {
+        audio.click();
+        profile.rewards = (profile.rewards ?? []).filter((x) => x.id !== r.id);
+        saveProfile();
+        el.remove();
+        this.posterEl = null;
+        if (!this.showReward()) {
+          const n = newestUnseen(NEWS, loadSeen());
+          if (n) this.poster(n);
+        }
+      }
+    });
+    this.root.appendChild(el);
+    this.posterEl = el;
+    return true;
   }
 
   // ------------------------------------------------------------------------------------------
