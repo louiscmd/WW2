@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-menu-coins', date: '2026-12-12', title: 'A new main menu',
+    text: 'Your coins now sit in a big banner on the right of the main menu, with the Shop and What\'s new below it.',
+    art: { word: 'MENU', tone: 'olive' }, action: { open: 'shop' },
+  },
+  {
     id: '2026-12-12-coins', date: '2026-12-12', title: 'Earn coins',
     text: 'Every battle now pays: 10 coins a kill (+5 for a headshot), 50 for a tank or an aircraft, 25 for fighting a battle to the end and 100 more for a victory. Your coins are saved to your profile (and your account, if you are signed in) and shown in the menu. Spend them later in the shop, on uniforms and kit for your own soldier.',
     art: { word: 'COINS', tone: 'paper' }, action: { open: 'shop' },

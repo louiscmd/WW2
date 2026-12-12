@@ -105,7 +105,7 @@ export class Ui {
     }
     const items: [Section, string][] = [
       ['story', 'STORY MODE'], ['multiplayer', 'MULTIPLAYER'], ['infantry', 'INFANTRY'], ['aircraft', 'AIRCRAFT'], ['tanks', 'TANKS'],
-      ['customization', 'CUSTOMIZATION'], ['shop', 'SHOP'], ['profile', 'PLAYER PROFILE'], ['settings', 'SETTINGS'],
+      ['customization', 'CUSTOMIZATION'], ['profile', 'PLAYER PROFILE'], ['settings', 'SETTINGS'],
     ];
     const landing = !section;
     const won = profile.missionsWon, kills = profile.kills;
@@ -114,13 +114,21 @@ export class Ui {
         <div class="menu-side">
           <div class="brand"><h1>WORLD WAR II<span>POLAND 1939</span></h1><p>Wrzesień 1939 · Infantry · Air · Armour</p></div>
           <nav class="main">${items.map(([k, l]) => `<button data-s="${k}" class="${k === section ? 'active' : ''}">${l}</button>`).join('')}</nav>
-          <div class="menu-foot"><button class="news-btn ${section === 'news' ? 'active' : ''}" data-s="news">What's new</button>
+          <div class="menu-foot">${landing ? '' : `<button class="news-btn ${section === 'news' ? 'active' : ''}" data-s="news">What's new</button>`}
             <div class="build-stamp">${esc(buildStamp())}</div></div>
         </div>
-        ${landing ? `<div class="stage-area" id="stage"><div class="userbox"><div class="callsign">${esc(profile.callsign)}</div><div class="muted">${this.accountLine()} · ${kills} kills · ${won} missions won</div><div class="coins-line" title="Coins: earned in battle, spent in the shop when it opens">${formatCoins(profile.coins)} coins</div></div>
+        ${landing ? `<div class="stage-area" id="stage"><div class="userbox"><div class="callsign">${esc(profile.callsign)}</div><div class="muted">${this.accountLine()} · ${kills} kills · ${won} missions won</div></div>
+          <aside class="side-right" aria-label="Coins, shop and news">
+            <div class="coins-banner" title="Coins: earned in battle, spent in the shop when it opens">
+              <span class="coin-icon" aria-hidden="true"></span>
+              <div><div class="coins-amount">${formatCoins(profile.coins)}</div><div class="coins-label">COINS</div></div>
+            </div>
+            <button class="shop-banner" data-s="shop"><span class="shop-title">SHOP</span><span class="shop-sub">Uniforms and kit · coming soon</span></button>
+            <button class="news-btn" data-s="news">What's new</button>
+          </aside>
           <div class="stage-hint muted">Drag to rotate · wheel to zoom · change the look in Customization · <kbd>F10</kbd> fullscreen</div></div>` : '<section class="panel" id="panel"></section>'}
       </div>`, landing ? 'screen clear' : 'screen');
-    el.querySelectorAll<HTMLButtonElement>('nav.main button, .news-btn').forEach((b) => b.addEventListener('click', () => this.mainMenu(b.dataset.s as Section)));
+    el.querySelectorAll<HTMLButtonElement>('nav.main button, .news-btn, .shop-banner').forEach((b) => b.addEventListener('click', () => this.mainMenu(b.dataset.s as Section)));
     this.showcase(landing ? 0.32 : 0);
     if (landing) this.stage.attach(el.querySelector<HTMLElement>('#stage')!);
     else this.section(el.querySelector<HTMLElement>('#panel')!, section);
