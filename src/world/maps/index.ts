@@ -12,3 +12,4 @@ export { buildJordanow } from './jordanow';
 export { buildMlawa } from './mlawa';
 export { buildTomaszow } from './tomaszow';
 export { buildOmaha } from './omaha';
+export { buildStalingrad } from './stalingrad';

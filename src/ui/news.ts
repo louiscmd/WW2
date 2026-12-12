@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-stalingrad', date: '2026-12-12', title: "Stalingrad: Pavlov's House",
+    text: "The Soviet Union has its first battle. October 1942, 9 January Square in the ruins of Stalingrad: the Germans attack across the square to take the forward trench, Pavlov's House and the gutted Gerhardt mill, with the Volga three hundred metres behind the defenders. The Red Army comes with its own soldiers, made new for it (khaki gymnastyorka, SSh-40 helmet or side cap with the red star, rolled greatcoat over the shoulder) and its own weapons: the Mosin-Nagant rifle and its sniper version, the PPSh-41 with its 71-round drum, the DP machine gun, the two-metre PTRD anti-tank rifle, the Tokarev pistol, F-1 and RGD-33 grenades and the Maxim machine gun. The Germans fight in their 1942 kit (MP 40, MG 34, no Panzerfaust yet). Every block is built from its own plan, and in Pavlov's House you can climb the stairwells floor by floor up to the roof.",
+    art: { word: 'STALINGRAD', tone: 'red' }, action: { play: 'battle-stalingrad' },
+  },
+  {
     id: '2026-12-12-news-cards',
     date: '2026-12-12',
     title: 'Every new update at once',

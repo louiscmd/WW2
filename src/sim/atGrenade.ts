@@ -55,6 +55,8 @@ export function antiTankIssue(side: Faction, cls: InfantryClass): { id: string; 
   // 1944: the bazooka gunner and the Panzerfaust man keep hand grenades (the bundles were a 1939 expedient)
   const kit = kitOf(side);
   if (kit === 'US' || kit === 'DE44') return null;
+  // Red Army 1942: the PTRD (17 kg, a two-man weapon) leaves no room for a bundle; he keeps hand grenades
+  if (kit === 'SU') return null;
   return { id: antiTankGrenadeFor(side).id, count: side === Faction.Germany ? 1 : 2 };
 }
 

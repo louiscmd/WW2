@@ -127,6 +127,17 @@ export const EMPLACED: readonly EmplacedSpec[] = [
     tracerEvery: 5, shot: 'mg', antiAircraft: false, shield: false, aiRange: 650, crew: 2, weightKg: 26.4 + 38,
   },
   {
+    // Soviet Maxim M1910/30 on the Sokolov wheeled mount: 7.62x54R from 250-round cloth belts, about 600 rounds a
+    // minute, water-cooled (4 L), 64 kg with the mount and shield. The Polish wz. 08 sledge-mount model stands in
+    // (the same Maxim action) until a Sokolov mount is built.
+    id: 'maxim1910', name: 'Maxim M1910/30', side: PL, model: 'ckm_wz08', mount: 'Sokolov wheeled mount',
+    munition: '762x54r', muzzleVelocity: 865, rpm: 600, beltRounds: 250, spareBelts: 7, feedName: '250-round cloth belt', beltChangeS: 8.5,
+    traverseDeg: 35, elevMinDeg: -15, elevMaxDeg: 17, slewDegS: 60, dispersionDeg: 0.13, sightFov: 42, sightMaxRange: 2000,
+    boreHeight: 0.6, muzzleForward: 1.05, seatBack: 1.15, gunnerStance: 'crouch', feedSide: 1,
+    cooling: 'water', waterL: 4.0, waterCans: 2, spareBarrels: 0, serviceS: 15, closedBolt: true,
+    tracerEvery: 5, shot: 'mg', antiAircraft: false, shield: false, aiRange: 650, crew: 2, weightKg: 20.3 + 43.5,
+  },
+  {
     id: 'mg34_lafette', name: 'MG 34 (Lafette 34)', side: DE, model: 'mg34_lafette', mount: 'Lafette 34 tripod, MGZ 34 sight',
     munition: '792_ss', muzzleVelocity: 755, rpm: 850, beltRounds: 300, spareBelts: 6, feedName: '300-round linked belt (6 x 50)', beltChangeS: 5.5,
     traverseDeg: 30, elevMinDeg: -18, elevMaxDeg: 18, slewDegS: 90, dispersionDeg: 0.1, sightFov: 22, sightMaxRange: 3500,

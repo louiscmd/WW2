@@ -6,7 +6,7 @@ import type { MapId } from '../game/scenarios';
 
 /** Maps that have a picture in public/loading/. */
 export const LOADING_PICTURES: readonly MapId[] = [
-  'westerplatte', 'bzura', 'countryside', 'warsaw', 'kock', 'mokra', 'wizna', 'jordanow', 'mlawa', 'tomaszow', 'omaha',
+  'westerplatte', 'bzura', 'countryside', 'warsaw', 'kock', 'mokra', 'wizna', 'jordanow', 'mlawa', 'tomaszow', 'omaha', 'stalingrad',
 ];
 
 /** Picture shown on the startup screen (before any battle); also referenced in index.html. */
@@ -23,3 +23,26 @@ export function revealPercent(p: number): number {
   if (!Number.isFinite(p)) return 0;
   return Math.round(Math.min(1, Math.max(0, p)) * 1000) / 10;
 }
+
+/**
+ * "From the history" lines shown while a map loads, for maps outside Poland 1939 (the startup screen and the Polish
+ * maps keep the 1939 lines in index.html). Each map may add its own.
+ */
+export const MAP_TIPS: Partial<Record<string, readonly string[]>> = {
+  stalingrad: [
+    "Sergeant Yakov Pavlov's group took the house on 9 January Square on 27 September 1942 and held it for 58 days.",
+    'The defenders of Pavlov\'s House came from many nations of the Soviet Union: Russians, Ukrainians, Georgians, Uzbeks, Kazakhs, Tatars and more.',
+    'The 13th Guards Rifle Division crossed the Volga under fire on the night of 14 September 1942, straight into the fight for the centre.',
+    'Order No. 227 of 28 July 1942, "Not one step back!", forbade any retreat without orders.',
+    'The ruined Gerhardt mill near Pavlov\'s House was left as it was after the war: it still stands as a memorial.',
+    'Germans called the house-to-house fighting in Stalingrad "Rattenkrieg", the war of the rats.',
+    'On 19 November 1942 Operation Uranus began; four days later the 6th Army was encircled in the city.',
+    'Field Marshal Paulus surrendered the southern pocket on 31 January 1943; the last Germans in the city gave up on 2 February.',
+  ],
+  omaha: [
+    'On 6 June 1944 the US 1st and 29th Infantry Divisions landed on Omaha Beach, the most heavily defended of the five beaches.',
+    'Most of the amphibious DD tanks launched off Omaha sank in the heavy sea before they reached the shore.',
+    'The bombing before H-Hour fell inland, behind the bluffs: the German positions on the beach were untouched.',
+    'By nightfall on D-Day the Americans held a strip of Omaha little more than two kilometres deep.',
+  ],
+};

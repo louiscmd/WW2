@@ -73,6 +73,8 @@ export class World {
   readonly sunDir = new Vector3();
   readonly atmosphere: Atmosphere;
   weights: WeightField | null = null;
+  /** Optional map hook: repaints the ground weights (e.g. churned earth in shell holes) before the terrain is built. */
+  paintGround: ((wf: WeightField, col: CollisionWorld) => void) | null = null;
   terrainRenderer: TerrainRenderer | null = null;
   vegetation: Vegetation | null = null;
   grass: Grass | null = null;
@@ -273,6 +275,7 @@ export class World {
     this.col.measureSlope();
     this.weights = new WeightField(this.col);
     this.bareUnderBuildings();
+    this.paintGround?.(this.weights, this.col);
     this.lodInstances = this.scene.children.filter((o) => o.userData.lodInstances).map((o) => o.userData.lodInstances as InstancedBuildings);
     this.terrainRenderer = new TerrainRenderer(this.scene, t, this.col, this.weights, viewDistance);
     this.terrainRenderer.prime(camera);

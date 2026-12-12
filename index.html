@@ -149,7 +149,8 @@
         function next() {
           var boot = document.getElementById('boot');
           if (boot && boot.className.indexOf('gone') >= 0) return;
-          el.textContent = tips[i++ % tips.length];
+          var list = window.__bootTips || tips;
+          el.textContent = list[i++ % list.length];
         }
         next();
         setInterval(next, 6000);

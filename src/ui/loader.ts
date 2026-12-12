@@ -8,7 +8,7 @@
 
 import { MISSIONS, battleModeScenarios } from '../game/campaign';
 import { SCENARIOS, type ScenarioDef } from '../game/scenarios';
-import { loadingPicture, revealPercent } from './loadingPictures';
+import { loadingPicture, MAP_TIPS, revealPercent } from './loadingPictures';
 
 const $ = (id: string): HTMLElement | null => document.getElementById(id);
 let hideTimer = 0;
@@ -81,6 +81,10 @@ export const loader = {
     setText('boot-title', subtitle);
     setText('boot-date', sc?.date ?? '');
     setText('boot-sub', url ? sc?.subtitle ?? '' : subtitle);
+    // the map's own "From the history" lines (index.html rotates window.__bootTips when it is set)
+    const tips = (sc && MAP_TIPS[sc.map]) || null;
+    (window as unknown as { __bootTips?: readonly string[] | null }).__bootTips = tips;
+    if (tips) setText('boot-tip', tips[Math.floor(Math.random() * tips.length)]);
     // Start the reveal from the left edge without animating back from the last battle's full colour.
     el.classList.add('instant');
     this.progress(0.05, 'Loading');

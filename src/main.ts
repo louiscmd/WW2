@@ -175,6 +175,9 @@ class Game {
       const b = new Battle(sc, this.renderer, room);
       this.battle = b;
       this.faction = faction;
+      // the side chosen in the briefing, already before deploying: radio lines from the first seconds (and the
+      // warm-up) are for that side
+      b.playerFaction = faction;
       this.renderer.toneMappingExposure = b.world.atmosphere.exposure; // weather-adjusted
       this.player.reset();
       try {

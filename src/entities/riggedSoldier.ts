@@ -36,6 +36,8 @@ const VARIANT_COLOURS: Record<SoldierVariant, Record<string, number>> = {
   us: { trousers: 0x5a5540, legwear: 0x9a8f6a, boots: 0x5a3520, helmet: 0x4a4c34, leather: 0x5a3520, canvas: 0x8f8462, metal_paint: 0x4a4c34 },
   // Germany 1944: canvas gaiters, black ankle boots, M42 in field grey
   de44: { legwear: 0x6a6550, boots: 0x15110d, helmet: 0x50544a, leather: 0x17140f, canvas: 0x5d5c4b, metal_paint: 0x4b5148 },
+  // Red Army 1942: black kirza boots, brown leather belt and pouches, khaki canvas, the SSh-40 in dark green paint
+  su: { legwear: 0x1a1612, boots: 0x1a1612, helmet: 0x4b5236, leather: 0x4a301c, canvas: 0x6f6a4c, metal_paint: 0x4b5236 },
 };
 
 /** A glTF mesh or one of its primitives ('name', 'name_1', 'name_2' ...). */
@@ -313,7 +315,7 @@ export class RiggedSoldier {
     const uni = pickIndex(uniformsFor(faction), look.uniform).color;
     const hg = pickIndex(headgearFor(faction), look.headgear);
     const colours: Record<string, number> = { uniform: uni, skin: pickIndex(FACES, look.face).skin, ...VARIANT_COLOURS[v] };
-    const helmet = { pl: 'helmet_wz31', de: 'helmet_m35', us: 'helmet_m1', de44: 'helmet_m42' }[v];
+    const helmet = { pl: 'helmet_wz31', de: 'helmet_m35', us: 'helmet_m1', de44: 'helmet_m42', su: 'helmet_ssh40' }[v];
     const helmetOn = hg.kind.startsWith('helmet');
     const net = helmetOn && !!hg.foliage && (v === 'us' || v === 'de44');
     // rank by class (InfantryClass: 1-3 PFC / Gefreiter, 3 Obergefreiter for Germany, 6 squad leader); the 29th Division's patch, and its
@@ -325,8 +327,10 @@ export class RiggedSoldier {
       ...(net ? [`${helmet}_net`] : []),
       ...(v === 'pl' && hg.kind === 'capPL' ? ['cap_pl'] : []),
       ...(v === 'de' && hg.kind === 'capDE' ? ['cap_de'] : []),
-      ...(look.equipment.pack ? [v === 'us' ? 'pack_us' : 'pack'] : []),
-      ...(look.equipment.breadBag && v !== 'us' ? ['breadbag'] : []),
+      ...(v === 'su' && hg.kind === 'capSU' ? ['cap_su'] : []),
+      // the Red Army man's veshchmeshok and rolled greatcoat (pack_su); his canteen hangs on the belt (su_kit)
+      ...(look.equipment.pack ? [v === 'us' ? 'pack_us' : v === 'su' ? 'pack_su' : 'pack'] : []),
+      ...(look.equipment.breadBag && v !== 'us' && v !== 'su' ? ['breadbag'] : []),
       ...(v === 'us' ? ['us_patch29', ...(nco ? ['us_rank_ssgt', 'helmet_m1_nco'] : cls >= 1 && cls <= 3 ? ['us_rank_pfc'] : [])] : []),
       ...(v === 'de44' ? (nco ? ['de44_rank_uffz'] : cls === 3 ? ['de44_rank_ogefr'] : cls >= 1 && cls <= 2 ? ['de44_rank_gefr'] : []) : []),
     ]);
@@ -364,7 +368,7 @@ export class RiggedSoldier {
       const small = /^(us_patch|us_rank|de44_rank|helmet_m1_nco|helmet_m1_off)/.test(n);
       if (m.visible && ((part && Number(part[2]) > 1) || small)) this.accessories.push(m);
       // the figure's shadow: the far body and the larger kit (see setShadows)
-      const big = (part && Number(part[2]) === 1) || n === 'pack' || isPart(n, 'pack_us');
+      const big = (part && Number(part[2]) === 1) || n === 'pack' || isPart(n, 'pack_us') || isPart(n, 'pack_su');
       if ((lod && lod[1] === '2' && lod[2] === v) || (m.visible && big && !small)) this.shadowCasters.add(m);
     });
     // A living figure is culled with a sphere round its middle (2.2 m: any pose, prone included) instead of

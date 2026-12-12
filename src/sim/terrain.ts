@@ -7,6 +7,7 @@ import { jordanowTerrain } from './terrains/jordanow';
 import { mlawaTerrain } from './terrains/mlawa';
 import { tomaszowTerrain } from './terrains/tomaszow';
 import { omahaTerrain } from './terrains/omaha';
+import { stalingradTerrain } from './terrains/stalingrad';
 
 export type Surface = 'sand' | 'grass' | 'forest' | 'dirt' | 'road' | 'fieldA' | 'fieldB' | 'fieldC' | 'mud' | 'concrete';
 
@@ -1046,4 +1047,5 @@ export const TERRAINS: Record<string, TerrainDef> = {
   get mlawa() { return mlawaTerrain; },
   get tomaszow() { return tomaszowTerrain; },
   get omaha() { return omahaTerrain; },
+  get stalingrad() { return stalingradTerrain; },
 };

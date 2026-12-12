@@ -42,7 +42,8 @@ describe('emplaced weapon specifications (September 1939)', () => {
   it('fires the 7.92 mm rounds of its side with the muzzle velocity of the same gun elsewhere in the game', () => {
     for (const e of EMPLACED.filter((x) => !x.antiAircraft)) {
       const m = findMunition(e.munition);
-      expect(m.diameterMm).toBeCloseTo(8.2, 1);
+      // 7.92 x 57 Mauser (8.2 mm bullet), or the Soviet Maxim's 7.62 x 54R (7.92 mm bullet)
+      expect(m.diameterMm).toBeCloseTo(e.munition === '762x54r' ? 7.92 : 8.2, 1);
       expect(e.shield).toBe(false);
       expect(e.crew).toBeGreaterThanOrEqual(2);
       expect(totalRounds(e)).toBeGreaterThan(1000);

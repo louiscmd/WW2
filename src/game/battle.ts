@@ -33,7 +33,7 @@ import { BodyBatches } from '../entities/bodyBatch';
 import type { WeaponState } from '../entities/weapon';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
-import { buildBzura, buildCountryside, buildJordanow, buildKock, buildMlawa, buildMokra, buildOmaha, buildTomaszow, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
+import { buildBzura, buildCountryside, buildJordanow, buildKock, buildMlawa, buildMokra, buildOmaha, buildStalingrad, buildTomaszow, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
 import { World } from '../world/world';
 import { knockBuildingDebris } from '../world/buildingDamage';
 import { BreachSystem, equivalentKg, roomBlastDamage } from '../world/breach';
@@ -135,6 +135,8 @@ export class Battle implements BattleContext {
   readonly effects: Effects;
   readonly projectiles = new ProjectileSystem();
   readonly rng = new Rng(Date.now() & 0xffff);
+  /** AI soldiers each side has spawned so far (picks the next one's class from SQUAD_CLASSES). */
+  private aiFielded: Partial<Record<Faction, number>> = {};
   readonly mission: Mission;
   readonly layout: MapLayout;
   time = 0;
@@ -270,6 +272,7 @@ export class Battle implements BattleContext {
       : scenario.map === 'jordanow' ? buildJordanow(this.world)
       : scenario.map === 'mlawa' ? buildMlawa(this.world)
       : scenario.map === 'omaha' ? buildOmaha(this.world)
+      : scenario.map === 'stalingrad' ? buildStalingrad(this.world)
       : scenario.map === 'tomaszow' ? buildTomaszow(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
     if (kitRequested()) this.placeKitRow();
@@ -729,7 +732,9 @@ export class Battle implements BattleContext {
 
   /** An AI soldier: at `near`, into a boat's place, at his side's spawn; `post`: holding a defender's post. */
   spawnAISoldier(f: Faction, near?: Vector3, into?: LandingCraft, post?: { x: number; z: number }): Soldier {
-    const count = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length;
+    // every man a side has fielded so far, so reinforcements go round the whole squad mix (counting the living
+    // instead gave every replacement the same class once a side was at strength: 18 men made them all snipers)
+    const count = this.aiFielded[f] = (this.aiFielded[f] ?? -1) + 1;
     const cls = SQUAD_CLASSES[count % SQUAD_CLASSES.length];
     // an assault landing: most of the landing side's men come in by boat
     const L = this.scenario.landing;

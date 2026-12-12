@@ -161,7 +161,7 @@ class SoldierModel {
     if (uni.coat) add(this.hips, geo.coat, uniform, 0, 0.06, 0.02);
     add(this.upper, geo.head, skin, 0, 0.72, 0);
     if (face.moustache) add(this.upper, geo.moustache, mat(0x3a2c20), 0, 0.68, -0.11);
-    if (hg.kind === 'helmetPL' || hg.kind === 'helmetUS') {
+    if (hg.kind === 'helmetPL' || hg.kind === 'helmetUS' || hg.kind === 'helmetSU') {
       add(this.upper, geo.domePL, helmet, 0, 0.75, 0);
       add(this.upper, geo.brimPL, helmet, 0, 0.75, 0);
     } else if (hg.kind === 'helmetDE') {

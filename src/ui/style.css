@@ -88,7 +88,8 @@ table.stats th { color: var(--paper); font-weight: normal; letter-spacing: 0.08e
   background: linear-gradient(180deg, #ddd2b3, #cfc29e); color: #231f16; padding: 32px 38px; box-shadow: 0 20px 70px rgba(0,0,0,0.7);
   position: relative; font-size: 14px; line-height: 1.6;
 }
-.doc::before { content: 'TAJNE / GEHEIM'; position: absolute; top: 16px; right: 24px; color: rgba(179,38,43,0.55); font-family: var(--stencil); letter-spacing: 0.2em; border: 2px solid rgba(179,38,43,0.45); padding: 2px 10px; transform: rotate(4deg); }
+.doc::before { content: attr(data-stamp); position: absolute; top: 16px; right: 24px; color: rgba(179,38,43,0.55); font-family: var(--stencil); letter-spacing: 0.2em; border: 2px solid rgba(179,38,43,0.45); padding: 2px 10px; transform: rotate(4deg); }
+.doc:not([data-stamp])::before { content: 'TAJNE / GEHEIM'; }
 .doc h2 { font-family: var(--stencil); font-weight: 400; letter-spacing: 0.08em; font-size: 32px; margin: 0; }
 .doc .date { letter-spacing: 0.2em; font-size: 12px; text-transform: uppercase; margin: 6px 0 18px; }
 .doc ol { padding-left: 18px; }

@@ -33,7 +33,7 @@ export function itemIcon(kind: ItemKind, id: string): string {
     case 'ammo':
       return svg('0 0 32 32', '<rect x="6" y="8" width="20" height="2.6" rx="0.6"/>' + [8, 12.5, 17, 21.5].map((x) => `<path d="M${x} 11 h3.4 v11 l-0.6 1.5 v2.5 h-2.2 v-2.5 l-0.6 -1.5 z"/>`).join(''));
     case 'grenade':
-      return id === 'stg24'
+      return id === 'stg24' || id === 'rgd33'
         ? svg('0 0 32 32', '<rect x="5" y="14.6" width="17" height="2.8" rx="1"/><rect x="21" y="11.5" width="7.5" height="9" rx="1.5"/>')
         : svg('0 0 32 32', '<ellipse cx="16" cy="18" rx="7" ry="9"/><rect x="13.5" y="5.5" width="5" height="4.5" rx="1"/><path d="M18.5 7 q6 -1 6 4 l-1.6 0 q0 -2.6 -4.4 -2.2 z"/>');
     case 'bandage':

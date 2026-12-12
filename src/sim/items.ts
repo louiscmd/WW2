@@ -61,6 +61,11 @@ export const AMMO_PACK: Record<string, { rounds: number; kg: number; unit: strin
   // A rocket in its fibre carrying tube; a Panzerfaust is a whole new launcher (the spare one carried).
   m6a1: { rounds: 1, kg: 1.9, unit: 'one M6A1 rocket in its carrying tube' },
   pzf30: { rounds: 1, kg: 5.1, unit: 'one Panzerfaust 30 (a whole launcher)' },
+  // Soviet 1942: Mosin chargers in a paper packet, Tokarev rounds to fill a drum, the PTRD's 14.5 mm in a cloth bandoleer
+  '762x54r': { rounds: 15, kg: 0.36, unit: '15 rounds in three 5-round chargers' },
+  '762x54r_b30': { rounds: 15, kg: 0.37, unit: '15 armour-piercing rounds in three chargers' },
+  '762x25': { rounds: 35, kg: 0.42, unit: '35 rounds in a paper packet' },
+  '145x114': { rounds: 4, kg: 0.8, unit: '4 rounds of 14.5 mm' },
 };
 const pack = (munition: string) => AMMO_PACK[munition] ?? { rounds: 10, kg: 0.25, unit: '10 rounds' };
 
@@ -108,6 +113,13 @@ const WEAPON_NOTES: Record<string, string> = {
   g43: 'Gewehr 43, the German semi-automatic rifle of 1943, gas-operated with a 10-round detachable magazine. Issued a few to a company.',
   g43_zf4: 'Gewehr 43 with the 4x Zielfernrohr 4 on the rail on the right of the receiver, the German sniper and marksman rifle of 1944.',
   stg44: 'Sturmgewehr 44: the first assault rifle, firing the short 7.92 x 33 mm cartridge from a 30-round magazine. Few reached Normandy in June 1944.',
+  mosin9130: 'Mosin-Nagant rifle model 1891/30, the Red Army\'s rifle: 7.62 x 54R, five rounds from a charger, a long barrel and a hooded front sight. Over 17 million were made.',
+  mosin9130_pu: 'Sniper rifle 91/30 with the 3.5x PU telescope (1942), mounted on the left so the rifle still loads from chargers; the bolt handle is bent down. The rifle of Vasily Zaitsev at Stalingrad.',
+  ppsh41: 'Shpagin submachine gun PPSh-41: stamped steel and a birch stock, 7.62 x 25 at about 1,000 rounds a minute from a 71-round drum. "Papasha", the weapon of the storm groups.',
+  dp28: 'Degtyaryov DP light machine gun: the 47-round pan on top, gas-operated, only six moving parts. About 550 rounds a minute; the section\'s automatic weapon.',
+  ptrd41: 'Degtyaryov anti-tank rifle PTRD-41: one 14.5 mm armour-piercing incendiary round at a time, 2 metres long, through some 35 mm of armour at 100 m. Fire from the bipod, aim for the sides.',
+  tt33: 'Tokarev TT-33, the Red Army\'s pistol: 7.62 x 25, eight rounds, a fast, flat-shooting cartridge.',
+  pzb39: 'Panzerbuechse 39: the German anti-tank rifle of 1940-42, the PzB 38 made simpler. A 7.92 mm tungsten-cored round at 1,210 m/s; it bounced off the T-34.',
   panzerfaust: 'Panzerfaust 30: a throw-away launcher with a 149 mm hollow-charge warhead that goes through about 200 mm of armour. Effective at 30 m; fire it from under the arm, nobody behind you.',
 };
 
@@ -161,7 +173,10 @@ export function compatible(spec: WeaponSpec, munition: string): boolean {
   const at = (id: string): boolean => id === '792_ds' || id === '792_p318';
   // the same bore is not enough where the cases differ: 7.92 x 57 and the StG 44's 7.92 x 33 Kurz
   const kurz = (id: string): boolean => id === '792_kurz';
-  return a.diameterMm === b.diameterMm && at(spec.munition) === at(munition) && (spec.munition === '9x19') === (munition === '9x19') && kurz(spec.munition) === kurz(munition);
+  // nor between the Soviet rifle round and the Tokarev pistol round (both 7.62 mm)
+  const tok = (id: string): boolean => id === '762x25';
+  return a.diameterMm === b.diameterMm && at(spec.munition) === at(munition) && (spec.munition === '9x19') === (munition === '9x19') && kurz(spec.munition) === kurz(munition)
+    && tok(spec.munition) === tok(munition);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -186,6 +201,20 @@ const BASE_STOCK: Record<KitId, [ItemKind, string, number][]> = {
     ['weapon', 'panzerfaust', 2], ['weapon', 'p38', 3], ['weapon', 'stg44', 1],
     ['ammo', '792_ss', 40], ['ammo', '792_smk', 10], ['ammo', '9x19', 20], ['ammo', '792_kurz', 4], ['ammo', 'pzf30', 4],
     ['grenade', 'stg24', 16],
+    ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
+  ],
+  // Red Army, Stalingrad 1942
+  SU: [
+    ['weapon', 'mosin9130', 7], ['weapon', 'ppsh41', 3], ['weapon', 'dp28', 1], ['weapon', 'mosin9130_pu', 1], ['weapon', 'ptrd41', 1], ['weapon', 'tt33', 3],
+    ['ammo', '762x54r', 40], ['ammo', '762x54r_b30', 8], ['ammo', '762x25', 16], ['ammo', '145x114', 8],
+    ['grenade', 'f1', 12], ['grenade', 'rgd33', 10],
+    ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
+  ],
+  // Germany, 6th Army 1942
+  DE42: [
+    ['weapon', 'kar98k', 7], ['weapon', 'mp40', 3], ['weapon', 'mg34', 1], ['weapon', 'kar98k_zf', 1], ['weapon', 'pzb39', 1], ['weapon', 'p08', 3],
+    ['ammo', '792_ss', 40], ['ammo', '792_smk', 10], ['ammo', '9x19', 20], ['ammo', '792_p318', 8],
+    ['grenade', 'stg24', 16], ['grenade', 'geballte_ladung', 2],
     ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
   ],
   // US Army, June 1944

@@ -64,6 +64,14 @@ export const MUNITIONS: readonly Munition[] = [
   M('45acp', '.45 ACP Ball M1911', 'bullet', 0.0149, 11.5, 2.2, 265, 2, 55, 0, 78, 0),
   // 7.92 x 33 mm Kurz (Pistolenpatrone 43 m.E.): 8.1 g bullet at about 685 m/s, the StG 44 cartridge.
   M('792_kurz', '7.92x33 Kurz', 'bullet', 0.0081, 7.9, 1.1, 685, 6, 95, 0, 75, 0),
+  // Soviet Union, 1942. 7.62 x 54R: the L light ball (9.6 g, 865 m/s from the Mosin 91/30) and the B-30 armour-piercing
+  // (11.0 g, steel core, about 10 mm at 100 m). 7.62 x 25 Tokarev P: 5.5 g at about 490 m/s from the PPSh-41's 269 mm
+  // barrel (420 from the TT pistol). 14.5 x 114 B-32 for the PTRD: 64 g armour-piercing incendiary at 1,012 m/s,
+  // about 35-40 mm of plate at 100 m.
+  M('762x54r', '7.62x54R L (light ball)', 'bullet', 0.0096, 7.92, 1.15, 865, 8, 110, 0, 75, 0),
+  M('762x54r_b30', '7.62x54R B-30 (AP)', 'apBullet', 0.0110, 7.92, 1.0, 840, 11, 100, 0, 72, 0),
+  M('762x25', '7.62x25 Tokarev P', 'bullet', 0.0055, 7.85, 1.7, 490, 3, 45, 0, 78, 0),
+  M('145x114', '14.5x114 B-32 (AP-I)', 'apBullet', 0.064, 14.9, 0.9, 1012, 38, 200, 0, 65, 2),
   // Rockets and recoilless charges (hollow charge, penetration independent of velocity). M6A1: 1.59 kg, 60 mm, about
   // 0.23 kg of pentolite, 83 m/s (270 ft/s), 80-100 mm of plate. Panzerfaust 30: the 149 mm warhead with 0.8 kg of
   // TNT/RDX, about 2.9 kg in flight, 30 m/s; about 200 mm of plate (the 140 mm often quoted is the smaller-headed

@@ -11,7 +11,7 @@ export interface UniformOption {
 }
 
 /** helmetUS: the US M1 (1944); helmetDE44: the German M42 (1944). */
-export type HeadgearKind = 'helmetPL' | 'helmetDE' | 'capPL' | 'capDE' | 'helmetUS' | 'helmetDE44';
+export type HeadgearKind = 'helmetPL' | 'helmetDE' | 'capPL' | 'capDE' | 'helmetUS' | 'helmetDE44' | 'helmetSU' | 'capSU';
 
 export interface HeadgearOption {
   name: string;
@@ -74,8 +74,22 @@ const DE44_HEADGEAR: HeadgearOption[] = [
   { name: 'M42 with net', note: 'Camouflage net for foliage, common in Normandy.', kind: 'helmetDE44', foliage: true },
 ];
 
-const VARIANT_UNIFORMS: Record<SoldierVariant, UniformOption[]> = { pl: UNIFORMS[Faction.Poland], de: UNIFORMS[Faction.Germany], us: US_UNIFORMS, de44: DE44_UNIFORMS };
-const VARIANT_HEADGEAR: Record<SoldierVariant, HeadgearOption[]> = { pl: HEADGEAR[Faction.Poland], de: HEADGEAR[Faction.Germany], us: US_HEADGEAR, de44: DE44_HEADGEAR };
+/**
+ * Red Army, autumn 1942 (Stalingrad): the soldier_su model. The gymnastyorka's khaki ran from a greenish olive to a
+ * sandy khaki between makers, and washed out quickly to a pale straw colour.
+ */
+const SU_UNIFORMS: UniformOption[] = [
+  { name: 'Gymnastyorka M35', note: 'Khaki cotton field shirt, worn outside the breeches and belted, raspberry infantry collar tabs. No shoulder boards until 1943.', color: 0x7a7350 },
+  { name: 'Faded gymnastyorka', note: 'The same shirt washed out by sun and sweat to a pale straw khaki, as most were by the autumn.', color: 0x958b68 },
+  { name: 'Wartime khaki', note: 'A darker, greener wartime cloth from the 1942 factories.', color: 0x676446 },
+];
+const SU_HEADGEAR: HeadgearOption[] = [
+  { name: 'SSh-40 helmet', note: 'Soviet steel helmet of 1940: a round dome with a short flared skirt, painted green.', kind: 'helmetSU' },
+  { name: 'Pilotka', note: 'Khaki side cap with the red enamel star, the everyday headgear of the Red Army soldier.', kind: 'capSU' },
+];
+
+const VARIANT_UNIFORMS: Record<SoldierVariant, UniformOption[]> = { pl: UNIFORMS[Faction.Poland], de: UNIFORMS[Faction.Germany], us: US_UNIFORMS, de44: DE44_UNIFORMS, su: SU_UNIFORMS };
+const VARIANT_HEADGEAR: Record<SoldierVariant, HeadgearOption[]> = { pl: HEADGEAR[Faction.Poland], de: HEADGEAR[Faction.Germany], us: US_HEADGEAR, de44: DE44_HEADGEAR, su: SU_HEADGEAR };
 
 /** Uniforms of a team in the active battle, by its soldier variant (Germany's 1939 or 1944 look by the battle). */
 export const uniformsFor = (f: Faction): UniformOption[] => VARIANT_UNIFORMS[soldierVariant(f)] ?? UNIFORMS[Faction.Poland];

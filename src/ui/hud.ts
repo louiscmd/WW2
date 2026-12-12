@@ -20,7 +20,7 @@ import { drawEmplacedHud } from './emplacedHud';
 
 /** Short HUD names of the grenades. */
 const GRENADE_LABEL: Record<string, string> = {
-  stg24: 'Stg. 24', wz24: 'wz. 24', wz33: 'wz. 33', mk2: 'Mk 2', geballte_ladung: 'Geballte Ladung', wiazka_wz33: 'Wiązka wz. 33',
+  stg24: 'Stg. 24', wz24: 'wz. 24', wz33: 'wz. 33', mk2: 'Mk 2', f1: 'F-1', rgd33: 'RGD-33', geballte_ladung: 'Geballte Ladung', wiazka_wz33: 'Wiązka wz. 33',
 };
 
 const FONT = '"Courier New", Courier, monospace';
@@ -588,7 +588,7 @@ export class Hud {
     const slots: { label: string; count: string; icon: (x: number, y: number) => void; has: boolean }[] = [
       { label: s.weapons[0].spec.short ?? short(s.weapons[0].spec.name), count: `${s.weapons[0].ammo}/${s.weapons[0].reserve}${modeTag(s.weapons[0])}`, icon: (x, y) => this.iconGun(x, y, s.weapons[0].spec.category), has: true },
       { label: s.weapons[1] ? s.weapons[1].spec.short ?? short(s.weapons[1].spec.name) : '—', count: s.weapons[1] ? `${s.weapons[1].ammo}/${s.weapons[1].reserve}` : '', icon: (x, y) => this.iconGun(x, y, s.weapons[1]?.spec.category ?? 'pistol'), has: s.weapons.length > 1 },
-      { label: GRENADE_LABEL[s.grenadeId] ?? 'wz. 33', count: `×${s.grenades}`, icon: (x, y) => this.iconGrenade(x, y, s.grenadeId === 'stg24' || s.grenadeId === 'geballte_ladung'), has: s.grenades > 0 },
+      { label: GRENADE_LABEL[s.grenadeId] ?? 'wz. 33', count: `×${s.grenades}`, icon: (x, y) => this.iconGrenade(x, y, s.grenadeId === 'stg24' || s.grenadeId === 'geballte_ladung' || s.grenadeId === 'rgd33'), has: s.grenades > 0 },
       { label: 'Bandage', count: `×${s.bandages}`, icon: (x, y) => this.iconBandage(x, y), has: s.bandages > 0 },
       s.repairKits > 0
         ? { label: 'Repair kit', count: `×${s.repairKits}`, icon: (x, y) => this.iconKit(x, y, false), has: true }

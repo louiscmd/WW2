@@ -106,7 +106,39 @@ export const WEAPONS: readonly WeaponSpec[] = [
   W('mg15', 'MG 15 (flexible)', DE, 'aircraftGun', 'auto', '792_smk', 785, 1000, 75, 375, 3.0, 0, 0, 0.6, 0.6, 50, 8.1, 1.08, 3),
   W('mg_ff', 'MG FF 20 mm', DE, 'aircraftGun', 'auto', '20_mgff_he', 600, 520, 60, 0, 0, 0, 0, 0.35, 0.35, 50, 26.3, 1.37, 1),
   ...WEAPONS_1944(),
+  ...WEAPONS_SU42(),
 ];
+
+/**
+ * Autumn 1942 (Stalingrad): the Red Army's weapons (models from tools/blender/weapons_su.py) and the German
+ * Panzerbuechse 39. Figures from the Soviet manuals (NSD 1938, the PPSh-41 and DP manuals) and standard references.
+ */
+function WEAPONS_SU42(): WeaponSpec[] {
+  const su = (w: WeaponSpec, extra: Partial<WeaponSpec>): WeaponSpec => ({ ...w, nation: 'SU', ...extra });
+  const de = (w: WeaponSpec, extra: Partial<WeaponSpec>): WeaponSpec => ({ ...w, nation: 'DE', ...extra });
+  return [
+    // Mosin-Nagant 91/30: 7.62 x 54R, five rounds from a charger, 4.0 kg, 1.232 m without the bayonet, 865 m/s.
+    // The bolt is stiffer than the Mauser's (a little slower cycle); sights in metres from 1930 (the arshin before).
+    su(W('mosin9130', 'Mosin-Nagant 91/30', PL, 'rifle', 'bolt', '762x54r', 865, 45, 5, 45, 3.5, 3.4, 0.8, 2.2, 0.055, 55, 4.0, 1.232, 0), { short: 'Mosin 91/30' }),
+    // Sniper 91/30 with the PU (3.5x, 1942): the bolt handle bent down, loaded with chargers past the side-mounted
+    // scope. The PU's reticle is the post with side bars; field about 4.5 deg true, ~20 deg in game terms.
+    su(W('mosin9130_pu', 'Mosin 91/30 PU (sniper)', PL, 'sniper', 'bolt', '762x54r', 865, 38, 5, 40, 4.0, 3.5, 0.8, 2.6, 0.03, 15, 4.3, 1.232, 0, true), { short: 'Mosin PU', scopeFov: 20, reticle: 'post' }),
+    // PPSh-41: 7.62 x 25, the 71-round drum (the 35-round box came in 1942-43), about 1,000 rpm, 490 m/s, 5.45 kg with
+    // a loaded drum, 843 mm. Two drums were the issue (one in the gun); the drum is slow to load.
+    su(W('ppsh41', 'PPSh-41', PL, 'smg', 'auto', '762x25', 490, 1000, 71, 142, 4.0, 0.7, 0.5, 2.2, 0.6, 60, 5.45, 0.843, 0), { short: 'PPSh-41' }),
+    // DP (DP-27/28): 7.62 x 54R, the 47-round pan on top, about 550 rpm, 840 m/s, 9.1 kg empty, 1.27 m, bipod. The
+    // gunner's crew carried the pans in a steel box (three spare here).
+    su(W('dp28', 'Degtyaryov DP', PL, 'lmg', 'auto', '762x54r', 840, 550, 47, 141, 4.2, 1.4, 0.6, 3.2, 0.26, 55, 9.1, 1.27, 0), { short: 'DP' }),
+    // PTRD-41: single shot, 14.5 x 114, 17.3 kg, 2.0 m, the breech opens itself on recoil. Two-man crew; 35-40 mm at
+    // 100 m: side armour of the Panzer III and IV, the tracks and vision slits of anything.
+    su(W('ptrd41', 'PTRD-41', PL, 'atRifle', 'single', '145x114', 1012, 10, 1, 24, 2.6, 7.5, 1.2, 4.0, 0.07, 50, 17.3, 2.0, 0), { short: 'PTRD' }),
+    // Tokarev TT-33: 7.62 x 25, eight rounds, 420 m/s, 0.85 kg, 196 mm; one spare magazine.
+    su(W('tt33', 'Tokarev TT-33', PL, 'pistol', 'semi', '762x25', 420, 240, 8, 8, 2.2, 2.2, 0.9, 1.6, 0.3, 65, 0.85, 0.196, 0), { short: 'TT-33' }),
+    // Panzerbuechse 39: the PzB 38 simplified (dropping breech worked by the pistol grip), the German infantry's anti-
+    // tank rifle of 1940-42; no model of its own yet (the PzB 38's stands in, they look much alike).
+    de(W('pzb39', 'Panzerbuechse 39', DE, 'atRifle', 'single', '792_p318', 1210, 20, 1, 30, 2.4, 6.0, 1.0, 3.5, 0.08, 50, 12.6, 1.62, 0), { short: 'PzB 39' }),
+  ];
+}
 
 /**
  * June 1944 (Omaha Beach): the US Army's weapons and the German Army's of 1944. Figures from the field manuals of
@@ -260,8 +292,36 @@ const DE44_LOADOUTS: readonly Loadout[] = [
   L(DE, InfantryClass.SquadLeader, 'mp40', 'p38', 2, 0, 0, 1.0, 'Gruppenfuehrer with the MP 40; AI squad follows you.'),
 ];
 
-/** Kit of a team: a nation's, and Germany's of 1939 or of 1944 (against anyone but Poland, as its uniforms). */
-export type KitId = 'PL' | 'DE' | 'DE44' | 'US';
+/**
+ * Red Army, autumn 1942 (Stalingrad, 62nd Army). The rifle section had Mosin rifles and a DP; the storm groups in
+ * the city carried as many PPSh-41s as they could get; the PTRD came from the battalion's anti-tank rifle company.
+ */
+const SU_LOADOUTS: readonly Loadout[] = [
+  L(PL, InfantryClass.Rifleman, 'mosin9130', undefined, 2, 0, 0, 1.0, 'Krasnoarmeyets with the Mosin-Nagant 91/30: five rounds, a stiff bolt, hits hard.'),
+  L(PL, InfantryClass.Medic, 'tt33', undefined, 4, 12, 0, 1.0, 'Sanitar: treats wounded comrades (H). Many of them were women, dragging the wounded out under fire.'),
+  L(PL, InfantryClass.MachineGunner, 'dp28', 'tt33', 2, 0, 0, 0.86, 'DP gunner, the section\'s base of fire: 47 rounds in the pan on top.'),
+  L(PL, InfantryClass.Sniper, 'mosin9130_pu', 'tt33', 2, 0, 0, 1.0, 'Snayper with the 91/30 and the 3.5x PU scope, as Vasily Zaitsev in the factory district.'),
+  L(PL, InfantryClass.Engineer, 'mosin9130', undefined, 2, 0, 6, 1.0, 'Sapyor: repairs vehicles (H near a vehicle).'),
+  L(PL, InfantryClass.AntiTank, 'ptrd41', 'tt33', 2, 0, 0, 0.8, 'PTRD-41 anti-tank rifle: one 14.5 mm round at a time, through the side of a Panzer III.'),
+  L(PL, InfantryClass.SquadLeader, 'ppsh41', 'tt33', 2, 0, 0, 1.0, 'Section leader with the PPSh-41 and its 71-round drum; AI squad follows you.'),
+];
+
+/** German infantry of 1942 in the east (6th Army at Stalingrad): MP 40, MG 34, PzB 39; no Panzerfaust until 1943. */
+const DE42_LOADOUTS: readonly Loadout[] = [
+  L(DE, InfantryClass.Rifleman, 'kar98k', undefined, 2, 0, 0, 1.0, 'Schuetze with the Karabiner 98k.'),
+  L(DE, InfantryClass.Medic, 'p08', undefined, 4, 12, 0, 1.0, 'Sanitaeter: treats wounded comrades (H).'),
+  L(DE, InfantryClass.MachineGunner, 'mg34', 'p08', 2, 0, 0, 0.85, 'MG 34 gunner, the squad\'s base of fire.'),
+  L(DE, InfantryClass.Sniper, 'kar98k_zf', 'p08', 2, 0, 0, 1.0, 'Scharfschuetze with the Karabiner 98k and a telescope.'),
+  L(DE, InfantryClass.Engineer, 'kar98k', undefined, 2, 0, 6, 1.0, 'Pionier: repairs vehicles (H near a vehicle).'),
+  L(DE, InfantryClass.AntiTank, 'pzb39', 'p08', 2, 0, 0, 0.84, 'Panzerbuechse 39: little use against a T-34 by 1942, but it still kills light tanks and crews.'),
+  L(DE, InfantryClass.SquadLeader, 'mp40', 'p08', 2, 0, 0, 1.0, 'Gruppenfuehrer with the MP 40; AI squad follows you.'),
+];
+
+/**
+ * Kit of a team: a nation's, and Germany's of 1939, 1942 (against the Soviet Union) or 1944 (against anyone but
+ * Poland and the Soviet Union, as its uniforms).
+ */
+export type KitId = 'PL' | 'DE' | 'DE44' | 'US' | 'SU' | 'DE42';
 
 /** Infantry kit by nation. A nation without its own kit uses its team's 1939 kit (Poland or Germany). */
 const KITS: Record<KitId, readonly Loadout[]> = {
@@ -269,6 +329,8 @@ const KITS: Record<KitId, readonly Loadout[]> = {
   DE: LOADOUTS.filter((l) => l.side === DE),
   DE44: DE44_LOADOUTS,
   US: US_LOADOUTS,
+  SU: SU_LOADOUTS,
+  DE42: DE42_LOADOUTS,
 };
 
 /** Nation whose kit a team carries in the active battle. */
@@ -280,6 +342,7 @@ export const kitNation = (side: Faction): CountryId => {
 /** Kit a team carries in the active battle: Germany's 1944 kit goes with its 1944 soldiers (soldierVariant). */
 export const kitOf = (side: Faction): KitId => {
   const n = kitNation(side) as KitId;
+  if (n === 'DE' && nationOf(side === PL ? DE : PL) === 'SU') return 'DE42';
   return n === 'DE' && soldierVariant(side) === 'de44' ? 'DE44' : n;
 };
 
@@ -412,6 +475,11 @@ export const GRENADES: readonly GrenadeSpec[] = [
   { id: 'stg24', name: 'Stielhandgranate 24', side: DE, fuse: 4.5, explosiveKg: 0.17, fragmentation: false, massKg: 0.6, throwSpeed: 20, note: 'Stick grenade: long throw, blast effect.' },
   // Mk 2 "pineapple": 595 g, about 57 g of flaked TNT (EC powder in the early ones), M204 or M10A3 fuze of 4-5 s.
   { id: 'mk2', name: 'Mk 2 fragmentation grenade', side: US, fuse: 4.5, explosiveKg: 0.057, fragmentation: true, massKg: 0.595, throwSpeed: 16.5, note: 'Cast-iron "pineapple" defensive grenade: throw from cover, splinters fly far.' },
+  // Soviet, 1942. F-1 "limonka": 600 g, cast-iron body, 60 g of TNT, UZRG fuze of 3.2-4.2 s; splinters to 200 m.
+  // RGD-33: stick grenade, 85 g of TNT, 750 g with the notched-steel fragmentation sleeve (as the model; 500 g
+  // without it), a fuze of 3.5-4 s armed by a swing of the handle. The handle throws it further than the F-1.
+  { id: 'f1', name: 'F-1 grenade', side: PL, fuse: 3.8, explosiveKg: 0.06, fragmentation: true, massKg: 0.6, throwSpeed: 16, note: 'Cast-iron "limonka" defensive grenade: throw it from cover, the splinters fly far.' },
+  { id: 'rgd33', name: 'RGD-33 grenade', side: PL, fuse: 3.8, explosiveKg: 0.085, fragmentation: true, massKg: 0.75, throwSpeed: 18, note: 'Stick grenade in its fragmentation sleeve: the handle throws it further than the F-1. Splinters: throw from cover.' },
 ];
 
 export const findGrenade = (id: string): GrenadeSpec => {
@@ -466,6 +534,17 @@ const ARMOURY: Record<KitId, Armoury> = {
     at: 'panzerfaust', atAmmo: 'pzf30', leader: ['mp40', 'kar98k', 'g43'], leaderAmmo: ['9x19', '792_ss'], nades: ['stg24'], ball: '792_ss',
   },
   // US Army 1944. Still to come: the M1 Carbine, the M1919A4 (crewed) and the M3 "Grease Gun".
+  // Red Army 1942: the SVT-40 and PPD-40 are still to come. The RGD-33 was the infantryman's grenade of 1942 (the F-1
+  // the defensive one, from the crates)
+  SU: {
+    pistol: 'tt33', rifles: ['mosin9130'], lmg: 'dp28', lmgAmmo: ['762x54r', '762x54r_b30'], sniper: ['mosin9130_pu'],
+    at: 'ptrd41', atAmmo: '145x114', leader: ['ppsh41', 'mosin9130'], leaderAmmo: ['762x25', '762x54r'], nades: ['rgd33', 'f1'], ball: '762x54r',
+  },
+  // Germany 1942 in the east
+  DE42: {
+    pistol: 'p08', rifles: ['kar98k'], lmg: 'mg34', lmgAmmo: ['792_ss', '792_smk'], sniper: ['kar98k_zf'],
+    at: 'pzb39', atAmmo: '792_p318', leader: ['mp40', 'kar98k'], leaderAmmo: ['9x19', '792_ss'], nades: ['stg24'], ball: '792_ss',
+  },
   US: {
     pistol: 'm1911', rifles: ['m1garand'], lmg: 'bar', lmgAmmo: ['3006_m2', '3006_ap'], sniper: ['m1903a4'],
     at: 'bazooka', atAmmo: 'm6a1', leader: ['thompson', 'm1garand'], leaderAmmo: ['45acp', '3006_m2'], nades: ['mk2'], ball: '3006_m2',

@@ -1016,9 +1016,13 @@ export class Ui {
           ? ['Intercept the bomber formation before the target.', 'Shoot down at least four bombers.', 'Do not let three bombers release over the railway junction.']
           : ['Escort the bombers to the railway junction.', 'Three bombers must complete their bomb run.', 'Keep the Polish P.11c fighters off the bombers.']
         : sc.zones.map((z, i) => `${i + 1}. ${faction === sc.attacker ? 'Capture' : 'Hold'} ${z.name}`);
+      // the "secret" stamp in the languages of the two armies of this battle
+      const SECRET: Partial<Record<string, string>> = { PL: 'TAJNE', DE: 'GEHEIM', SU: 'СЕКРЕТНО', US: 'SECRET', UK: 'SECRET', CA: 'SECRET', FR: 'SECRET', JP: '軍事機密', IT: 'SEGRETO', FI: 'SALAINEN', NO: 'HEMMELIG' };
+      const sn = scenarioNations(sc);
+      const stamp = [...new Set([Faction.Poland, Faction.Germany].map((f) => SECRET[nationOf(f, sn)] ?? 'SECRET'))].join(' / ');
       const el = this.mount(`
         <div class="briefing">
-          <div class="doc">
+          <div class="doc" data-stamp="${esc(stamp)}">
             <h2>${esc(sc.title.toUpperCase())}</h2>
             <div class="date">${esc(sc.date)} · ${esc(sc.subtitle)}</div>
             <p>${esc(sc.briefing[faction])}</p>
@@ -1071,14 +1075,31 @@ export class Ui {
     g.putImageData(img, 0, 0);
     const px = (x: number): number => (x - t.minX) / sx, pz = (z: number): number => (z - t.minZ) / sz;
     g.font = 'bold 11px Courier New';
+    // labels placed beside their circle where they overlap no label already drawn (objectives close together, as at
+    // Stalingrad, would otherwise print over each other)
+    const placed: [number, number, number, number][] = [];
     sc.zones.forEach((z, i) => {
       g.strokeStyle = '#b3262b';
       g.lineWidth = 2;
       g.beginPath();
-      g.arc(px(z.x), pz(z.z), Math.max(5, z.radius / sx), 0, Math.PI * 2);
+      const cx = px(z.x), cy = pz(z.z), r = Math.max(5, z.radius / sx);
+      g.arc(cx, cy, r, 0, Math.PI * 2);
       g.stroke();
       g.fillStyle = '#f1e8cf';
-      g.fillText(`${i + 1} ${z.name}`, px(z.x) + 8, pz(z.z) - 6);
+      const text = `${i + 1} ${z.name}`, tw = g.measureText(text).width, th = 12;
+      const spots: [number, number][] = [[cx + 8, cy - 6], [cx + 8, cy + r + 12], [cx - tw - 8, cy - 6], [cx + 8, cy - r - 4], [cx - tw / 2, cy + r + 12], [cx - tw - 8, cy + r + 12]];
+      const fits = ([x, y]: [number, number]): boolean => x >= 2 && x + tw <= W - 2 && y - th >= 0 && y <= H - 2
+        && !placed.some(([a, b2, w2, h2]) => x < a + w2 && x + tw > a && y - th < b2 && y > b2 - h2)
+        && !sc.zones.some((o) => {
+          // nor across another objective's circle
+          if (o === z) return false;
+          const ox = px(o.x), oy = pz(o.z), orr = Math.max(5, o.radius / sx);
+          const qx = Math.max(x, Math.min(ox, x + tw)), qy = Math.max(y - th, Math.min(oy, y));
+          return Math.hypot(qx - ox, qy - oy) < orr;
+        });
+      const [lx, ly] = spots.find(fits) ?? spots[0];
+      placed.push([lx, ly, tw, th]);
+      g.fillText(text, lx, ly);
     });
     g.fillStyle = faction === sc.attacker ? '#f1e8cf' : '#c7c7c7';
     g.fillText('N ↑', W - 30, 16);

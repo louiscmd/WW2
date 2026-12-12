@@ -1,6 +1,6 @@
 // Authored 3D models (glTF from the Blender scripts in tools/blender/). Loaded once at start-up and
 // cloned per use; geometry and materials are shared between clones.
-import { AnimationClip, BoxGeometry, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, ShaderChunk, Texture, Vector3 } from 'three';
+import { AnimationClip, BoxGeometry, BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, ShaderChunk, SkinnedMesh, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchKitMaterial } from './breach';
@@ -35,10 +35,20 @@ const WEAPON_FILES: Record<string, string> = {
   g43_zf4: 'g43_zf4',
   stg44: 'stg44',
   panzerfaust: 'panzerfaust',
+  // Red Army, Stalingrad 1942 (tools/blender/weapons_su.py)
+  mosin9130: 'mosin9130',
+  mosin9130_pu: 'mosin9130_pu',
+  ppsh41: 'ppsh41',
+  dp28: 'dp28',
+  ptrd41: 'ptrd41',
+  tt33: 'tt33',
+  // the PzB 39 has no model of its own yet: the PzB 38's stands in
+  pzb39: 'pzb38',
 };
 
 /** Models with the physically based finishes of tools/blender/pbr.py (see limitSkyGlare). */
-const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38', 'mors_wz39', 'm1garand', 'm1903a4', 'thompson', 'bar', 'm1911', 'bazooka', 'mp40', 'mg42', 'p38', 'g43', 'g43_zf4', 'stg44', 'panzerfaust']);
+const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38', 'mors_wz39', 'm1garand', 'm1903a4', 'thompson', 'bar', 'm1911', 'bazooka', 'mp40', 'mg42', 'p38', 'g43', 'g43_zf4', 'stg44', 'panzerfaust',
+  'mosin9130', 'mosin9130_pu', 'ppsh41', 'dp28', 'ptrd41', 'tt33']);
 
 const IBL_LINE = 'radiance += iblRadiance;';
 
@@ -87,6 +97,51 @@ let soldier: { scene: Group; animations: AnimationClip[] } | null = null;
 export const soldierAsset = (): { scene: Group; animations: AnimationClip[] } | null => soldier;
 let loading: Promise<void> | null = null;
 
+/**
+ * Soldier variants exported in files of their own (tools/blender/soldier_su.py: the Red Army of 1942), with the
+ * same skeleton and rest pose as soldier.glb: their skinned meshes are re-bound to soldier.glb's skeleton.
+ */
+const SOLDIER_VARIANT_FILES = ['soldier_su'];
+
+/**
+ * Moves the skinned meshes of a variant file into the main soldier scene, bound to the main skeleton: each
+ * vertex's joint indices are mapped from the variant's bone list to the main one by bone name, and the mesh takes
+ * the main body's bind matrix (both files are exported from the same rest pose).
+ */
+function mergeSoldierVariant(main: Group, extra: Group): void {
+  let ref: SkinnedMesh | null = null;
+  main.traverse((o) => {
+    const m = o as SkinnedMesh;
+    if (!ref && m.isSkinnedMesh && m.skeleton) ref = m;
+  });
+  if (!ref) return;
+  const host = ref as SkinnedMesh;
+  const index = new Map(host.skeleton.bones.map((b, i) => [b.name, i]));
+  const meshes: SkinnedMesh[] = [];
+  extra.traverse((o) => {
+    const m = o as SkinnedMesh;
+    if (m.isSkinnedMesh && m.skeleton) meshes.push(m);
+  });
+  for (const m of meshes) {
+    const map = m.skeleton.bones.map((b) => index.get(b.name) ?? 0);
+    const geom = m.geometry.clone();
+    const si = geom.getAttribute('skinIndex');
+    const out = new Uint16Array(si.count * 4);
+    for (let i = 0; i < si.count; i++) {
+      out[i * 4] = map[si.getX(i)];
+      out[i * 4 + 1] = map[si.getY(i)];
+      out[i * 4 + 2] = map[si.getZ(i)];
+      out[i * 4 + 3] = map[si.getW(i)];
+    }
+    geom.setAttribute('skinIndex', new BufferAttribute(out, 4));
+    const sm = new SkinnedMesh(geom, m.material);
+    sm.name = m.name;
+    sm.castShadow = m.castShadow;
+    host.parent!.add(sm);
+    sm.bind(host.skeleton, host.bindMatrix);
+  }
+}
+
 /** Loads all authored models. Safe to call repeatedly. */
 export function loadModels(): Promise<void> {
   if (loading) return loading;
@@ -104,8 +159,16 @@ export function loadModels(): Promise<void> {
       }
     });
   }).catch((e) => console.warn('model failed', f, e))).concat(
-    loader.loadAsync('/models/soldier.glb').then((g) => {
-      soldier = { scene: g.scene, animations: g.animations };
+    Promise.all([
+      loader.loadAsync('/models/soldier.glb'),
+      // nations built in files of their own (same body, skeleton and rest pose): their meshes join the soldier
+      ...SOLDIER_VARIANT_FILES.map((f) => loader.loadAsync(`/models/${f}.glb`).catch((e) => {
+        console.warn('soldier variant failed', f, e);
+        return null;
+      })),
+    ]).then(([g, ...variants]) => {
+      for (const v of variants) if (v) mergeSoldierVariant(g!.scene, v.scene);
+      soldier = { scene: g!.scene, animations: g!.animations };
     }).catch((e) => console.warn('soldier model failed', e)),
   )).then(() => undefined);
   return loading;

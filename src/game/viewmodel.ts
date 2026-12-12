@@ -39,6 +39,9 @@ import { bundleMesh, bundleModelReady, grenadeModel } from '../entities/grenade'
 const EYE_RELIEF: Record<string, number> = {
   rkm_wz28: 0.13, mg34: 0.38, mp38: 0.27, mors_wz39: 0.36, kar98k_zf: 0.085, kbk_wz29_scoped: 0.085, kb_ppanc_wz35: 0.64, pzb38: 0.66,
   m1garand: 0.12, thompson: 0.14, bar: 0.13, mp40: 0.27, mg42: 0.40, stg44: 0.30, bazooka: 0.08, panzerfaust: 0.42,
+  // 1942 Soviet: the PPSh's L-flip rear sight on the receiver, the DP's tangent sight well forward of the pan, the
+  // PTRD's sight on the left of the long barrel (as the PzB 38's, the eye kept well back)
+  ppsh41: 0.27, dp28: 0.38, ptrd41: 0.62, pzb39: 0.66,
 };
 const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.38 : spec.scoped ? 0.085 : 0.22);
 /**
@@ -161,8 +164,9 @@ export class ViewModel {
       } else if (grenadeModel(s.grenadeId)) {
         // Mk 2 held lever against the palm, fuze up
         const m = grenadeModel(s.grenadeId)!;
-        m.rotation.set(0, 0, Math.PI / 2);
-        m.position.set(0.01, 0.01, -0.03);
+        // (the RGD-33 by its handle, head up)
+        m.rotation.set(0, 0, s.grenadeId === 'rgd33' ? -Math.PI / 2 : Math.PI / 2);
+        m.position.set(0.01, s.grenadeId === 'rgd33' ? 0.02 : 0.01, -0.03);
         m.traverse((o) => { o.frustumCulled = false; });
         this.item.add(m);
       } else if (s.grenadeId === 'stg24') {

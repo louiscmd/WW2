@@ -28,7 +28,7 @@ export interface NationProfile {
    * Nations without a model of their own borrow one. Germany's 1939 or 1944 look depends on the battle
    * (soldierVariant).
    */
-  body: 'PL' | 'DE' | 'US';
+  body: 'PL' | 'DE' | 'US' | 'SU';
   /** Colour overrides for the soldier's model materials (helmet, legwear, boots, leather, canvas, metal_paint). */
   colours?: Partial<Record<'helmet' | 'legwear' | 'boots' | 'leather' | 'canvas' | 'metal_paint', number>>;
   /** Cavalry horses at the team's spawns (only the Polish Army of 1939). */
@@ -77,10 +77,16 @@ export const NATION_PROFILES: Partial<Record<CountryId, NationProfile>> = {
   SU: {
     label: 'SSSR',
     army: 'Red Army',
-    names: ['Ivanov', 'Smirnov', 'Kuznetsov', 'Popov', 'Vasiliev', 'Petrov', 'Sokolov', 'Mikhailov', 'Fedorov', 'Morozov', 'Volkov', 'Alekseev'],
-    squad: (n) => `${n}. otdeleniye`,
-    ranks: ['Krasnoarmeyets', 'Krasnoarmeyets', 'Yefreytor', 'Yefreytor', 'Krasnoarmeyets', 'Krasnoarmeyets', 'Serzhant'],
-    body: 'PL',
+    // the 62nd Army at Stalingrad drew its men from the whole Union: Russian, Ukrainian, Belarusian, Kazakh,
+    // Georgian, Uzbek and Tatar names (Sgt Pavlov's group in the house on 9 January Square was of eleven nationalities)
+    names: ['Ivanov', 'Smirnov', 'Kuznetsov', 'Popov', 'Vasiliev', 'Petrov', 'Sokolov', 'Mikhailov', 'Fedorov', 'Morozov', 'Volkov', 'Alekseev',
+      'Shevchenko', 'Bondarenko', 'Kovalenko', 'Abdullayev', 'Nurpeisov', 'Gogidze', 'Sabgaida', 'Glushchenko', 'Turgunov', 'Ramazanov'],
+    squad: (n) => `${n}-ye otdeleniye`,
+    // 1942 ranks: krasnoarmeyets (private), yefreytor (lance corporal: the DP gunner and the medic orderly),
+    // mladshiy serzhant leading a section
+    ranks: ['Krasnoarmeyets', 'Yefreytor', 'Yefreytor', 'Krasnoarmeyets', 'Krasnoarmeyets', 'Krasnoarmeyets', 'Mladshiy serzhant'],
+    // Red Army, autumn 1942 (Stalingrad): its own soldier model (public/models/soldier_su.glb)
+    body: 'SU',
     cavalry: false,
   },
   UK: {
@@ -148,17 +154,19 @@ export const sideLabel = (f: Faction, n: SideNations = active): string => profil
 
 /**
  * Soldier model variant of a team (mesh groups in public/models/soldier.glb): 'pl' and 'de' the 1939 soldiers,
- * 'us' the US Army of June 1944, 'de44' the German infantry of 1944 (M43 blouse, M42 helmet, gaiters). Germany
- * wears its 1939 look against Poland and its 1944 look against anyone else (the US and UK in Normandy).
+ * 'us' the US Army of June 1944, 'de44' the German infantry of 1944 (M43 blouse, M42 helmet, gaiters), 'su' the Red Army
+ * of 1942 (soldier_su.glb). Germany wears its M36 look against Poland and the Soviet Union (Stalingrad, 1942) and its
+ * 1944 look against anyone else (the US and UK in Normandy).
  */
-export type SoldierVariant = 'pl' | 'de' | 'us' | 'de44';
+export type SoldierVariant = 'pl' | 'de' | 'us' | 'de44' | 'su';
 
 export function soldierVariant(f: Faction, n: SideNations = active): SoldierVariant {
   const nation = nationOf(f, n);
   if (nation === 'DE') {
     const foe = nationOf(f === Faction.Germany ? Faction.Poland : Faction.Germany, n);
-    return foe === 'PL' ? 'de' : 'de44';
+    // the M36 field blouse and M35 helmet were still the German infantry's dress in the east in 1942 (Stalingrad)
+    return foe === 'PL' || foe === 'SU' ? 'de' : 'de44';
   }
   const body = profileOf(f, n).body;
-  return body === 'US' ? 'us' : body === 'DE' ? 'de' : 'pl';
+  return body === 'US' ? 'us' : body === 'SU' ? 'su' : body === 'DE' ? 'de' : 'pl';
 }

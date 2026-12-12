@@ -15,6 +15,7 @@ import { findAircraft } from '../sim/flight';
 import { jordanowEvents } from './battles/jordanow';
 import { mlawaEvents } from './battles/mlawa';
 import { omahaEvents } from './battles/omaha';
+import { stalingradEvents } from './battles/stalingrad';
 import { tomaszowEvents } from './battles/tomaszow';
 
 export interface ScriptedEvent {
@@ -491,6 +492,7 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
   if (map === 'mlawa') return mlawaEvents();
   if (map === 'tomaszow') return tomaszowEvents();
   if (map === 'omaha') return omahaEvents();
+  if (map === 'stalingrad') return stalingradEvents();
   // Air theatre
   return [
     { id: 'distant-guns', at: 60, repeat: 60, run: (bb) => distantGuns(bb, rand(bb.rng, 250, 310), 8000) },
