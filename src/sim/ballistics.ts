@@ -78,6 +78,16 @@ export const MUNITIONS: readonly Munition[] = [
   // Panzerfaust 30 klein / Faustpatrone). Drag factors are estimates.
   M('m6a1', '2.36 in rocket M6A1 (HEAT)', 'heat', 1.59, 60, 2.6, 83, 90, 300, 0.23, 80, 0),
   M('pzf30', 'Panzerfaust 30 hollow charge', 'heat', 2.9, 149, 1.5, 30, 200, 400, 0.8, 80, 0),
+  // Tarawa 1943. 6.5 x 50 mm SR Arisaka (Type 38 ball, 9 g spitzer at about 762 m/s from the Type 38 rifle) and
+  // 7.7 x 58 mm Arisaka (Type 99 ball, 11.8 g at about 730 m/s from the Type 99 rifle); 8 x 22 mm Nambu (6.6 g at
+  // about 290 m/s); .30 Carbine M1 (7.1 g at 600 m/s, 1,990 ft/s, from the 18 in barrel of the M1 carbine).
+  M('65_arisaka', '6.5x50 Arisaka Type 38', 'bullet', 0.0090, 6.7, 1.15, 762, 7, 95, 0, 76, 0),
+  M('77_arisaka', '7.7x58 Arisaka Type 99', 'bullet', 0.0118, 7.9, 1.0, 730, 8.5, 112, 0, 75, 0),
+  M('8_nambu', '8x22 Nambu', 'bullet', 0.0066, 8.1, 2.0, 290, 1.5, 40, 0, 78, 0),
+  M('30_carbine', '.30 Carbine Ball M1', 'bullet', 0.0071, 7.8, 1.8, 600, 4, 70, 0, 77, 0),
+  // 50 mm Type 89 HE shell of the "knee mortar" (Type 89 grenade discharger): 0.79 kg with about 0.15 kg of TNT;
+  // 670 m at 45 degrees means some 85 m/s at the muzzle.
+  M('50_type89_he', '50 mm Type 89 HE shell', 'shellHE', 0.79, 50, 2.0, 85, 3, 220, 0.15, 80, 0),
   // Aircraft cannon
   M('20_mgff_he', '20 mm MG FF HE', 'cannonHE', 0.092, 20, 1.6, 600, 6, 160, 0.0186, 70, 0),
   // Tank guns

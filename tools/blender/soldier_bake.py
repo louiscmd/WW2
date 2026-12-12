@@ -270,7 +270,7 @@ def _bake_material(img, emit_ao=False, mud=False):
 
 
 def bake_nation(lows, kinds, occluders, J, nation, size=2048, dsize=1024):
-    if nation in ('us', 'de44'):  # the 1944 variants: half-size normal map keeps the GLB small
+    if nation in ('us', 'de44', 'jp', 'usmc'):  # the 1944 variants: half-size normal map keeps the GLB small
         size = 1024
     """Bakes the normal and detail maps for one nation's garments. `occluders`: everything that should
     shade the cloth (the nation's kit, the visible skin). Returns (normal image, detail image)."""
@@ -445,6 +445,9 @@ LOD_TINT = {
     'pl': {'uniform': 0x6b6a45, 'skin': 0xd9a585, 'legwear': 0x5d5a3c, 'boots': 0x3a2414, 'helmet': 0x5a5c42, 'leather': 0x4a2e1a, 'canvas': 0x6b6547, 'metal_paint': 0x58593f},
     'us': {'uniform': 0x6b6247, 'trousers': 0x5a5540, 'skin': 0xd9a585, 'legwear': 0x9a8f6a, 'boots': 0x5a3520, 'helmet': 0x4a4c34, 'leather': 0x5a3520, 'canvas': 0x8f8462, 'metal_paint': 0x4a4c34},
     'de44': {'uniform': 0x5d5f52, 'skin': 0xd9a585, 'legwear': 0x6a6550, 'boots': 0x15110d, 'helmet': 0x50544a, 'leather': 0x17140f, 'canvas': 0x5d5c4b, 'metal_paint': 0x4b5148},
+    # Pacific 1943: Japanese SNLF green Type 3 uniform, brown leather, khaki puttees; US Marines in sage-green HBT
+    'jp': {'uniform': 0x5c5e3c, 'skin': 0xd9a585, 'legwear': 0x6e6448, 'boots': 0x3e2a1a, 'helmet': 0x4f5034, 'leather': 0x4a3020, 'canvas': 0x7a7050, 'metal_paint': 0x4f5034},
+    'usmc': {'uniform': 0x6f7357, 'skin': 0xd9a585, 'legwear': 0x9a8f6a, 'boots': 0x6a4a30, 'helmet': 0x4c4f36, 'leather': 0x5a3a22, 'canvas': 0x7f7a58, 'metal_paint': 0x4c4f36},
 }
 
 

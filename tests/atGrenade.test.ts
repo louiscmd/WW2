@@ -17,7 +17,8 @@ describe('anti-tank bundles', () => {
     expect(findGrenade('wiazka_wz33').side).toBe(Faction.Poland);
     for (const g of AT_GRENADES) {
       expect(isAntiTankGrenade(findGrenade(g.id))).toBe(true);
-      expect(g.massKg).toBeGreaterThanOrEqual(2.5);
+      // the 1939 bundles weigh some 3 kg; the Type 99 magnetic mine of 1943 is a purpose-made 1.25 kg charge
+      expect(g.massKg).toBeGreaterThanOrEqual(g.id === 'type99_mine' ? 1.2 : 2.5);
       // short throw: 45-degree flat range v^2/g within 10-13 m
       expect(g.throwSpeed ** 2 / 9.81).toBeGreaterThan(9);
       expect(g.throwSpeed ** 2 / 9.81).toBeLessThan(13);

@@ -66,6 +66,12 @@ export const AMMO_PACK: Record<string, { rounds: number; kg: number; unit: strin
   '762x54r_b30': { rounds: 15, kg: 0.37, unit: '15 armour-piercing rounds in three chargers' },
   '762x25': { rounds: 35, kg: 0.42, unit: '35 rounds in a paper packet' },
   '145x114': { rounds: 4, kg: 0.8, unit: '4 rounds of 14.5 mm' },
+  // Tarawa 1943
+  '65_arisaka': { rounds: 30, kg: 0.65, unit: '30 rounds in six 5-round chargers' },
+  '77_arisaka': { rounds: 15, kg: 0.42, unit: '15 rounds in three 5-round chargers' },
+  '8_nambu': { rounds: 16, kg: 0.18, unit: 'carton of 16 rounds' },
+  '30_carbine': { rounds: 30, kg: 0.5, unit: '30 rounds (two carbine magazines)' },
+  '50_type89_he': { rounds: 2, kg: 1.6, unit: 'two Type 89 shells in a canvas carrier' },
 };
 const pack = (munition: string) => AMMO_PACK[munition] ?? { rounds: 10, kg: 0.25, unit: '10 rounds' };
 
@@ -120,6 +126,13 @@ const WEAPON_NOTES: Record<string, string> = {
   ptrd41: 'Degtyaryov anti-tank rifle PTRD-41: one 14.5 mm armour-piercing incendiary round at a time, 2 metres long, through some 35 mm of armour at 100 m. Fire from the bipod, aim for the sides.',
   tt33: 'Tokarev TT-33, the Red Army\'s pistol: 7.62 x 25, eight rounds, a fast, flat-shooting cartridge.',
   pzb39: 'Panzerbuechse 39: the German anti-tank rifle of 1940-42, the PzB 38 made simpler. A 7.92 mm tungsten-cored round at 1,210 m/s; it bounced off the T-34.',
+  type38: 'Arisaka Type 38 (1905), the Japanese rifle of two wars: 6.5 mm, five rounds from a charger, long and heavy but accurate with little recoil. The sliding dust cover over the bolt rattled, so many men took it off.',
+  type99: 'Arisaka Type 99 (1939): the shorter 7.7 mm successor of the Type 38, with a folding wire monopod and anti-aircraft lead arms on the rear sight. Five rounds.',
+  type97_sniper: 'Type 97 sniper rifle: a Type 38 with a turned-down bolt and a 2.5x scope offset to the left so the rifle can still be loaded from chargers. The 6.5 mm round made little smoke or flash, hard to spot in the palms.',
+  type96: 'Type 96 light machine gun (1936): 6.5 mm, 30-round curved magazine on top, sights offset to the left, finned barrel and carrying handle. The section\'s automatic weapon.',
+  nambu14: 'Nambu Type 14 pistol (1925), 8 mm, eight-round magazine. Weak cartridge; carried by petty officers and corpsmen.',
+  type89: 'Type 89 grenade discharger, the "knee mortar": a 50 mm tube on a curved base plate set on the ground. Throws the Type 89 shell to some 670 m; deadly in the hands of a practised crew. The range marks here go to 150 m.',
+  m1carbine: 'US Carbine, Caliber .30, M1: light (2.4 kg) and handy, 15-round magazine, semi-automatic. Carried by Marine officers, NCOs, corpsmen and crews.',
   panzerfaust: 'Panzerfaust 30: a throw-away launcher with a 149 mm hollow-charge warhead that goes through about 200 mm of armour. Effective at 30 m; fire it from under the arm, nobody behind you.',
 };
 
@@ -175,8 +188,10 @@ export function compatible(spec: WeaponSpec, munition: string): boolean {
   const kurz = (id: string): boolean => id === '792_kurz';
   // nor between the Soviet rifle round and the Tokarev pistol round (both 7.62 mm)
   const tok = (id: string): boolean => id === '762x25';
+  // the .30 Carbine is the .30-06's bore in a short pistol-like case
+  const carbine = (id: string): boolean => id === '30_carbine';
   return a.diameterMm === b.diameterMm && at(spec.munition) === at(munition) && (spec.munition === '9x19') === (munition === '9x19') && kurz(spec.munition) === kurz(munition)
-    && tok(spec.munition) === tok(munition);
+    && tok(spec.munition) === tok(munition) && carbine(spec.munition) === carbine(munition);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -215,6 +230,20 @@ const BASE_STOCK: Record<KitId, [ItemKind, string, number][]> = {
     ['weapon', 'kar98k', 7], ['weapon', 'mp40', 3], ['weapon', 'mg34', 1], ['weapon', 'kar98k_zf', 1], ['weapon', 'pzb39', 1], ['weapon', 'p08', 3],
     ['ammo', '792_ss', 40], ['ammo', '792_smk', 10], ['ammo', '9x19', 20], ['ammo', '792_p318', 8],
     ['grenade', 'stg24', 16], ['grenade', 'geballte_ladung', 2],
+    ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
+  ],
+  // Special Naval Landing Force, Betio 1943
+  JP: [
+    ['weapon', 'type38', 6], ['weapon', 'type99', 4], ['weapon', 'type96', 1], ['weapon', 'type97_sniper', 1], ['weapon', 'type89', 1], ['weapon', 'nambu14', 3],
+    ['ammo', '65_arisaka', 30], ['ammo', '77_arisaka', 16], ['ammo', '8_nambu', 10], ['ammo', '50_type89_he', 6],
+    ['grenade', 'type97', 18], ['grenade', 'type99_mine', 2],
+    ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
+  ],
+  // US Marines, Tarawa 1943
+  USMC: [
+    ['weapon', 'm1garand', 8], ['weapon', 'm1carbine', 3], ['weapon', 'thompson', 2], ['weapon', 'bar', 2], ['weapon', 'm1903a4', 1], ['weapon', 'bazooka', 1], ['weapon', 'm1911', 3],
+    ['ammo', '3006_m2', 20], ['ammo', '3006_ap', 4], ['ammo', '30_carbine', 8], ['ammo', '45acp', 16], ['ammo', 'm6a1', 6],
+    ['grenade', 'mk2', 18],
     ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
   ],
   // US Army, June 1944

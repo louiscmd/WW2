@@ -38,6 +38,10 @@ const VARIANT_COLOURS: Record<SoldierVariant, Record<string, number>> = {
   de44: { legwear: 0x6a6550, boots: 0x15110d, helmet: 0x50544a, leather: 0x17140f, canvas: 0x5d5c4b, metal_paint: 0x4b5148 },
   // Red Army 1942: black kirza boots, brown leather belt and pouches, khaki canvas, the SSh-40 in dark green paint
   su: { legwear: 0x1a1612, boots: 0x1a1612, helmet: 0x4b5236, leather: 0x4a301c, canvas: 0x6f6a4c, metal_paint: 0x4b5236 },
+  // Japan 1943 (Special Naval Landing Force): khaki wool puttees, brown leather, the Type 90 in a green-brown paint
+  jp: { legwear: 0x6e6448, boots: 0x3e2a1a, helmet: 0x4f5034, leather: 0x4a3020, canvas: 0x7a7050, metal_paint: 0x4f5034 },
+  // US Marines 1943: khaki canvas leggings, rough-out brown "boondockers", khaki web gear, the M1 in olive drab
+  usmc: { legwear: 0x9a8f6a, boots: 0x6a4a30, helmet: 0x4c4f36, leather: 0x5a3a22, canvas: 0x7f7a58, metal_paint: 0x4c4f36 },
 };
 
 /** A glTF mesh or one of its primitives ('name', 'name_1', 'name_2' ...). */
@@ -198,7 +202,8 @@ export class RiggedSoldier {
   /** fp: first-person arms only (the viewmodel). */
   /** cls: the soldier's InfantryClass (rank insignia), -1 when unknown. */
   constructor(faction: Faction, look: SoldierLook, private readonly fp = false, cls = -1) {
-    const src = soldierAsset()!;
+    // the Tarawa variants come from their own file (soldier_pacific.glb), the rest from soldier.glb
+    const src = soldierAsset(soldierVariant(faction)) ?? soldierAsset()!;
     const inner = cloneSkinned(src.scene) as Group;
     inner.rotation.y = Math.PI; // the glTF faces +Z; the game's soldier faces -Z
     this.root.add(inner);
@@ -310,14 +315,16 @@ export class RiggedSoldier {
 
   /** Country uniform colours, kit, headgear and insignia (division patch, rank by infantry class). */
   private dress(inner: Group, faction: Faction, look: SoldierLook, cls: number): void {
-    // the soldier variant of the team in this battle (sim/nations.ts): pl, de (1939), us, de44 (1944)
+    // the soldier variant of the team in this battle (sim/nations.ts): pl, de (1939), us, de44 (1944), jp, usmc (1943)
     const v = soldierVariant(faction);
     const uni = pickIndex(uniformsFor(faction), look.uniform).color;
     const hg = pickIndex(headgearFor(faction), look.headgear);
     const colours: Record<string, number> = { uniform: uni, skin: pickIndex(FACES, look.face).skin, ...VARIANT_COLOURS[v] };
-    const helmet = { pl: 'helmet_wz31', de: 'helmet_m35', us: 'helmet_m1', de44: 'helmet_m42', su: 'helmet_ssh40' }[v];
+    const helmet = { pl: 'helmet_wz31', de: 'helmet_m35', us: 'helmet_m1', de44: 'helmet_m42', su: 'helmet_ssh40', jp: 'helmet_t90', usmc: 'helmet_m1' }[v];
     const helmetOn = hg.kind.startsWith('helmet');
-    const net = helmetOn && !!hg.foliage && (v === 'us' || v === 'de44');
+    const net = helmetOn && !!hg.foliage && (v === 'us' || v === 'de44' || v === 'jp' || v === 'usmc');
+    const cover = helmetOn && !!hg.cover && v === 'usmc';
+    const usPack = v === 'us' || v === 'usmc';
     // rank by class (InfantryClass: 1-3 PFC / Gefreiter, 3 Obergefreiter for Germany, 6 squad leader); the 29th Division's patch, and its
     // NCOs' horizontal stripe on the back of the helmet
     const nco = cls === 6;
@@ -325,14 +332,18 @@ export class RiggedSoldier {
       'body', `${v}_kit`,
       ...(helmetOn ? [helmet] : []),
       ...(net ? [`${helmet}_net`] : []),
+      ...(cover ? ['helmet_m1_cover'] : []),
       ...(v === 'pl' && hg.kind === 'capPL' ? ['cap_pl'] : []),
       ...(v === 'de' && hg.kind === 'capDE' ? ['cap_de'] : []),
       ...(v === 'su' && hg.kind === 'capSU' ? ['cap_su'] : []),
       // the Red Army man's veshchmeshok and rolled greatcoat (pack_su); his canteen hangs on the belt (su_kit)
-      ...(look.equipment.pack ? [v === 'us' ? 'pack_us' : v === 'su' ? 'pack_su' : 'pack'] : []),
-      ...(look.equipment.breadBag && v !== 'us' && v !== 'su' ? ['breadbag'] : []),
+      ...(look.equipment.pack ? [usPack ? 'pack_us' : v === 'su' ? 'pack_su' : 'pack'] : []),
+      ...(look.equipment.breadBag && !usPack && v !== 'su' ? ['breadbag'] : []),
       ...(v === 'us' ? ['us_patch29', ...(nco ? ['us_rank_ssgt', 'helmet_m1_nco'] : cls >= 1 && cls <= 3 ? ['us_rank_pfc'] : [])] : []),
       ...(v === 'de44' ? (nco ? ['de44_rank_uffz'] : cls === 3 ? ['de44_rank_ogefr'] : cls >= 1 && cls <= 2 ? ['de44_rank_gefr'] : []) : []),
+      // Marines: sergeant's three chevrons, PFC's one; SNLF: the petty officer's and the senior seaman's sleeve patches
+      ...(v === 'usmc' ? (nco ? ['usmc_rank_sgt'] : cls >= 2 && cls <= 3 ? ['usmc_rank_pfc'] : []) : []),
+      ...(v === 'jp' ? (nco ? ['jp_rank_po'] : cls >= 2 && cls <= 3 ? ['jp_rank_sea'] : []) : []),
     ]);
     inner.traverse((o) => {
       const m = o as SkinnedMesh;
@@ -365,7 +376,7 @@ export class RiggedSoldier {
       }
       // straps, badges and the canteen: sub-pixel beyond the far detail distance
       const part = /^(helmet|cap|breadbag).*_(\d+)$/.exec(n);
-      const small = /^(us_patch|us_rank|de44_rank|helmet_m1_nco|helmet_m1_off)/.test(n);
+      const small = /^(us_patch|us_rank|de44_rank|usmc_rank|jp_rank|helmet_m1_nco|helmet_m1_off)/.test(n);
       if (m.visible && ((part && Number(part[2]) > 1) || small)) this.accessories.push(m);
       // the figure's shadow: the far body and the larger kit (see setShadows)
       const big = (part && Number(part[2]) === 1) || n === 'pack' || isPart(n, 'pack_us') || isPart(n, 'pack_su');

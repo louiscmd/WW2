@@ -16,7 +16,7 @@ import type { SupplyCrate } from './entities/crate';
 import { TacticalMap } from './ui/tacticalMap';
 import { loader, nextPaint } from './ui/loader';
 import { account, configured, initAccount } from './online/account';
-import { buildingAsset, loadBoatModels, loadBuildingModels, loadModels, loadTankModels, loadVehicleModels } from './world/models';
+import { buildingAsset, loadBoatModels, loadBuildingModels, loadModels, loadSoldiersFor, loadTankModels, loadVehicleModels } from './world/models';
 import { key } from './core/settings';
 import { checkBattle, CheckResult } from './game/acceptance';
 import { warmUp } from './game/warmup';
@@ -165,7 +165,7 @@ class Game {
       loader.progress(0.3, 'Vehicles');
       await loadVehicleModels();
       loader.progress(0.45, 'Tanks and buildings');
-      await Promise.all([loadTankModels(), loadBuildingModels(), loadBoatModels()]);
+      await Promise.all([loadTankModels(), loadBuildingModels(), loadBoatModels(), loadSoldiersFor(sc)]);
       if (ticket !== this.loadTicket) return; // another battle was started meanwhile
       loader.progress(0.7, 'Building the map');
       await nextPaint();

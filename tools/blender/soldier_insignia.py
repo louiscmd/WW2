@@ -22,6 +22,13 @@ US Army (Omaha Beach, 6 June 1944):
 Germany (Heer, 1944): the M43 blouse keeps the breast eagle and the collar Litzen; a Gefreiter's chevron on
 the left sleeve and an Unteroffizier's braid (Tresse) on the collar edge. M42 helmets carry no decals.
 
+Pacific 1943 (the soldier_pacific.glb variants):
+- US Marines: the eagle, globe and anchor with "USMC" stencilled in black on the left breast pocket of the
+  P41 utility jacket; private first class (one chevron) and sergeant (three chevrons) on both sleeves.
+- Japanese Special Naval Landing Force: the Navy's enlisted rank patch on the upper left sleeve, a yellow fouled
+  anchor on a dark navy disc (seaman first class / leading seaman), with a cherry blossom above it and a
+  wreath (petty officer). The helmet's brass anchor badge is geometry in soldier.py.
+
 All decals share the material 'insignia' (not tinted by the game): close soldiers get one extra draw call.
 The decals are left out of the distant levels of detail (too small to see there).
 """
@@ -65,6 +72,14 @@ US_RED = (0.66, 0.08, 0.07, 1.0)
 CHEV_KHAKI = (0.62, 0.56, 0.4, 1.0)
 CHEV_BLUE = (0.07, 0.08, 0.16, 1.0)
 FELDGRAU = (0.42, 0.44, 0.38, 1.0)
+# Pacific 1943 (free corners of the atlas)
+R_EGA = (96, 0, 160, 64)          # 1:1, USMC stencil
+R_SGT = (160, 0, 224, 64)         # 1:1, three chevrons
+R_JP_SEA = (224, 0, 256, 32)      # 1:1, IJN seaman's anchor patch
+R_JP_PO = (224, 32, 256, 64)      # 1:1, IJN petty officer's patch
+STENCIL = (0.03, 0.03, 0.03, 1.0)
+IJN_NAVY = (0.06, 0.07, 0.12, 1.0)
+IJN_GOLD = (0.85, 0.68, 0.22, 1.0)
 
 
 def _mirror(pts):
@@ -225,6 +240,41 @@ def atlas():
         d = (abs(((x * 6) % 1.0) - 0.5) + abs(y)) < 0.45
         return (0.78, 0.78, 0.74, 1.0) if d else (0.6, 0.6, 0.57, 1.0)
     _paint(px, R_TRESSE, (-2, -0.5, 2, 0.5), [([('poly', [(-2, -0.5), (2, -0.5), (2, 0.5), (-2, 0.5)])], tresse)])
+    # USMC eagle, globe and anchor stencil over "USMC" (box -1..1): the globe a ring with two parallels, the
+    # anchor's shank and stock behind it, its arms below, the eagle's spread wings on top; block letters below
+    ega = [('poly', [(-0.07, 0.62), (0.07, 0.62), (0.07, -0.35), (-0.07, -0.35)]),  # shank
+           ('poly', [(-0.42, -0.22), (0.42, -0.22), (0.42, -0.30), (-0.42, -0.30)]),  # arms
+           ('poly', [(-0.42, -0.22), (-0.30, -0.10), (-0.48, -0.16)]), ('poly', [(0.42, -0.22), (0.30, -0.10), (0.48, -0.16)]),
+           ('poly', [(-0.30, 0.50), (0.30, 0.50), (0.30, 0.44), (-0.30, 0.44)]),  # stock
+           ('poly', [(-0.62, 0.74), (-0.08, 0.60), (0.0, 0.70), (0.08, 0.60), (0.62, 0.74), (0.40, 0.60), (0.0, 0.56), (-0.40, 0.60)])]  # eagle
+    ring = []
+    for k in range(24):
+        a0, a1 = k * math.tau / 24, (k + 1) * math.tau / 24
+        ring.append(('poly', [(0.36 * math.cos(a0), 0.15 + 0.36 * math.sin(a0)), (0.36 * math.cos(a1), 0.15 + 0.36 * math.sin(a1)),
+                              (0.28 * math.cos(a1), 0.15 + 0.28 * math.sin(a1)), (0.28 * math.cos(a0), 0.15 + 0.28 * math.sin(a0))]))
+    ring += [('poly', [(-0.30, 0.23), (0.30, 0.23), (0.30, 0.19), (-0.30, 0.19)]), ('poly', [(-0.30, 0.07), (0.30, 0.07), (0.30, 0.03), (-0.30, 0.03)])]
+
+    def block(x0, parts):  # letter strokes in a 0.36 x 0.36 cell from (x0, -0.96)
+        return [('poly', [(x0 + a, -0.96 + b), (x0 + c, -0.96 + b), (x0 + c, -0.96 + d), (x0 + a, -0.96 + d)]) for a, b, c, d in parts]
+    t = 0.07
+    letters = (block(-0.90, [(0, 0, t, 0.36), (0.24 - t, 0, 0.24, 0.36), (0, 0, 0.24, t)])  # U
+               + block(-0.48, [(0, 0, 0.24, t), (0.24 - t, 0, 0.24, 0.18), (0, 0.15, 0.24, 0.15 + t), (0, 0.15, t, 0.36), (0, 0.36 - t, 0.24, 0.36)])  # S
+               + block(-0.06, [(0, 0, t, 0.36), (0.30 - t, 0, 0.30, 0.36), (0.12, 0.12, 0.12 + t, 0.36), (0, 0.36 - t, 0.30, 0.36)])  # M
+               + block(0.42, [(0, 0, t, 0.36), (0, 0, 0.24, t), (0, 0.36 - t, 0.24, 0.36)]))  # C
+    _paint(px, R_EGA, (-1, -1, 1, 1), [(ega + ring + letters, STENCIL)])
+    # Sergeant: three chevrons (khaki on dark blue, as the US Army's)
+    _paint(px, R_SGT, (-1, -1, 1, 1), [([chevron(0.62 - i * 0.3, t=0.21, w=0.92) for i in range(3)], CHEV_BLUE), ([chevron(0.58 - i * 0.3) for i in range(3)], CHEV_KHAKI)])
+    # IJN rank patches: a gold fouled anchor on a dark navy disc; the petty officer's with a cherry blossom and a wreath
+    anchor = [('poly', [(-0.07, 0.55), (0.07, 0.55), (0.07, -0.45), (-0.07, -0.45)]), ('poly', [(-0.34, 0.40), (0.34, 0.40), (0.34, 0.30), (-0.34, 0.30)]),
+              ('poly', [(-0.50, -0.20), (-0.40, -0.25), (0.0, -0.55), (0.40, -0.25), (0.50, -0.20), (0.36, -0.42), (0.0, -0.66), (-0.36, -0.42)]),
+              ('circle', (0.0, 0.62, 0.10))]
+    _paint(px, R_JP_SEA, (-1, -1, 1, 1), [([('circle', (0, 0, 0.98))], IJN_NAVY), (anchor, IJN_GOLD)])
+    small = [('poly', [(x * 0.6, y * 0.6 - 0.18) for x, y in sh[1]]) if sh[0] == 'poly' else ('circle', (sh[1][0] * 0.6, sh[1][1] * 0.6 - 0.18, sh[1][2] * 0.6)) for sh in anchor]
+    blossom = [('circle', (0.16 * math.cos(math.radians(90 + k * 72)), 0.58 + 0.16 * math.sin(math.radians(90 + k * 72)), 0.12)) for k in range(5)]
+    wreath = [('poly', [(sgn * (0.62 + 0.1 * math.sin(a)), 0.7 * math.cos(a) - 0.05), (sgn * (0.74 + 0.1 * math.sin(a)), 0.7 * math.cos(a) - 0.05),
+                        (sgn * (0.74 + 0.1 * math.sin(a + 0.3)), 0.7 * math.cos(a + 0.3) - 0.05), (sgn * (0.62 + 0.1 * math.sin(a + 0.3)), 0.7 * math.cos(a + 0.3) - 0.05)])
+              for sgn in (-1, 1) for a in [0.5 + 0.3 * i for i in range(7)]]
+    _paint(px, R_JP_PO, (-1, -1, 1, 1), [([('circle', (0, 0, 0.98))], IJN_NAVY), (small + blossom + wreath, IJN_GOLD)])
     img = bpy.data.images.new('insignia_atlas', SIZE, SIZE, alpha=True)
     img.pixels = px
     img.pack()
@@ -397,3 +447,31 @@ def m1_stripes(shell, hy):
     v = decal('helmet_m1_off', [shell], Vector((0, hy + 0.4, 1.715)), Vector((0, -1, 0)), 0.02, 0.075, R_WHITE, offset=0.0012)
     h = decal('helmet_m1_nco', [shell], Vector((0, hy + 0.4, 1.70)), Vector((0, -1, 0)), 0.08, 0.02, R_WHITE, offset=0.0012)
     return v, h
+
+
+def usmc_ega(pocket, J):
+    """The USMC stencil on the left breast pocket of the P41 utility jacket: [(object, 'skin')]."""
+    cz = J['chest'].z
+    return [(decal('usmc_ega', [pocket], Vector((0.085, J['chest'].y - 0.4, cz + 0.07)), Vector((0, 1, 0)), 0.06, 0.06, R_EGA, offset=0.0010), 'skin')]
+
+
+def usmc_ranks(tunic, J):
+    """Marine chevrons on both sleeves: {'pfc': one chevron, 'sgt': three}, [(object, 'sleeve')] each."""
+    out = {}
+    for key, reg, w, h, f in (('pfc', R_PFC, 0.075, 0.0375, 0.42), ('sgt', R_SGT, 0.075, 0.075, 0.48)):
+        items = []
+        for s, x in (('L', 1), ('R', -1)):
+            a, b = J[f'shoulder.{s}'], J[f'elbow.{s}']
+            m = a.lerp(b, f)
+            items.append((decal(f'usmc_rank_{key}{s}', [tunic], Vector((m.x + x * 0.4, m.y, m.z)), Vector((-x, 0, 0)), w, h, reg, offset=0.0012), 'sleeve'))
+        out[key] = items
+    return out
+
+
+def jp_ranks(tunic, J):
+    """IJN enlisted rank patch on the upper left sleeve: {'sea': seaman first class / leading seaman, 'po': petty
+    officer}, [(object, 'sleeve')] each."""
+    sh, el = J['shoulder.L'], J['elbow.L']
+    m = sh.lerp(el, 0.4)
+    return {key: [(decal(f'jp_rank_{key}', [tunic], Vector((m.x + 0.4, m.y, m.z)), Vector((-1, 0, 0)), 0.05, 0.05, reg, offset=0.0012), 'sleeve')]
+            for key, reg in (('sea', R_JP_SEA), ('po', R_JP_PO))}

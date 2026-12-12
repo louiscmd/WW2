@@ -4,6 +4,8 @@ import { AnimationClip, BoxGeometry, BufferAttribute, BufferGeometry, Group, Mat
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchKitMaterial } from './breach';
+import { Faction } from '../sim/ballistics';
+import { PACIFIC_VARIANTS, scenarioNations, soldierVariant, type SideNations, type SoldierVariant } from '../sim/nations';
 
 /** Weapons that have an authored model, by weapon id (several ids may share a model). */
 const WEAPON_FILES: Record<string, string> = {
@@ -21,6 +23,14 @@ const WEAPON_FILES: Record<string, string> = {
   p08: 'p08',
   kb_ppanc_wz35: 'kb_ppanc_wz35',
   pzb38: 'pzb38',
+  // Tarawa, November 1943 (tools/blender/weapons_pacific.py)
+  type99: 'type99',
+  type38: 'type38',
+  type97_sniper: 'type97_sniper',
+  type96: 'type96',
+  nambu14: 'nambu14',
+  type89: 'type89',
+  m1carbine: 'm1carbine',
   // June 1944 (tools/blender/weapons44.py)
   m1garand: 'm1garand',
   m1903a4: 'm1903a4',
@@ -48,7 +58,8 @@ const WEAPON_FILES: Record<string, string> = {
 
 /** Models with the physically based finishes of tools/blender/pbr.py (see limitSkyGlare). */
 const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38', 'mors_wz39', 'm1garand', 'm1903a4', 'thompson', 'bar', 'm1911', 'bazooka', 'mp40', 'mg42', 'p38', 'g43', 'g43_zf4', 'stg44', 'panzerfaust',
-  'mosin9130', 'mosin9130_pu', 'ppsh41', 'dp28', 'ptrd41', 'tt33']);
+  'mosin9130', 'mosin9130_pu', 'ppsh41', 'dp28', 'ptrd41', 'tt33',
+  'type99', 'type38', 'type97_sniper', 'type96', 'nambu14', 'type89', 'm1carbine']);
 
 const IBL_LINE = 'radiance += iblRadiance;';
 
@@ -92,9 +103,31 @@ export interface WeaponModel {
 
 const loaded = new Map<string, { scene: Group }>();
 let soldier: { scene: Group; animations: AnimationClip[] } | null = null;
+/** The Tarawa soldiers (sim/nations.ts PACIFIC_VARIANTS), loaded on demand: same skeleton and clips. */
+let soldierPacific: { scene: Group; animations: AnimationClip[] } | null = null;
+let pacificLoading: Promise<void> | null = null;
 
-/** The rigged soldier (scene with skinned meshes and its animation clips), once loaded. */
-export const soldierAsset = (): { scene: Group; animations: AnimationClip[] } | null => soldier;
+/**
+ * The rigged soldier (scene with skinned meshes and its animation clips), once loaded. With a variant: the file
+ * holding that variant (soldier_pacific.glb for the Japanese and the US Marines; null until it has loaded).
+ */
+export const soldierAsset = (variant?: SoldierVariant): { scene: Group; animations: AnimationClip[] } | null =>
+  (variant && PACIFIC_VARIANTS.has(variant) ? soldierPacific : soldier);
+
+/** Loads the soldier file of a battle's nations if it is not soldier.glb (the Pacific variants). Safe to repeat. */
+export function loadSoldiersFor(sc: { nations?: Partial<SideNations> }): Promise<void> {
+  const n = scenarioNations(sc);
+  if (![Faction.Poland, Faction.Germany].some((f) => PACIFIC_VARIANTS.has(soldierVariant(f, n)))) return Promise.resolve();
+  if (!pacificLoading) {
+    pacificLoading = new GLTFLoader().loadAsync('/models/soldier_pacific.glb').then((g) => {
+      soldierPacific = { scene: g.scene, animations: g.animations };
+    }).catch((e) => {
+      console.warn('Pacific soldier model failed', e);
+      pacificLoading = null;
+    });
+  }
+  return pacificLoading;
+}
 let loading: Promise<void> | null = null;
 
 /**

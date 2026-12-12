@@ -31,9 +31,9 @@ interface Live {
 // ---------------------------------------------------------------------------------------------
 // Bundle models (tools/blender/weapons.py): loaded once, cloned per throw.
 // ---------------------------------------------------------------------------------------------
-const BUNDLE_IDS = ['geballte_ladung', 'wiazka_wz33', 'mk2', 'f1', 'rgd33'];
+const BUNDLE_IDS = ['geballte_ladung', 'wiazka_wz33', 'mk2', 'f1', 'rgd33', 'type97', 'type99_mine'];
 /** Distance from the model origin (base, item along +X) to its centre. The Mk 2 is a hand grenade (weapons44.py). */
-const CENTRE_X: Record<string, number> = { geballte_ladung: 0.038, wiazka_wz33: 0.045, mk2: 0.055, f1: 0.045, rgd33: 0.1 };
+const CENTRE_X: Record<string, number> = { geballte_ladung: 0.038, wiazka_wz33: 0.045, mk2: 0.055, f1: 0.045, rgd33: 0.1, type97: 0.050, type99_mine: 0.0 };
 const bundleScenes = new Map<string, Object3D>();
 let bundleLoading: Promise<void> | null = null;
 

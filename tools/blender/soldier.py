@@ -47,8 +47,11 @@ import wlib as W  # noqa: E402
 
 OUT = os.environ.get('SOLDIER_OUT') or os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'models', 'soldier.glb')
 FPS = 30
-# de, pl: 1939; us: US Army, Omaha Beach 1944; de44: German infantry in Normandy 1944
-NATIONS = ('de', 'pl', 'us', 'de44')
+# de, pl: 1939; us: US Army, Omaha Beach 1944; de44: German infantry in Normandy 1944. The Pacific soldiers of
+# Tarawa 1943 are built into their own file (the game loads it only for those battles):
+#   SOLDIER_NATIONS=jp,usmc SOLDIER_OUT=public/models/soldier_pacific.glb
+# jp: Japanese Special Naval Landing Force (Rikusentai); usmc: US Marines, 2nd Marine Division.
+NATIONS = tuple(os.environ.get('SOLDIER_NATIONS', 'de,pl,us,de44').split(','))
 J = {}
 HANDLE = {}
 
@@ -416,7 +419,76 @@ def helmets(mats, skin):
             W.assign(bk_, mats['metal_paint'])
             parts.append((bk_, 'head'))
     parts.append((helmet_net('helmet_m1_net', *m1_args[:5], m1_args[5], m1_args[6], mats['net']), 'head'))
+    # US Marine Corps camouflage helmet cover (first worn in numbers on Tarawa): a herringbone twill cover printed
+    # in the "Mitchell" leaf pattern, green side out, pulled over the M1 shell and tucked under the rim, a slit
+    # for the foliage on each side
+    cover = helmet_shell('helmet_m1_cover', Vector((0, hy + 0.004, 1.698)), 0.116, 0.134, 0.097, lambda a: m1_rim(a) + 0.001, flare=1.0,
+                         visor=0.012, segs=36, dome_rows=11, skirt_rows=5, thick=0.0018)
+    W.assign(cover, mats['camo'])
+    W.unwrap(cover, margin=0.01)
+    parts.append((cover, 'head'))
+    # Japanese Type 90 (1930) steel helmet, the Navy's with the brass anchor badge of the Special Naval Landing
+    # Force on the front: a high rounded pot with a short flared brim all round, the cloth tapes tied under the
+    # chin (no leather strap), often under a string net or a cloth cover
+    t90_rim = lambda a: 1.660 + (1.684 - 1.660) * fr(a) + (1.650 - 1.660) * bk(a)
+    t90_args = (Vector((0, hy + 0.002, 1.706)), 0.106, 0.124, 0.092, t90_rim, 2.2, 0.006)
+    t90 = helmet_shell('helmet_t90', *t90_args[:5], flare=t90_args[5], visor=t90_args[6], thick=0.003)
+    W.assign(t90, mats['helmet'])
+    parts.append((t90, 'head'))
+    # the brim: a band flaring out about 11 mm all round from the bottom edge of the pot (a little more at the front)
+    c90 = t90_args[0]
+    ring_in, ring_out = [], []
+    for i in range(48):
+        a = i / 48 * 2 * math.pi
+        ux, uy = math.sin(a), -math.cos(a)
+        z = t90_rim(a)
+        k = 1 + 2.2 * (c90.z - z)
+        front = max(0.0, -uy) ** 2 * 0.006
+        p_in = Vector((c90.x + 0.106 * ux * k, c90.y + 0.124 * uy * k - front, z + 0.006))
+        out = Vector((ux, uy, 0)).normalized()
+        ring_in.append(p_in)
+        ring_out.append(p_in + out * (0.011 + 0.004 * max(0.0, -uy)) + Vector((0, 0, -0.008)))
+    me = bpy.data.meshes.new('helmet_t90_lip')
+    n = len(ring_in)
+    me.from_pydata([tuple(p) for p in ring_in + ring_out], [], [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)])
+    lip = bpy.data.objects.new('helmet_t90_lip', me)
+    bpy.context.scene.collection.objects.link(lip)
+    W.shade_smooth(lip, 60)
+    sol = lip.modifiers.new('sol', 'SOLIDIFY')
+    sol.thickness = 0.003
+    sol.offset = 0
+    W.apply_mods(lip)
+    W.assign(lip, mats['helmet'])
+    parts.append((lip, 'head'))
+    for x in (-1, 1):  # the rivets of the liner and tape loops
+        rv = W.cyl(f'helmet_t90_rivet{x}', 0.0045, 0.004, (x * 0.112, hy + 0.002, 1.672), axis='X', segs=10, bevel=0.0012)
+        W.assign(rv, mats['helmet'])
+        parts.append((rv, 'head'))
+    st = chin_strap('helmet_t90_tapes', skin, (Vector((0.104, hy - 0.004, 1.662)), Vector((-0.104, hy - 0.004, 1.662))), width=0.011)
+    W.assign(st, mats['canvas'])
+    parts.append((st, 'head'))
+    parts.append((anchor_badge('helmet_t90_badge', Vector((0, hy + 0.002 - 0.1235 - 0.0013, 1.714)), mats['metal']), 'head'))
+    parts.append((helmet_net('helmet_t90_net', *t90_args[:5], t90_args[5], t90_args[6], mats['net']), 'head'))
     return parts
+
+
+def anchor_badge(name, front, mat):
+    """The Special Naval Landing Force's helmet badge: a brass fouled anchor about 35 mm tall under a five-petal
+    cherry blossom, standing proud on the front of the Type 90 (front: the point on the shell, facing -Y)."""
+    pieces = []
+    x, y, z = front
+    pieces.append(W.box(name + '_shank', (0.0032, 0.0022, 0.026), (x, y, z - 0.002), bevel=0.0006))
+    pieces.append(W.box(name + '_stock', (0.016, 0.0022, 0.0030), (x, y, z + 0.008), bevel=0.0006))
+    pieces.append(W.torus_arc(name + '_arms', 0.010, 0.0016, math.radians(200), math.radians(340), (x, y, z - 0.006), rot=(math.radians(90), 0, 0), segs=14, tube=6))
+    for s_ in (-1, 1):
+        pieces.append(W.box(name + f'_fluke{s_}', (0.0045, 0.0022, 0.0035), (x + s_ * 0.0095, y, z - 0.0115), bevel=0.0005))
+    pieces.append(W.torus_arc(name + '_ring', 0.0028, 0.0009, 0, 2 * math.pi, (x, y, z + 0.0122), rot=(math.radians(90), 0, 0), segs=10, tube=5))
+    for k in range(5):  # the cherry blossom above
+        a = math.radians(90 + k * 72)
+        pieces.append(W.cyl(name + f'_petal{k}', 0.0030, 0.0022, (x + 0.0035 * math.cos(a), y, z + 0.0185 + 0.0035 * math.sin(a)), axis='Y', segs=10))
+    ob = W.join(name, pieces)
+    W.assign(ob, mat)
+    return ob
 
 
 def catmull(ctrl, n):
@@ -708,11 +780,13 @@ def uniform_details(nation, g, mats):
     bv = bvh_of([tunic, skirt])
     bvs = bvh_of([skirt])
     cz = J['chest'].z
-    btn = mats['metal'] if nation == 'pl' else mats['metal_paint']
-    if nation == 'us':
+    # jp: brass buttons; usmc: the dark blackened steel tack buttons of the HBT utilities
+    btn = mats['metal'] if nation in ('pl', 'jp') else mats['metal_paint']
+    usl = nation in ('us', 'usmc')  # the open falling collar of the M1941 jacket and the Marines' P41 utility jacket
+    if usl:
         col, col_top = collar_from(tunic, 0.014, -0.4, pre + 'collar')  # a falling collar lying out over the shoulders
     else:
-        col, col_top = collar_from(tunic, 0.042 if nation in ('de', 'de44') else 0.048, 0.1, pre + 'collar')
+        col, col_top = collar_from(tunic, 0.042 if nation in ('de', 'de44') else 0.045 if nation == 'jp' else 0.048, 0.1, pre + 'collar')
     W.assign(col, mats['collar_de'] if nation == 'de' else mats['uniform'])
     parts.append((col, 'skin'))
     neck_z = J['neck'].z - 0.03
@@ -726,19 +800,19 @@ def uniform_details(nation, g, mats):
             parts.append((p, 'skin'))
     # Placket and buttons down the front
     top_z, bot_z = neck_z - 0.015, J['waist'].z - 0.1
-    if nation == 'us':
+    if usl:
         top_z -= 0.03  # the collar is worn open: the fly starts lower
-    plk = patch(pre + 'placket', bv, 0.0, (top_z + bot_z) / 2 - 0.02, 0.036 if nation != 'us' else 0.042, top_z - bot_z + 0.06, 0.0012, nx=2, nz=12, thick=0.0025)
+    plk = patch(pre + 'placket', bv, 0.0, (top_z + bot_z) / 2 - 0.02, 0.036 if not usl else 0.042, top_z - bot_z + 0.06, 0.0012, nx=2, nz=12, thick=0.0025)
     W.assign(plk, mats['uniform'])
     parts.append((plk, 'skin'))
-    nb = {'de': 5, 'de44': 6, 'pl': 4, 'us': 5}[nation]
+    nb = {'de': 5, 'de44': 6, 'pl': 4, 'us': 5, 'jp': 5, 'usmc': 4}[nation]
     for i in range(nb):
         z = top_z - 0.01 - (top_z - 0.01 - bot_z) * i / (nb - 1)
-        b = surface_button(pre + f'button{i}', bv, 0.006 if nation == 'us' else 0.0, z, 0.0045, btn, r=0.0085 if nation != 'us' else 0.007)
+        b = surface_button(pre + f'button{i}', bv, 0.006 if usl else 0.0, z, 0.0045, btn, r=0.0085 if not usl else 0.007)
         if b:
             parts.append((b, 'skin'))
     # Pockets: a patch with real thickness (pleat) and a flap standing slightly proud, with a button
-    point = {'de': (0.018, 0.02), 'pl': (0.006, 0.006), 'de44': (0.0, 0.0), 'us': (0.0, 0.0)}[nation]
+    point = {'de': (0.018, 0.02), 'pl': (0.006, 0.006), 'de44': (0.0, 0.0), 'us': (0.0, 0.0), 'jp': (0.0, 0.0), 'usmc': (0.0, 0.0)}[nation]
     pleat = 0.007 if nation in ('de', 'pl') else 0.0035  # the M43 pockets have no pleats
     for x in (-1, 1):
         pieces = []
@@ -749,6 +823,13 @@ def uniform_details(nation, g, mats):
                 v.co.z += (abs(v.co.x) - 0.085) * 0.35
             pieces = [sf]
             btns = ((x * 0.085, J['hip.L'].z + 0.092, bvs),)
+        elif nation == 'usmc':
+            # P41 HBT utility jacket: three open patch pockets without flaps, one on the left breast (stencilled
+            # with the eagle, globe and anchor) and two large ones low on the front
+            pieces = [patch(pre + f'pocket_s{x}', bvs, x * 0.095, J['hip.L'].z + 0.045, 0.165, 0.17, 0.0012, nx=5, nz=6, thick=0.003)]
+            if x > 0:
+                pieces.append(patch(pre + 'pocket_b', bv, 0.085, cz + 0.065, 0.12, 0.13, 0.0012, nx=5, nz=6, thick=0.003))
+            btns = ()
         else:
             bp = patch(pre + f'pocket_b{x}', bv, x * 0.085, cz + 0.07, 0.115, 0.13, 0.0012, nx=5, nz=6, thick=pleat)
             fl = patch(pre + f'flap_b{x}', bv, x * 0.085, cz + 0.128, 0.126, 0.048, 0.0085 if pleat > 0.004 else 0.005, nx=6, nz=2, point=point[0], thick=0.004)
@@ -763,9 +844,10 @@ def uniform_details(nation, g, mats):
             b = surface_button(pre + f'pbutton{x}{k}', src, px, pz, 0.0145 if pleat > 0.004 else 0.009, btn, r=0.0075 if nation != 'us' else 0.006)
             if b:
                 parts.append((b, 'skin'))
-    # Shoulder straps: from beside the collar to the shoulder seam, lying on the shoulder
+    # Shoulder straps: from beside the collar to the shoulder seam, lying on the shoulder (none on the Japanese
+    # Navy's green landing uniform or the Marines' utilities)
     bvt = bvh_of([tunic])
-    for s, x in (('L', 1), ('R', -1)):
+    for s, x in ((('L', 1), ('R', -1)) if nation not in ('jp', 'usmc') else ()):
         sh = J[f'shoulder.{s}']
         a = bvt.ray_cast(Vector((x * 0.075, J['neck'].y + 0.005, 2.0)), Vector((0, 0, -1)))[0]
         b = bvt.ray_cast(Vector((x * (abs(sh.x) + 0.02), sh.y, 2.0)), Vector((0, 0, -1)))[0]
@@ -794,7 +876,8 @@ def kit(nation, g, mats):
     belt_z = J['waist'].z - 0.005
     bvb = bvh_of([tunic, skirt])
     # Belt: its outline projected onto the tunic, 2 mm off the cloth
-    bh = 0.03 if nation == 'us' else 0.0225  # the M1923 cartridge belt is a wide web belt
+    usb = nation in ('us', 'usmc')
+    bh = 0.03 if usb else 0.0225  # the M1923 cartridge belt is a wide web belt
     top = ring_outline([tunic, skirt], belt_z + bh, 0.003, cy, segs=48)
     bot = ring_outline([tunic, skirt], belt_z - bh, 0.003, cy, segs=48)
     n = len(top)
@@ -810,15 +893,15 @@ def kit(nation, g, mats):
     belt.modifiers.new('sol', 'SOLIDIFY').thickness = 0.0045
     W.apply_mods(belt)
     W.shade_smooth(belt, 50)
-    W.assign(belt, mats['canvas'] if nation == 'us' else mats['leather'])
+    W.assign(belt, mats['canvas'] if usb else mats['leather'])
     parts.append((belt, 'skin'))
     trunk = trunk_of(tunic)
     bv_belt = bvh_of([belt, skirt, trunk])
     front = min(top, key=lambda p: p.y)
     de = nation in ('de', 'de44')
-    bk = rounded_box(pre + 'buckle', (0.056 if de else 0.05 if nation == 'pl' else 0.045, 0.006, 0.044 if nation != 'us' else 0.05), (0, front.y - 0.01, belt_z), bevel=0.003, subsurf=0)
+    bk = rounded_box(pre + 'buckle', (0.056 if de else 0.05 if nation == 'pl' else 0.045, 0.006, 0.044 if not usb else 0.05), (0, front.y - 0.01, belt_z), bevel=0.003, subsurf=0)
     seat_rigid(bk, bvh_of([belt]), 0.0005)
-    W.assign(bk, mats['metal_paint'] if de or nation == 'us' else mats['metal'])
+    W.assign(bk, mats['metal_paint'] if de or usb else mats['metal'])
     parts.append((bk, 'skin'))
 
     def belt_point(x, back=False):
@@ -909,8 +992,10 @@ def kit(nation, g, mats):
         W.assign(bay, mats['metal_paint'])
         parts.append((bay, 'skin'))
         parts.append((loop_over_belt(pre + 'bayloop', 0.19, 0.022), 'skin'))
-    elif nation == 'us':
-        parts += us_kit(pre, g, mats, belt, belt_point, hang, bvb)
+    elif usb:
+        parts += us_kit(pre, g, mats, belt, belt_point, hang, bvb, marine=nation == 'usmc')
+    elif nation == 'jp':
+        parts += jp_kit(pre, g, mats, belt, belt_point, hang, loop_over_belt)
     else:
         # Polish pouches: two large leather pouches either side of the buckle, on belt loops
         for x in (-1, 1):
@@ -936,7 +1021,7 @@ def kit(nation, g, mats):
         sl = strap_along(pre + 'gassling', pts, nrms, 0.025, 0.003, 0.0035)
         W.assign(sl, mats['canvas'])
         parts.append((sl, 'skin'))
-    if nation != 'us':  # the US entrenching tool rides on the haversack (pack_us)
+    if nation not in ('us', 'usmc'):  # the US entrenching tool rides on the haversack (pack_us)
         # Spade on the left hip behind, hung on the belt
         sp = rounded_box(pre + 'spade', (0.032, 0.15, 0.21), (0, 0, 0), bevel=0.012)
         hang(sp, 0.15, back=True, drop=0.02)
@@ -947,10 +1032,13 @@ def kit(nation, g, mats):
     return parts
 
 
-def us_kit(pre, g, mats, belt, belt_point, hang, bvb):
+def us_kit(pre, g, mats, belt, belt_point, hang, bvb, marine=False):
     """US rifleman, Omaha Beach: M1923 cartridge belt with ten pockets, M1910 canteen and first-aid pouch,
     haversack shoulder straps, the inflatable US Navy life belt round the waist above the cartridge belt, and
-    the assault gas mask in its black waterproof bag on the chest."""
+    the assault gas mask in its black waterproof bag on the chest.
+    marine: a US Marine on Tarawa: the same cartridge belt with two canteens (water was short on Betio), the
+    first-aid pouch, the M1941 pack suspenders, the Ka-Bar fighting knife on the left hip; no life belt, and
+    the gas mask left aboard ship by most."""
     parts = []
     tunic, skirt = g['tunic'], g['skirt']
     cy = J['pelvis'].y
@@ -968,6 +1056,24 @@ def us_kit(pre, g, mats, belt, belt_point, hang, bvb):
     # M1910 canteen in its felt-lined cover on the right hip behind, first-aid pouch behind on the left
     can = rounded_box(pre + 'canteen', (0.1, 0.055, 0.16), (0, 0, 0), bevel=0.02)
     hang(can, -0.105, back=True, drop=0.012)
+    if marine:  # a second canteen behind the left hip, the Ka-Bar in its leather sheath on the left front
+        can2 = rounded_box(pre + 'canteen2', (0.1, 0.055, 0.16), (0, 0, 0), bevel=0.02)
+        hang(can2, 0.16, back=True, drop=0.012)
+        W.assign(can2, mats['canvas'])
+        parts.append((can2, 'skin'))
+        kb = rounded_box(pre + 'kabar', (0.028, 0.016, 0.30), (0, 0, 0), bevel=0.006)
+        hang(kb, 0.19, back=False, drop=0.0)
+        W.assign(kb, mats['leather'])
+        parts.append((kb, 'skin'))
+        pom = W.cyl(pre + 'kabar_pommel', 0.012, 0.012, (0, 0, 0), axis='Z', segs=10, bevel=0.002)
+        kc = sum((v.co for v in kb.data.vertices), Vector()) / len(kb.data.vertices)
+        place(pom, (kc.x, kc.y, max(v.co.z for v in kb.data.vertices) + 0.05))
+        W.assign(pom, mats['metal_paint'])
+        parts.append((pom, 'skin'))
+        grip = W.cyl(pre + 'kabar_grip', 0.013, 0.075, (0, 0, 0), axis='Z', segs=12, bevel=0.003)
+        place(grip, (kc.x, kc.y, max(v.co.z for v in kb.data.vertices) + 0.012))
+        W.assign(grip, mats['leather'])
+        parts.append((grip, 'skin'))
     W.assign(can, mats['canvas'])
     parts.append((can, 'skin'))
     cap = W.cyl(pre + 'canteen_cap', 0.013, 0.02, (0, 0, 0), axis='Z', segs=10, bevel=0.002)
@@ -999,6 +1105,8 @@ def us_kit(pre, g, mats, belt, belt_point, hang, bvb):
         seat_rigid(hook, bvh_of([belt]), 0.0005)
         W.assign(hook, mats['metal_paint'])
         parts.append((hook, 'skin'))
+    if marine:
+        return parts
     # US Navy inflatable life belt: two rubberised chambers round the waist above the cartridge belt, with
     # the CO2 cylinders and their release levers at the front
     trunk = trunk_of(tunic)
@@ -1029,6 +1137,60 @@ def us_kit(pre, g, mats, belt, belt_point, hang, bvb):
     W.assign(sl, mats['rubber'])
     parts.append((sl, 'skin'))
     bpy.data.objects.remove(trunk)
+    return parts
+
+
+def jp_kit(pre, g, mats, belt, belt_point, hang, loop_over_belt):
+    """Japanese naval infantryman (Special Naval Landing Force), Betio 1943: the brown leather belt with the two
+    Type 30 front cartridge pouches (30 rounds each) and the large rear pouch (60 rounds and the oil can), the
+    Type 30 bayonet in its scabbard on the left hip, the aluminium canteen in its cover on the right hip on a
+    sling over the left shoulder. No Y-straps."""
+    parts = []
+    tunic = g['tunic']
+    for x in (-1, 1):
+        body_ = rounded_box(pre + f'pouchb{x}', (0.075, 0.034, 0.062), (0, 0, 0), bevel=0.009)
+        lid = rounded_box(pre + f'pouchl{x}', (0.079, 0.038, 0.02), (0, -0.002, 0.026), bevel=0.006)
+        pouch = W.join(pre + f'pouch{x}', [body_, lid])
+        hang(pouch, x * 0.095)
+        W.assign(pouch, mats['leather'])
+        parts.append((pouch, 'skin'))
+        parts.append((loop_over_belt(pre + f'ploop{x}', x * 0.095, 0.022), 'skin'))
+    rb = rounded_box(pre + 'rearpouch', (0.115, 0.042, 0.072), (0, 0, 0), bevel=0.01)
+    hang(rb, 0.0, back=True, drop=0.004)
+    W.assign(rb, mats['leather'])
+    parts.append((rb, 'skin'))
+    parts.append((loop_over_belt(pre + 'rloop', 0.0, 0.024, back=True), 'skin'))
+    # Type 30 bayonet: the steel scabbard (about 420 mm) in its leather frog, the hilt and hooked quillon above it
+    sc = rounded_box(pre + 'bayonet', (0.026, 0.014, 0.42), (0, 0, 0), bevel=0.005, rot=(math.radians(14), 0, 0))  # hangs angled back
+    hang(sc, 0.19, back=False, drop=0.0)
+    W.assign(sc, mats['metal_paint'])
+    parts.append((sc, 'skin'))
+    top = max(v.co.z for v in sc.data.vertices)
+    scc = sum((v.co for v in sc.data.vertices), Vector()) / len(sc.data.vertices)
+    hilt = rounded_box(pre + 'bayonet_hilt', (0.026, 0.020, 0.11), (scc.x, scc.y, top + 0.055), bevel=0.006)
+    W.assign(hilt, mats['leather'])
+    parts.append((hilt, 'skin'))
+    parts.append((loop_over_belt(pre + 'bayloop', 0.19, 0.026), 'skin'))
+    # Canteen on the right hip, its sling over the left shoulder
+    can = rounded_box(pre + 'canteen', (0.06, 0.11, 0.17), (0, 0, 0), bevel=0.028)
+    hang(can, -0.2, back=False, drop=0.03)
+    W.assign(can, mats['canvas'])
+    parts.append((can, 'skin'))
+    cap = W.cyl(pre + 'canteen_cap', 0.012, 0.018, (0, 0, 0), axis='Z', segs=10, bevel=0.002)
+    ccen = sum((v.co for v in can.data.vertices), Vector()) / len(can.data.vertices)
+    place(cap, (ccen.x, ccen.y, max(v.co.z for v in can.data.vertices) + 0.006))
+    W.assign(cap, mats['metal'])
+    parts.append((cap, 'skin'))
+    bvt = bvh_of([tunic])
+    top_c = max(can.data.vertices, key=lambda v: v.co.z).co.copy()
+    sh = bvt.ray_cast(Vector((0.11, J['neck'].y + 0.01, 2.0)), Vector((0, 0, -1)))[0]
+    ctrl = [top_c + Vector((0, 0, -0.01)), on_surface(bvt, -0.1, J['chest'].z - 0.05, True)[0],
+            on_surface(bvt, 0.02, J['uchest'].z, True)[0], sh, on_surface(bvt, 0.02, J['uchest'].z, False)[0],
+            on_surface(bvt, -0.12, J['chest'].z - 0.05, False)[0], top_c + Vector((0, 0.03, -0.01))]
+    pts, nrms = surface_path(bvh_of([tunic, belt, can]), [p for p in ctrl if p is not None], n=8)
+    sl = strap_along(pre + 'cantsling', pts, nrms, 0.018, 0.003, 0.0035)
+    W.assign(sl, mats['canvas'])
+    parts.append((sl, 'skin'))
     return parts
 
 
@@ -1361,7 +1523,46 @@ def materials():
         'lifebelt': pm('lifebelt', (0.2, 0.2, 0.15), rough=0.7),
         'rubber': pm('rubber', (0.025, 0.025, 0.022), rough=0.55),
         'co2': pm('co2', (0.5, 0.5, 0.48), rough=0.4, metal=0.8),
+        'camo': camo_material(),
     }
+
+
+def camo_material():
+    """The USMC helmet cover's printed leaf pattern ("Mitchell", green side): a light green ground with
+    overlapping blotches of dark green, brown and olive, drawn into a small texture (not tinted by the game)."""
+    import random
+    S = 256
+    rnd = random.Random(1943)
+    ground = (0.40, 0.42, 0.25)
+    cols = [(0.14, 0.20, 0.10), (0.27, 0.19, 0.10), (0.24, 0.30, 0.15), (0.09, 0.12, 0.07)]
+    blobs = []
+    for c in cols:
+        for _ in range(40):
+            blobs.append((rnd.random(), rnd.random(), 0.025 + 0.04 * rnd.random(), 0.5 + rnd.random(), rnd.random() * math.pi, c))
+    px = []
+    for j in range(S):
+        for i in range(S):
+            u, v = i / S, j / S
+            c = ground
+            for bx, by, r, e, rot, col in blobs:
+                du, dv = (u - bx + 0.5) % 1.0 - 0.5, (v - by + 0.5) % 1.0 - 0.5  # tiles seamlessly
+                cu, cv = du * math.cos(rot) + dv * math.sin(rot), -du * math.sin(rot) + dv * math.cos(rot)
+                wob = 1 + 0.25 * math.sin(7 * math.atan2(cv, cu) + bx * 20)
+                if (cu / e) ** 2 + (cv * e) ** 2 < (r * wob) ** 2:
+                    c = col
+            px += [c[0], c[1], c[2], 1.0]
+    img = bpy.data.images.new('camo_mitchell', S, S)
+    img.pixels = px
+    img.pack()
+    m = bpy.data.materials.new('camo')
+    m.use_nodes = True
+    nt = m.node_tree
+    b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    b.inputs['Roughness'].default_value = 0.95
+    t = nt.nodes.new('ShaderNodeTexImage')
+    t.image = img
+    nt.links.new(t.outputs['Color'], b.inputs['Base Color'])
+    return m
 
 
 def face_shapes(ob):
@@ -1518,6 +1719,14 @@ def build():
         elif nation == 'us':
             for k, v in INS.us_insignia(g['tunic'], J).items():
                 extra['us_' + ('rank_' + k if k in ('pfc', 'ssgt') else k)] = v
+        elif nation == 'usmc':
+            pocket = next(o for o, _ in parts if o.name == 'usmc_pocket_b')
+            parts += INS.usmc_ega(pocket, J)
+            for k, v in INS.usmc_ranks(g['tunic'], J).items():
+                extra['usmc_rank_' + k] = v
+        elif nation == 'jp':
+            for k, v in INS.jp_ranks(g['tunic'], J).items():
+                extra['jp_rank_' + k] = v
         for ob, bone in parts:
             if os.environ.get('SOLDIER_DEBUG'):
                 vs = [v.co for v in ob.data.vertices]
@@ -1530,9 +1739,12 @@ def build():
     for gname, objs in extra.items():
         for ob, tag in objs:
             skin_like(ob, full, rig, arms='sleeves' if tag == 'sleeve' else 'none')
-    # Optional kit uses the German tunic as the reference surface (same shape for both nations)
-    opt = optional_kit(mats, groups['de_kit'][1])
-    opt_us = us_pack(mats, groups['us_kit'][1])
+    # Optional kit uses the German tunic as the reference surface (same shape for both nations); the Pacific
+    # file uses its first variant's
+    ref = groups['de_kit' if 'de' in NATIONS else f'{NATIONS[0]}_kit'][1]
+    opt = optional_kit(mats, ref)
+    us_ref = next((groups[k][1] for k in ('us_kit', 'usmc_kit') if k in groups), None)
+    opt_us = us_pack(mats, us_ref) if us_ref else []
     hel = helmets(mats, full)
     hel += INS.helmet_decals(hel, J['head'].y + 0.005)
     hel += [(o, 'head') for o in INS.m1_stripes(next(o for o, _ in hel if o.name == 'helmet_m1'), J['head'].y + 0.005)]
@@ -1555,8 +1767,8 @@ def build():
     skin_like(hr, full, rig)
     for e in ey:
         attach(e, 'head')
-    # First-person arms: sleeves of the German tunic and the hands
-    fp_src = [body.copy(), groups['de_kit'][1]['tunic'].copy()]
+    # First-person arms: sleeves of the German tunic (the Pacific file: its first variant's) and the hands
+    fp_src = [body.copy(), ref['tunic'].copy()]
     for o in fp_src:
         o.data = o.data.copy()
         bpy.context.scene.collection.objects.link(o)
@@ -1579,30 +1791,40 @@ def build():
     meshes.append(join_group('pack', pk_parts, rig))
     for ob, bone in opt_us:
         skin_like(ob, full, rig)
-    meshes.append(join_group('pack_us', [o for o, _ in opt_us], rig))
+    if opt_us:
+        meshes.append(join_group('pack_us', [o for o, _ in opt_us], rig))
     for gname, objs in extra.items():
         meshes.append(join_group(gname, [o for o, _ in objs], rig))
     for ob, bone in hel:
         attach(ob, bone)
-    cp = caps(mats)
-    cp += INS.cap_badges(cp, J['head'].y + 0.005, 1.672, 1.69)
-    for ob, bone in cp:
-        attach(ob, bone)
-    c_de = [o for o, _ in cp if o.name.startswith('cap_de')]
-    c_pl = [o for o, _ in cp if o.name.startswith('cap_pl')]
-    meshes.append(join_group('cap_de', c_de, rig))
-    meshes.append(join_group('cap_pl', c_pl, rig))
+    europe = 'de' in NATIONS
+    if europe:
+        cp = caps(mats)
+        cp += INS.cap_badges(cp, J['head'].y + 0.005, 1.672, 1.69)
+        for ob, bone in cp:
+            attach(ob, bone)
+        c_de = [o for o, _ in cp if o.name.startswith('cap_de')]
+        c_pl = [o for o, _ in cp if o.name.startswith('cap_pl')]
+        meshes.append(join_group('cap_de', c_de, rig))
+        meshes.append(join_group('cap_pl', c_pl, rig))
     h_m35 = [o for o, _ in hel if o.name.startswith('helmet_m35')]
-    solo = ('helmet_m42_net', 'helmet_m1_net', 'helmet_m1_off', 'helmet_m1_nco')
+    solo = ('helmet_m42_net', 'helmet_m1_net', 'helmet_m1_off', 'helmet_m1_nco', 'helmet_m1_cover', 'helmet_t90_net')
     h44 = {n: [o for o, _ in hel if o.name == n] for n in solo}
     h44['helmet_m42'] = [o for o, _ in hel if o.name.startswith('helmet_m42') and o.name not in solo]
     h44['helmet_m1'] = [o for o, _ in hel if o.name.startswith('helmet_m1') and o.name not in solo]
+    h44['helmet_t90'] = [o for o, _ in hel if o.name.startswith('helmet_t90') and o.name not in solo]
     h_wz = [o for o, _ in hel if o.name.startswith('helmet_wz31')]
-    meshes.append(join_group('helmet_m35', h_m35, rig))
-    meshes.append(join_group('helmet_wz31', h_wz, rig))
+    # each file carries only its own variants' helmets: Europe (M35, wz. 31, M42, M1 with net and the 29th's
+    # stripes), the Pacific (M1 with net or the Marines' camouflage cover, the Japanese Type 90 with its net)
+    keep = (('helmet_m42_net', 'helmet_m1_net', 'helmet_m1_off', 'helmet_m1_nco', 'helmet_m42', 'helmet_m1') if europe
+            else ('helmet_m1', 'helmet_m1_net', 'helmet_m1_cover', 'helmet_t90', 'helmet_t90_net'))
+    if europe:
+        meshes.append(join_group('helmet_m35', h_m35, rig))
+        meshes.append(join_group('helmet_wz31', h_wz, rig))
     # 1944: M42 (Germany) and M1 (US); the nets and the 29th Division's helmet stripes are separate meshes
     for gname, objs in h44.items():
-        meshes.append(join_group(gname, objs, rig))
+        if gname in keep:
+            meshes.append(join_group(gname, objs, rig))
     meshes.append(join_group('fp_arms', fp_src, rig))
     bpy.data.objects.remove(full)
     # Levels of detail: body + uniform + kit of each nation merged and decimated (helmets, pack and bread bag

@@ -107,6 +107,7 @@ export const WEAPONS: readonly WeaponSpec[] = [
   W('mg_ff', 'MG FF 20 mm', DE, 'aircraftGun', 'auto', '20_mgff_he', 600, 520, 60, 0, 0, 0, 0, 0.35, 0.35, 50, 26.3, 1.37, 1),
   ...WEAPONS_1944(),
   ...WEAPONS_SU42(),
+  ...WEAPONS_PACIFIC(),
 ];
 
 /**
@@ -137,6 +138,40 @@ function WEAPONS_SU42(): WeaponSpec[] {
     // Panzerbuechse 39: the PzB 38 simplified (dropping breech worked by the pistol grip), the German infantry's anti-
     // tank rifle of 1940-42; no model of its own yet (the PzB 38's stands in, they look much alike).
     de(W('pzb39', 'Panzerbuechse 39', DE, 'atRifle', 'single', '792_p318', 1210, 20, 1, 30, 2.4, 6.0, 1.0, 3.5, 0.08, 50, 12.6, 1.62, 0), { short: 'PzB 39' }),
+  ];
+}
+
+/**
+ * Tarawa, November 1943: the Special Naval Landing Force's weapons and the US Marines' M1 carbine (the Marines'
+ * other arms are the US Army's of WEAPONS_1944). Figures from TM-E 30-480 (Handbook on Japanese Military Forces),
+ * Special Series 19 (Japanese Infantry Weapons, 1943), TM 9-1276 and standard references.
+ */
+function WEAPONS_PACIFIC(): WeaponSpec[] {
+  const jp = (w: WeaponSpec, extra: Partial<WeaponSpec>): WeaponSpec => ({ ...w, nation: 'JP', ...extra });
+  const us = (w: WeaponSpec, extra: Partial<WeaponSpec>): WeaponSpec => ({ ...w, nation: 'US', ...extra });
+  return [
+    // Arisaka Type 38 (1905): 6.5 x 50 mm SR, 5 rounds from a charger, 762 m/s, 3.95 kg, 1.275 m. Still the rifle of
+    // most of the Rikusentai on Betio; mild recoil, long and heavy.
+    jp(W('type38', 'Arisaka Type 38', DE, 'rifle', 'bolt', '65_arisaka', 762, 50, 5, 60, 3.2, 2.6, 0.6, 2.3, 0.05, 55, 3.95, 1.275, 0), { short: 'Type 38' }),
+    // Arisaka Type 99 (1939): 7.7 x 58 mm, 5 rounds, 730 m/s, 3.8 kg, 1.118 m; folding monopod and anti-aircraft
+    // sight arms on the early rifles.
+    jp(W('type99', 'Arisaka Type 99', DE, 'rifle', 'bolt', '77_arisaka', 730, 50, 5, 60, 3.2, 3.4, 0.8, 2.2, 0.055, 55, 3.8, 1.118, 0), { short: 'Type 99' }),
+    // Type 97 sniper rifle (1937): the Type 38 with a turned-down bolt and a 2.5x scope mounted offset to the left
+    // (loaded from chargers past it), monopod; 5.1 kg with the scope. Field of the 2.5x scope about 10 degrees (game
+    // value 26 as for the M73B1).
+    jp(W('type97_sniper', 'Type 97 sniper rifle', DE, 'sniper', 'bolt', '65_arisaka', 762, 40, 5, 45, 3.6, 2.7, 0.6, 2.6, 0.03, 15, 5.1, 1.275, 0, true), { short: 'Type 97', scopeFov: 26, reticle: 'cross' }),
+    // Type 96 light machine gun (1936): 6.5 mm, 30-round curved box on top (sights offset to the left), about 550
+    // rpm, 9 kg, 1.07 m, bipod. Carried with the same cartridges as the Type 38 rifle.
+    jp(W('type96', 'Type 96 light machine gun', DE, 'lmg', 'auto', '65_arisaka', 735, 550, 30, 210, 3.4, 1.2, 0.6, 3.2, 0.24, 55, 9.0, 1.07, 0), { short: 'Type 96' }),
+    // Nambu Type 14 (1925): 8 mm Nambu, 8 rounds, 290 m/s, 0.9 kg, 229 mm; one spare magazine in the holster.
+    jp(W('nambu14', 'Nambu Type 14', DE, 'pistol', 'semi', '8_nambu', 290, 200, 8, 8, 2.4, 1.8, 0.8, 1.6, 0.32, 65, 0.9, 0.229, 0), { short: 'Type 14' }),
+    // Type 89 grenade discharger ("knee mortar"; it was fired with the curved base plate on the ground, never off
+    // the thigh): 50 mm Type 89 shell, about 670 m, 4.7 kg, 610 mm. Range marks 50-150 m here (the trigger housing's
+    // range scale set the firing pin travel; the game elevates the bore).
+    jp(W('type89', 'Type 89 grenade discharger', DE, 'launcher', 'single', '50_type89_he', 85, 12, 1, 7, 3.0, 1.4, 0.5, 3.0, 0.3, 55, 4.7, 0.61, 0), { short: 'Type 89', sightRanges: [50, 100, 150] }),
+    // M1 carbine: .30 Carbine, 15-round magazine, semi-automatic, 2.36 kg, 904 mm. Carried by Marine officers, NCOs,
+    // BAR assistants and corpsmen on Tarawa.
+    us(W('m1carbine', 'M1 Carbine', US, 'rifle', 'semi', '30_carbine', 600, 300, 15, 75, 2.4, 1.8, 0.5, 2.0, 0.07, 57, 2.36, 0.904, 0), { short: 'M1 Carbine' }),
   ];
 }
 
@@ -318,10 +353,39 @@ const DE42_LOADOUTS: readonly Loadout[] = [
 ];
 
 /**
- * Kit of a team: a nation's, and Germany's of 1939, 1942 (against the Soviet Union) or 1944 (against anyone but
- * Poland and the Soviet Union, as its uniforms).
+ * Special Naval Landing Force, Betio 1943 (Sasebo 7th SNLF, 3rd Special Base Force). Riflemen with the Type 38 (the
+ * 6.5 mm the Type 96 gun fires) or the Type 99; the section's Type 96 light machine gun; the Type 89 discharger and
+ * the Type 99 magnetic mine against the amphtracs and Shermans; the corpsman and the petty officer with the Nambu.
  */
-export type KitId = 'PL' | 'DE' | 'DE44' | 'US' | 'SU' | 'DE42';
+const JP_LOADOUTS: readonly Loadout[] = [
+  L(DE, InfantryClass.Rifleman, 'type38', undefined, 2, 0, 0, 1.0, 'Rikusentai rifleman with the Arisaka Type 38: long, accurate, mild 6.5 mm recoil.'),
+  L(DE, InfantryClass.Medic, 'nambu14', undefined, 4, 12, 0, 1.0, 'Eisei-hei (corpsman): treats wounded comrades (H).'),
+  L(DE, InfantryClass.MachineGunner, 'type96', 'nambu14', 2, 0, 0, 0.88, 'Type 96 gunner: 30-round top magazine, the section\'s base of fire.'),
+  L(DE, InfantryClass.Sniper, 'type97_sniper', 'nambu14', 2, 0, 0, 1.0, 'Sniper with the Type 97 and its 2.5x scope, offset to the left. Palm trees and pillboxes.'),
+  L(DE, InfantryClass.Engineer, 'type99', undefined, 2, 0, 6, 1.0, 'Kosakuhei (engineer) with the Type 99: repairs vehicles (H near a vehicle).'),
+  L(DE, InfantryClass.AntiTank, 'type89', 'nambu14', 2, 0, 0, 0.9, 'Type 89 grenade discharger (50 mm shells to 150 m) and a Type 99 magnetic mine for the amtracs and tanks.'),
+  L(DE, InfantryClass.SquadLeader, 'type99', 'nambu14', 2, 0, 0, 1.0, 'Nito heiso (petty officer) leading the section with the Type 99; AI squad follows you.'),
+];
+
+/**
+ * US Marine Corps, Tarawa 1943 (2nd Marine Division). M1 rifles and the BAR; the Thompson with many squad leaders;
+ * the carbine for the Navy corpsman; the bazooka (a few landed on Betio) against pillboxes.
+ */
+const USMC_LOADOUTS: readonly Loadout[] = [
+  L(US, InfantryClass.Rifleman, 'm1garand', undefined, 2, 0, 0, 1.0, 'Marine rifleman with the M1 Garand.'),
+  L(US, InfantryClass.Medic, 'm1carbine', undefined, 4, 12, 0, 1.0, 'Navy corpsman with the Marines: treats wounded comrades (H). Carries an M1 carbine.'),
+  L(US, InfantryClass.MachineGunner, 'bar', undefined, 2, 0, 0, 0.88, 'BAR man, the fire team\'s base of fire. Two rates: change with the fire-mode key.'),
+  L(US, InfantryClass.Sniper, 'm1903a4', 'm1911', 2, 0, 0, 1.0, 'Scout-sniper with a scoped Springfield.'),
+  L(US, InfantryClass.Engineer, 'm1garand', undefined, 2, 0, 6, 1.0, 'Assault engineer: repairs vehicles (H near a vehicle).'),
+  L(US, InfantryClass.AntiTank, 'bazooka', 'm1911', 2, 0, 0, 0.88, 'Bazooka against the pillboxes and the light tanks. Keep the area behind the tube clear.'),
+  L(US, InfantryClass.SquadLeader, 'thompson', 'm1911', 2, 0, 0, 1.0, 'Sergeant with the Thompson; AI squad follows you.'),
+];
+
+/**
+ * Kit of a team: a nation's, Germany's of 1939, 1942 (against the Soviet Union) or 1944 (against anyone but
+ * Poland and the Soviet Union, as its uniforms), and the US Marines' (the United States against Japan).
+ */
+export type KitId = 'PL' | 'DE' | 'DE44' | 'US' | 'SU' | 'DE42' | 'JP' | 'USMC';
 
 /** Infantry kit by nation. A nation without its own kit uses its team's 1939 kit (Poland or Germany). */
 const KITS: Record<KitId, readonly Loadout[]> = {
@@ -331,6 +395,8 @@ const KITS: Record<KitId, readonly Loadout[]> = {
   US: US_LOADOUTS,
   SU: SU_LOADOUTS,
   DE42: DE42_LOADOUTS,
+  JP: JP_LOADOUTS,
+  USMC: USMC_LOADOUTS,
 };
 
 /** Nation whose kit a team carries in the active battle. */
@@ -343,6 +409,7 @@ export const kitNation = (side: Faction): CountryId => {
 export const kitOf = (side: Faction): KitId => {
   const n = kitNation(side) as KitId;
   if (n === 'DE' && nationOf(side === PL ? DE : PL) === 'SU') return 'DE42';
+  if (n === 'US' && soldierVariant(side) === 'usmc') return 'USMC';
   return n === 'DE' && soldierVariant(side) === 'de44' ? 'DE44' : n;
 };
 
@@ -480,6 +547,9 @@ export const GRENADES: readonly GrenadeSpec[] = [
   // without it), a fuze of 3.5-4 s armed by a swing of the handle. The handle throws it further than the F-1.
   { id: 'f1', name: 'F-1 grenade', side: PL, fuse: 3.8, explosiveKg: 0.06, fragmentation: true, massKg: 0.6, throwSpeed: 16, note: 'Cast-iron "limonka" defensive grenade: throw it from cover, the splinters fly far.' },
   { id: 'rgd33', name: 'RGD-33 grenade', side: PL, fuse: 3.8, explosiveKg: 0.085, fragmentation: true, massKg: 0.75, throwSpeed: 18, note: 'Stick grenade in its fragmentation sleeve: the handle throws it further than the F-1. Splinters: throw from cover.' },
+  // Type 97 (1937): segmented cast-iron body, about 450 g with 65 g of TNT; armed by pulling the pin and striking the
+  // fuze cap on a helmet or a rock, 4-5 s delay.
+  { id: 'type97', name: 'Type 97 hand grenade', side: DE, fuse: 4.5, explosiveKg: 0.065, fragmentation: true, massKg: 0.45, throwSpeed: 16.5, note: 'Japanese fragmentation grenade: pull the pin, strike the cap on your helmet, throw.' },
 ];
 
 export const findGrenade = (id: string): GrenadeSpec => {
@@ -548,6 +618,16 @@ const ARMOURY: Record<KitId, Armoury> = {
   US: {
     pistol: 'm1911', rifles: ['m1garand'], lmg: 'bar', lmgAmmo: ['3006_m2', '3006_ap'], sniper: ['m1903a4'],
     at: 'bazooka', atAmmo: 'm6a1', leader: ['thompson', 'm1garand'], leaderAmmo: ['45acp', '3006_m2'], nades: ['mk2'], ball: '3006_m2',
+  },
+  // Special Naval Landing Force, Tarawa 1943
+  JP: {
+    pistol: 'nambu14', rifles: ['type38', 'type99'], lmg: 'type96', lmgAmmo: ['65_arisaka'], sniper: ['type97_sniper'],
+    at: 'type89', atAmmo: '50_type89_he', leader: ['type99', 'type38'], leaderAmmo: ['77_arisaka', '65_arisaka'], nades: ['type97'], ball: '65_arisaka',
+  },
+  // US Marines, Tarawa 1943: the carbine joins the M1 rifle
+  USMC: {
+    pistol: 'm1911', rifles: ['m1garand', 'm1carbine'], lmg: 'bar', lmgAmmo: ['3006_m2', '3006_ap'], sniper: ['m1903a4'],
+    at: 'bazooka', atAmmo: 'm6a1', leader: ['thompson', 'm1garand', 'm1carbine'], leaderAmmo: ['45acp', '3006_m2', '30_carbine'], nades: ['mk2'], ball: '3006_m2',
   },
 };
 

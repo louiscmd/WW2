@@ -10,8 +10,8 @@ export interface UniformOption {
   coat?: boolean;
 }
 
-/** helmetUS: the US M1 (1944); helmetDE44: the German M42 (1944). */
-export type HeadgearKind = 'helmetPL' | 'helmetDE' | 'capPL' | 'capDE' | 'helmetUS' | 'helmetDE44' | 'helmetSU' | 'capSU';
+/** helmetUS: the US M1 (1944, and the Marines' of 1943); helmetDE44: the German M42 (1944); helmetJP: the Japanese Type 90. */
+export type HeadgearKind = 'helmetPL' | 'helmetDE' | 'capPL' | 'capDE' | 'helmetUS' | 'helmetDE44' | 'helmetSU' | 'capSU' | 'helmetJP';
 
 export interface HeadgearOption {
   name: string;
@@ -19,6 +19,8 @@ export interface HeadgearOption {
   kind: HeadgearKind;
   /** Foliage tucked into a band or net for camouflage (the 1944 helmets: a camouflage net). */
   foliage?: boolean;
+  /** The US Marine Corps camouflage cloth cover over the M1 (instead of a net). */
+  cover?: boolean;
 }
 
 export interface FaceOption {
@@ -88,8 +90,33 @@ const SU_HEADGEAR: HeadgearOption[] = [
   { name: 'Pilotka', note: 'Khaki side cap with the red enamel star, the everyday headgear of the Red Army soldier.', kind: 'capSU' },
 ];
 
-const VARIANT_UNIFORMS: Record<SoldierVariant, UniformOption[]> = { pl: UNIFORMS[Faction.Poland], de: UNIFORMS[Faction.Germany], us: US_UNIFORMS, de44: DE44_UNIFORMS, su: SU_UNIFORMS };
-const VARIANT_HEADGEAR: Record<SoldierVariant, HeadgearOption[]> = { pl: HEADGEAR[Faction.Poland], de: HEADGEAR[Faction.Germany], us: US_HEADGEAR, de44: DE44_HEADGEAR, su: SU_HEADGEAR };
+/**
+ * Japan, Betio (Tarawa) November 1943: the Special Naval Landing Force in the Navy's green Type 3 landing uniform,
+ * the Type 90 helmet with the anchor badge of the naval landing forces.
+ */
+const JP_UNIFORMS: UniformOption[] = [
+  { name: 'Type 3 landing uniform', note: 'The Navy\'s green wool-cotton land combat uniform of the Special Naval Landing Force, worn with puttees.', color: 0x5c5e3c },
+  { name: 'Faded green', note: 'The same uniform bleached by the equatorial sun and coral dust.', color: 0x6e6f4d },
+  { name: 'Tropical khaki-green', note: 'A lighter, browner cotton issue of the tropical stations.', color: 0x6c6443 },
+];
+const JP_HEADGEAR: HeadgearOption[] = [
+  { name: 'Type 90 helmet', note: 'Japanese steel helmet with the naval landing forces\' brass anchor badge, tied on with cloth tapes.', kind: 'helmetJP' },
+  { name: 'Type 90 with net', note: 'A string net over the helmet to hold palm fronds and grass.', kind: 'helmetJP', foliage: true },
+];
+/** US Marine Corps, Tarawa November 1943: sage-green herringbone twill utilities, the M1 with the new camouflage cover. */
+const USMC_UNIFORMS: UniformOption[] = [
+  { name: 'P41 utilities', note: 'Sage-green herringbone twill (HBT) jacket and trousers, the eagle, globe and anchor stencilled on the pocket.', color: 0x6f7357 },
+  { name: 'Faded utilities', note: 'HBT washed out to a pale grey-green by sun and salt.', color: 0x838669 },
+  { name: 'Soaked utilities', note: 'Dark with sea water after the wade from the reef.', color: 0x585c44 },
+];
+const USMC_HEADGEAR: HeadgearOption[] = [
+  { name: 'M1 with camouflage cover', note: 'The Marine Corps\' reversible leaf-pattern helmet cover, first worn in numbers on Tarawa.', kind: 'helmetUS', cover: true },
+  { name: 'M1 helmet', note: 'The bare M1, its web chin straps hanging loose.', kind: 'helmetUS' },
+  { name: 'M1 with net', note: 'A camouflage net over the M1.', kind: 'helmetUS', foliage: true },
+];
+
+const VARIANT_UNIFORMS: Record<SoldierVariant, UniformOption[]> = { pl: UNIFORMS[Faction.Poland], de: UNIFORMS[Faction.Germany], us: US_UNIFORMS, de44: DE44_UNIFORMS, su: SU_UNIFORMS, jp: JP_UNIFORMS, usmc: USMC_UNIFORMS };
+const VARIANT_HEADGEAR: Record<SoldierVariant, HeadgearOption[]> = { pl: HEADGEAR[Faction.Poland], de: HEADGEAR[Faction.Germany], us: US_HEADGEAR, de44: DE44_HEADGEAR, su: SU_HEADGEAR, jp: JP_HEADGEAR, usmc: USMC_HEADGEAR };
 
 /** Uniforms of a team in the active battle, by its soldier variant (Germany's 1939 or 1944 look by the battle). */
 export const uniformsFor = (f: Faction): UniformOption[] => VARIANT_UNIFORMS[soldierVariant(f)] ?? UNIFORMS[Faction.Poland];

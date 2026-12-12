@@ -28,11 +28,24 @@ export interface NationProfile {
    * Nations without a model of their own borrow one. Germany's 1939 or 1944 look depends on the battle
    * (soldierVariant).
    */
-  body: 'PL' | 'DE' | 'US' | 'SU';
+  body: 'PL' | 'DE' | 'US' | 'SU' | 'JP';
   /** Colour overrides for the soldier's model materials (helmet, legwear, boots, leather, canvas, metal_paint). */
   colours?: Partial<Record<'helmet' | 'legwear' | 'boots' | 'leather' | 'canvas' | 'metal_paint', number>>;
   /** Cavalry horses at the team's spawns (only the Polish Army of 1939). */
   cavalry: boolean;
+  /**
+   * Radio and voice: who the team's radio messages come from ('Radio', 'Musen-han') and short battle shouts in the
+   * nation's own words (for battle scripts and soldiers' calls). Optional: nations without them use 'Radio' and none.
+   */
+  voice?: {
+    radio: string;
+    /** Shouts of an attack or a charge. */
+    charge: string[];
+    /** Calls for a medic or corpsman. */
+    medic: string[];
+    /** A grenade coming in. */
+    grenade: string[];
+  };
 }
 
 /** 1st, 2nd, 3rd, 4th, 11th, 12th, 21st ... */
@@ -73,6 +86,7 @@ export const NATION_PROFILES: Partial<Record<CountryId, NationProfile>> = {
     // US Army, Omaha Beach (29th and 1st Infantry Divisions): its own soldier model
     body: 'US',
     cavalry: false,
+    voice: { radio: 'Radio', charge: ['Let\'s go! Move!', 'Get off the beach!', 'Follow me!'], medic: ['Medic!', 'Aidman!'], grenade: ['Grenade!'] },
   },
   SU: {
     label: 'SSSR',
@@ -98,15 +112,35 @@ export const NATION_PROFILES: Partial<Record<CountryId, NationProfile>> = {
     body: 'PL',
     cavalry: false,
   },
+  // Imperial Japanese Navy, Special Naval Landing Force (Rikusentai): the Sasebo 7th SNLF and the 3rd Special Base
+  // Force on Betio under Rear Admiral Shibasaki Keiji, November 1943. Navy ranks (the Navy's own, not the Army's):
+  // ittō heisō / jōtō heisō (seaman first class / superior seaman), heichō (leading seaman), nitō heisō (petty officer
+  // second class) leading the section (buntai); the corpsman an ittō eisei-hei, the engineer a kōsakuhei.
   JP: {
     label: 'NIPPON',
-    army: 'Imperial Japanese Army',
-    names: ['Sato', 'Suzuki', 'Takahashi', 'Tanaka', 'Watanabe', 'Ito', 'Yamamoto', 'Nakamura', 'Kobayashi', 'Kato', 'Yoshida', 'Yamada'],
-    squad: (n) => `${n}. buntai`,
-    ranks: ['Ittōhei', 'Ittōhei', 'Jōtōhei', 'Jōtōhei', 'Kōhei', 'Ittōhei', 'Gochō'],
-    body: 'DE',
+    army: 'Special Naval Landing Force',
+    names: ['Sato', 'Suzuki', 'Takahashi', 'Tanaka', 'Watanabe', 'Ito', 'Yamamoto', 'Nakamura', 'Kobayashi', 'Kato', 'Yoshida', 'Yamada', 'Sasaki', 'Matsumoto', 'Inoue', 'Kimura', 'Hayashi', 'Shimizu'],
+    squad: (n) => `Dai ${n} buntai`,
+    ranks: ['Ittō Heisō', 'Ittō Eisei-hei', 'Jōtō Heisō', 'Heichō', 'Kōsakuhei', 'Jōtō Heisō', 'Nitō Heisō'],
+    body: 'JP',
     cavalry: false,
+    voice: { radio: 'Musen-han', charge: ['Totsugeki! (Charge!)', 'Susume! (Forward!)', 'Tennōheika banzai!'], medic: ['Eisei-hei! (Corpsman!)'], grenade: ['Shuryūdan! (Grenade!)'] },
   },
+};
+
+/**
+ * The US Marine Corps (2nd Marine Division on Tarawa, November 1943): the United States against Japan. Rifle squads
+ * of privates and PFCs led by a sergeant (the BAR man a PFC, the corpsman a Navy pharmacist's mate).
+ */
+export const USMC_PROFILE: NationProfile = {
+  label: 'USA',
+  army: 'US Marine Corps',
+  names: ['Miller', 'Johnson', 'Smith', 'Brown', 'Davis', 'Wilson', 'Anderson', 'Taylor', 'Hawkins', 'Bonnyman', 'Kelly', 'Murphy', 'Novak', 'Hernandez', 'Romano', 'Olsen', 'Washington', 'Lee'],
+  squad: (n) => `${ordinal(n)} Squad`,
+  ranks: ['Private', 'Pharmacist\'s Mate 3c', 'Private First Class', 'Private First Class', 'Private', 'Private', 'Sergeant'],
+  body: 'US',
+  cavalry: false,
+  voice: { radio: 'Radio', charge: ['Let\'s go, Marines!', 'Over the seawall!', 'Gung ho!'], medic: ['Corpsman!', 'Corpsman up!'], grenade: ['Grenade!'] },
 };
 
 /** The team a nation's profile falls back to when it has no data of its own. */
@@ -138,7 +172,17 @@ export const nativeKit = (f: Faction, n: SideNations = active): boolean => f !==
  */
 export const kit1939 = (f: Faction, n: SideNations = active): boolean => nativeKit(f, n) && nativeKit(Faction.Poland, n) && nativeKit(Faction.Germany, n);
 
-export const profileOf = (f: Faction, n: SideNations = active): NationProfile => NATION_PROFILES[nationOf(f, n)] ?? fallbackProfile(f);
+/** The nation the team fights in a battle. */
+const foeOf = (f: Faction, n: SideNations): CountryId => nationOf(f === Faction.Germany ? Faction.Poland : Faction.Germany, n);
+
+/** The United States against Japan is the Marine Corps (Tarawa); against Germany the US Army. */
+const marines = (f: Faction, n: SideNations): boolean => nationOf(f, n) === 'US' && foeOf(f, n) === 'JP';
+
+export const profileOf = (f: Faction, n: SideNations = active): NationProfile =>
+  (marines(f, n) ? USMC_PROFILE : NATION_PROFILES[nationOf(f, n)]) ?? fallbackProfile(f);
+
+/** Sender of a team's radio messages ('Radio', 'Musen-han'). */
+export const radioFrom = (f: Faction, n: SideNations = active): string => profileOf(f, n).voice?.radio ?? 'Radio';
 
 /** Side name shown to the player: 'United States', 'Germany', 'Poland'. */
 export const sideName = (f: Faction, n: SideNations = active): string => (f === Faction.None ? 'Neutral' : COUNTRIES[nationOf(f, n)].name);
@@ -158,7 +202,13 @@ export const sideLabel = (f: Faction, n: SideNations = active): string => profil
  * of 1942 (soldier_su.glb). Germany wears its M36 look against Poland and the Soviet Union (Stalingrad, 1942) and its
  * 1944 look against anyone else (the US and UK in Normandy).
  */
-export type SoldierVariant = 'pl' | 'de' | 'us' | 'de44' | 'su';
+export type SoldierVariant = 'pl' | 'de' | 'us' | 'de44' | 'su' | 'jp' | 'usmc';
+
+/**
+ * Variants built into public/models/soldier_pacific.glb (Tarawa 1943): 'jp' the Japanese Special Naval Landing
+ * Force, 'usmc' the US Marines. Loaded only for battles that need them (world/models.ts loadSoldiersFor).
+ */
+export const PACIFIC_VARIANTS: ReadonlySet<SoldierVariant> = new Set<SoldierVariant>(['jp', 'usmc']);
 
 export function soldierVariant(f: Faction, n: SideNations = active): SoldierVariant {
   const nation = nationOf(f, n);
@@ -167,6 +217,7 @@ export function soldierVariant(f: Faction, n: SideNations = active): SoldierVari
     // the M36 field blouse and M35 helmet were still the German infantry's dress in the east in 1942 (Stalingrad)
     return foe === 'PL' || foe === 'SU' ? 'de' : 'de44';
   }
+  if (marines(f, n)) return 'usmc';
   const body = profileOf(f, n).body;
-  return body === 'US' ? 'us' : body === 'SU' ? 'su' : body === 'DE' ? 'de' : 'pl';
+  return body === 'US' ? 'us' : body === 'SU' ? 'su' : body === 'JP' ? 'jp' : body === 'DE' ? 'de' : 'pl';
 }

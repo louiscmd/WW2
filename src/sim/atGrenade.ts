@@ -34,6 +34,14 @@ export const AT_GRENADES: readonly AntiTankGrenadeSpec[] = [
     note: 'Four wz. 33 grenades wired round a fifth whose fuse fires the bundle. Thrown 10-15 m onto the engine deck or under a track; the iron bodies throw splinters far, so get down behind cover.',
     antiTank: { chargeKg: 0.3, blastKg: 4.0 },
   },
+  // Type 99 magnetic armour-piercing mine (1939): a khaki canvas-covered disc of about 1.25 kg with some 0.9 kg of
+  // TNT/cyclonite and four magnets on its rim, the 5-6 s delay fuze struck to arm it. Placed or thrown onto a tank's
+  // deck or side (it sticks); two together for thicker plate. The SNLF's answer to the amtracs and Shermans on Betio.
+  {
+    id: 'type99_mine', name: 'Type 99 magnetic mine', side: Faction.Germany, fuse: 5.5, explosiveKg: 0.9, fragmentation: false, massKg: 1.25, throwSpeed: 11,
+    note: 'Japanese magnetic anti-tank charge: strike the fuze, then slap it on the engine deck or side of a tank or amtrac (it sticks) and get clear.',
+    antiTank: { chargeKg: 0.9, blastKg: 1.6 },
+  },
 ];
 
 // Make the bundles known to findGrenade (inventory, crates, network) without changing the hand-grenade table.
@@ -54,7 +62,9 @@ export function antiTankIssue(side: Faction, cls: InfantryClass): { id: string; 
   if (cls !== InfantryClass.AntiTank) return null;
   // 1944: the bazooka gunner and the Panzerfaust man keep hand grenades (the bundles were a 1939 expedient)
   const kit = kitOf(side);
-  if (kit === 'US' || kit === 'DE44') return null;
+  // Tarawa: the Japanese knee-mortar man carries one Type 99 magnetic mine; the Marine bazooka man hand grenades
+  if (kit === 'JP') return { id: 'type99_mine', count: 1 };
+  if (kit === 'US' || kit === 'DE44' || kit === 'USMC') return null;
   // Red Army 1942: the PTRD (17 kg, a two-man weapon) leaves no room for a bundle; he keeps hand grenades
   if (kit === 'SU') return null;
   return { id: antiTankGrenadeFor(side).id, count: side === Faction.Germany ? 1 : 2 };
