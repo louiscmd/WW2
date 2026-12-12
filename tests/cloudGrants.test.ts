@@ -18,3 +18,17 @@ describe('cloud grants survive a newer local save', () => {
     expect(profile.coins).toBe(50);
   });
 });
+
+describe('admin grants', () => {
+  it('adds each grant once', async () => {
+    const { applyGrants } = await import('../src/online/account');
+    profile.coins = 305; profile.lifetimeCoins = 305; profile.grantsApplied = 0; profile.rewards = []; profile.collectedRewards = [];
+    applyGrants(9920, [{ id: 'r1', title: 't', text: '', coins: 9920 }]);
+    expect(profile.coins).toBe(10225);
+    applyGrants(9920, [{ id: 'r1', title: 't', text: '', coins: 9920 }]);
+    expect(profile.coins).toBe(10225);
+    expect(profile.rewards!.length).toBe(1);
+    applyGrants(10920, []);
+    expect(profile.coins).toBe(11225);
+  });
+});

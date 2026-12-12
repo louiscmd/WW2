@@ -166,3 +166,8 @@ create policy "players join as themselves" on public.party_members
 drop policy if exists "players leave" on public.party_members;
 create policy "players leave" on public.party_members
   for delete to authenticated using (user_id = auth.uid());
+
+-- Admin grants (coins and reward pop-ups). The game only reads these; it never writes them,
+-- so a player's save can't overwrite a grant. Add to granted_coins and append to granted_rewards.
+alter table public.profiles add column if not exists granted_coins int not null default 0,
+  add column if not exists granted_rewards jsonb not null default '[]'::jsonb;

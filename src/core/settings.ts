@@ -117,6 +117,8 @@ export interface Profile {
   rewards?: Reward[];
   /** Ids of rewards already collected, so a cloud copy never shows them again. */
   collectedRewards?: string[];
+  /** Total of admin-granted coins already added (profiles.granted_coins in the cloud). */
+  grantsApplied?: number;
 }
 
 export interface Reward {

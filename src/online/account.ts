@@ -5,7 +5,7 @@
 // Without them, accounts are reported as "not configured" and the game stays fully local.
 import { createClient, Session, SupabaseClient, User } from '@supabase/supabase-js';
 import {
-  campaignSave, customization, migrateProfileCoins, onSaved, profile, saveCampaign, saveCustomization, saveProfile, saveSettings, settings,
+  campaignSave, customization, type Reward, migrateProfileCoins, onSaved, profile, saveCampaign, saveCustomization, saveProfile, saveSettings, settings,
 } from '../core/settings';
 
 type Kind = 'settings' | 'profile' | 'custom' | 'campaign';
@@ -120,6 +120,35 @@ export function mergeCloudGrants(c: Partial<typeof profile>): void {
   if (extra > 0 || fresh.length) saveProfile();
 }
 
+/**
+ * Coins and rewards granted by the game's admin live in their own columns of the player's
+ * profiles row (granted_coins, granted_rewards), which the game never writes, so no save can
+ * overwrite them. Each grant is added once: grantsApplied remembers the total already added.
+ */
+export function applyGrants(grantedCoins: number, grantedRewards: Reward[] | null | undefined): boolean {
+  let changedAny = false;
+  const delta = (grantedCoins ?? 0) - (profile.grantsApplied ?? 0);
+  if (delta > 0) {
+    profile.coins = (profile.coins ?? 0) + delta;
+    profile.lifetimeCoins = (profile.lifetimeCoins ?? 0) + delta;
+    profile.grantsApplied = grantedCoins;
+    changedAny = true;
+  }
+  const have = new Set([...(profile.rewards ?? []).map((r) => r.id), ...(profile.collectedRewards ?? [])]);
+  const fresh = (grantedRewards ?? []).filter((r) => r && r.id && !have.has(r.id));
+  if (fresh.length) { profile.rewards = [...(profile.rewards ?? []), ...fresh]; changedAny = true; }
+  if (changedAny) saveProfile();
+  return changedAny;
+}
+
+/** Fetch the player's admin grants and add any new ones. Safe to call often. */
+export async function checkGrants(): Promise<void> {
+  if (!client || !account.user) return;
+  const { data, error } = await client.from('profiles').select('granted_coins,granted_rewards').eq('id', account.user.id).maybeSingle();
+  if (error || !data) return; // columns not added yet: nothing to grant
+  if (applyGrants(Number(data.granted_coins ?? 0), data.granted_rewards as Reward[] | null)) changed();
+}
+
 /** Two-way sync after login: the newer of local and cloud wins for each kind of save. */
 export async function syncNow(): Promise<void> {
   if (!client || !account.user) return;
@@ -147,6 +176,7 @@ export async function syncNow(): Promise<void> {
       }
     }
     saveStamps();
+    await checkGrants();
     await pushDirty();
     account.error = null;
     account.lastSync = Date.now();

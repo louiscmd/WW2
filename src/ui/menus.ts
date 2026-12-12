@@ -5,7 +5,7 @@ import {
   saveCustomization, saveProfile, saveSettings, settings,
 } from '../core/settings';
 import { PreviewStage } from './preview';
-import { acceptFriend, account, addFriend, configured, listFriends, login, logout, onAccountChange, register, removeFriend, resetPassword, syncNow } from '../online/account';
+import { acceptFriend, account, addFriend, checkGrants, configured, listFriends, login, logout, onAccountChange, register, removeFriend, resetPassword, syncNow } from '../online/account';
 import { FACES, HEADGEAR, UNIFORMS } from '../sim/uniforms';
 import { AIRCRAFT_SCHEMES, TANK_SCHEMES } from '../world/liveries';
 import { Faction, factionName, findMunition, opponent } from '../sim/ballistics';
@@ -132,6 +132,7 @@ export class Ui {
     this.showcase(0); // the soldier stands in the middle, between the menu and the coins column
     if (landing) this.stage.attach(el.querySelector<HTMLElement>('#stage')!);
     else this.section(el.querySelector<HTMLElement>('#panel')!, section);
+    if (landing) void checkGrants();
     if (landing && !this.showReward()) {
       const n = newestUnseen(NEWS, loadSeen());
       if (n) this.poster(n);
