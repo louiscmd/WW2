@@ -105,7 +105,8 @@ class Game {
     // The loading screen stays until the soldier models for the menu are in (at most 6 s).
     const bootDone = window.setTimeout(() => loader.hide(), 6000);
     void loadModels().then(() => {
-      if (this.state === 'menu') this.ui.mainMenu();
+      // Show the newly loaded soldier on the landing page; leave any other open section alone.
+      if (this.state === 'menu') this.ui.refreshLanding();
     }).finally(() => {
       window.clearTimeout(bootDone);
       if (this.state === 'menu') loader.hide();
@@ -160,49 +161,54 @@ class Game {
     this.input.enabled = false;
     const ticket = ++this.loadTicket;
     window.setTimeout(async () => {
-      loader.progress(0.1, 'Soldiers and weapons');
-      await loadModels();
-      loader.progress(0.3, 'Vehicles');
-      await loadVehicleModels();
-      loader.progress(0.45, 'Tanks and buildings');
-      // the building kit only for maps that use it (or for the ?kit=1 check, which places every building), the
-      // landing craft and ships only for a landing
-      const kit = needsBuildingKit(sc.map) || new URLSearchParams(location.search).get('kit') === '1';
-      await Promise.all([loadTankModels(), kit ? loadBuildingModels() : undefined, sc.landing ? loadBoatModels() : undefined, loadSoldiersFor(sc)]);
-      if (ticket !== this.loadTicket) return; // another battle was started meanwhile
-      loader.progress(0.7, 'Building the map');
-      await nextPaint();
-      if (ticket !== this.loadTicket) return;
-      this.battle?.dispose();
-      this.battle = null;
-      const b = new Battle(sc, this.renderer, room);
-      this.battle = b;
-      this.faction = faction;
-      // the side chosen in the briefing, already before deploying: radio lines from the first seconds (and the
-      // warm-up) are for that side
-      b.playerFaction = faction;
-      this.renderer.toneMappingExposure = b.world.atmosphere.exposure; // weather-adjusted
-      this.player.reset();
       try {
-        audio.init();
-        audio.startAmbience(sc.mode === 'aircraft' ? 0.6 : 1);
+        loader.progress(0.1, 'Soldiers and weapons');
+        await loadModels();
+        loader.progress(0.3, 'Vehicles');
+        await loadVehicleModels();
+        loader.progress(0.45, 'Tanks and buildings');
+        // the building kit only for maps that use it (or for the ?kit=1 check, which places every building), the
+        // landing craft and ships only for a landing
+        const kit = needsBuildingKit(sc.map) || new URLSearchParams(location.search).get('kit') === '1';
+        await Promise.all([loadTankModels(), kit ? loadBuildingModels() : undefined, sc.landing ? loadBoatModels() : undefined, loadSoldiersFor(sc)]);
+        if (ticket !== this.loadTicket) return; // another battle was started meanwhile
+        loader.progress(0.7, 'Building the map');
+        await nextPaint();
+        if (ticket !== this.loadTicket) return;
+        this.battle?.dispose();
+        this.battle = null;
+        const b = new Battle(sc, this.renderer, room);
+        this.battle = b;
+        this.faction = faction;
+        // the side chosen in the briefing, already before deploying: radio lines from the first seconds (and the
+        // warm-up) are for that side
+        b.playerFaction = faction;
+        this.renderer.toneMappingExposure = b.world.atmosphere.exposure; // weather-adjusted
+        this.player.reset();
+        try {
+          audio.init();
+          audio.startAmbience(sc.mode === 'aircraft' ? 0.6 : 1);
+        } catch (e) {
+          console.error('Audio failed to start; playing without sound.', e);
+        }
+        // Longer loading, smooth battle: shaders, textures, the first seconds of the battle and the views from every
+        // spawn are done now, behind the loading picture, instead of as stutter in the first minute of play.
+        try {
+          await warmUp(b, this.renderer, this.camera, (p, step) => loader.progress(p, step), 0.72, 0.98,
+            [{ scene: this.player.viewmodel.scene, camera: this.player.viewmodel.camera }],
+            () => ticket === this.loadTicket && this.battle === b);
+        } catch (e) {
+          console.warn('Warm-up failed; the battle starts anyway.', e);
+        }
+        if (ticket !== this.loadTicket || this.battle !== b) return; // another battle was started meanwhile
+        loader.hide();
+        this.state = 'deploy';
+        this.respawnAt = 0;
+        this.ui.deploy(this.battle, 0, true, faction);
       } catch (e) {
-        console.error('Audio failed to start; playing without sound.', e);
+        console.error('The battle failed to load.', e);
+        if (ticket === this.loadTicket) this.loadFailed();
       }
-      // Longer loading, smooth battle: shaders, textures, the first seconds of the battle and the views from every
-      // spawn are done now, behind the loading picture, instead of as stutter in the first minute of play.
-      try {
-        await warmUp(b, this.renderer, this.camera, (p, step) => loader.progress(p, step), 0.72, 0.98,
-          [{ scene: this.player.viewmodel.scene, camera: this.player.viewmodel.camera }],
-          () => ticket === this.loadTicket && this.battle === b);
-      } catch (e) {
-        console.warn('Warm-up failed; the battle starts anyway.', e);
-      }
-      if (ticket !== this.loadTicket || this.battle !== b) return; // another battle was started meanwhile
-      loader.hide();
-      this.state = 'deploy';
-      this.respawnAt = 0;
-      this.ui.deploy(this.battle, 0, true, faction);
     }, 30);
   }
 
@@ -336,6 +342,24 @@ class Game {
     if (!this.battle?.net?.hostGone || this.state === 'menu' || this.state === 'ended') return;
     this.quitToMenu();
     this.ui.multiplayerNotice('The host left the game, so the battle ended. Host a new game or join another one.');
+  }
+
+  /** A battle could not be built: back to the menu (not a frozen loading screen), with a notice. */
+  private loadFailed(): void {
+    try {
+      this.battle?.dispose();
+    } catch (e) {
+      console.warn('Could not dispose the partly built battle.', e);
+    }
+    this.battle = null;
+    if (this.room) this.ui.leaveRoom();
+    this.room = null;
+    loader.hide();
+    this.input.unlock();
+    this.input.enabled = false;
+    this.state = 'menu';
+    this.ui.mainMenu();
+    this.ui.notice('This battle failed to load. Try again, or reload the page if it keeps happening.');
   }
 
   quitToMenu(): void {

@@ -77,14 +77,30 @@ export class Room {
       for (const h of this.changeHandlers) h();
     });
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Could not reach the game server (Supabase Realtime). Check your connection.')), 10000);
+      // Once the attempt has failed (or timed out), the channel is removed and a late SUBSCRIBED
+      // is ignored, so no unseen player or host is left in the room's presence.
+      let settled = false;
+      const fail = (err: Error): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this.closed = true;
+        this.channel = null;
+        void client!.removeChannel(ch);
+        reject(err);
+      };
+      const timer = setTimeout(() => fail(new Error('Could not reach the game server (Supabase Realtime). Check your connection.')), 10000);
       ch.subscribe((status) => {
+        if (settled) return;
         if (status === 'SUBSCRIBED') {
-          clearTimeout(timer);
-          void ch.track(this.self).then(() => resolve(this));
+          void ch.track(this.self).then(() => {
+            if (settled) return; // timed out while tracking: fail() already removed the channel
+            settled = true;
+            clearTimeout(timer);
+            resolve(this);
+          }, () => fail(new Error('Could not join the game room.')));
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          clearTimeout(timer);
-          reject(new Error(`Connection failed (${status}).`));
+          fail(new Error(`Connection failed (${status}).`));
         }
       });
     });
