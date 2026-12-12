@@ -5,7 +5,7 @@
 // Without them, accounts are reported as "not configured" and the game stays fully local.
 import { createClient, Session, SupabaseClient, User } from '@supabase/supabase-js';
 import {
-  campaignSave, customization, type Reward, migrateProfileCoins, onSaved, profile, saveCampaign, saveCustomization, saveProfile, saveSettings, settings,
+  campaignSave, customization, defaultSave, type Profile, type Reward, migrateProfileCoins, onSaved, profile, sanitizeCoins, saveCampaign, saveCustomization, saveProfile, saveSettings, settings,
 } from '../core/settings';
 
 type Kind = 'settings' | 'profile' | 'custom' | 'campaign';
@@ -34,6 +34,8 @@ const changed = (): void => changeListeners.forEach((l) => l());
 
 // Local "last changed" times decide which side wins when syncing.
 const STAMP_KEY = 'ww2.syncStamps';
+/** Id of the account the local saves and stamps belong to ('' = never synced: guest progress). */
+const OWNER_KEY = 'ww2.syncOwner';
 const stamps: Record<string, number> = (() => {
   try {
     return JSON.parse(localStorage.getItem(STAMP_KEY) ?? '{}') as Record<string, number>;
@@ -48,13 +50,52 @@ const saveStamps = (): void => {
     /* storage unavailable */
   }
 };
+const readOwner = (): string => {
+  try {
+    return localStorage.getItem(OWNER_KEY) ?? '';
+  } catch {
+    return '';
+  }
+};
+const writeOwner = (id: string): void => {
+  try {
+    localStorage.setItem(OWNER_KEY, id);
+  } catch {
+    /* storage unavailable */
+  }
+};
 
 const LOCAL: Record<Kind, () => object> = { settings: () => settings, profile: () => profile, custom: () => customization, campaign: () => campaignSave };
 const SAVE: Record<Kind, () => void> = { settings: saveSettings, profile: saveProfile, custom: saveCustomization, campaign: saveCampaign };
 
 let applyingCloud = false;
 let pushTimer = 0;
+let retryDelay = 0;
 const dirty = new Set<Kind>();
+/** The account whose first sync has finished in this page; nothing is pushed for anyone else. */
+let syncedUser: string | null = null;
+
+/** Save locally without stamping the save as a new local change. */
+function saveQuietly(kind: Kind): void {
+  applyingCloud = true;
+  try {
+    SAVE[kind]();
+  } finally {
+    applyingCloud = false;
+  }
+}
+
+/** Replace a save object's contents (keys the new data lacks are removed). */
+function replaceContents(target: object, data: object): void {
+  const t = target as Record<string, unknown>;
+  for (const k of Object.keys(t)) delete t[k];
+  Object.assign(t, data);
+}
+
+const schedulePush = (ms: number): void => {
+  window.clearTimeout(pushTimer);
+  pushTimer = window.setTimeout(() => void pushDirty(), ms);
+};
 
 onSaved((what) => {
   if (applyingCloud) return;
@@ -62,24 +103,37 @@ onSaved((what) => {
   saveStamps();
   if (!client || !account.user) return;
   dirty.add(what);
-  window.clearTimeout(pushTimer);
-  pushTimer = window.setTimeout(() => void pushDirty(), 2500);
+  schedulePush(2500);
 });
 
-async function pushDirty(): Promise<void> {
-  if (!client || !account.user) return;
+if (typeof window !== 'undefined') window.addEventListener('online', () => { if (dirty.size) void pushDirty(); });
+
+/** Upload the changed saves. Returns false if something is still waiting to be uploaded. */
+async function pushDirty(): Promise<boolean> {
+  if (!client || !account.user) return dirty.size === 0;
+  // Before this account's first sync has finished, local data may be stale or another player's.
+  if (syncedUser !== account.user.id) return dirty.size === 0;
+  window.clearTimeout(pushTimer);
   const kinds = [...dirty];
   dirty.clear();
   const rows = kinds.map((kind) => ({ user_id: account.user!.id, kind, data: LOCAL[kind](), updated_at: new Date(stamps[kind] ?? Date.now()).toISOString() }));
-  if (!rows.length) return;
+  if (!rows.length) return true;
   const { error } = await client.from('player_data').upsert(rows);
-  if (error) account.error = `Cloud save failed: ${error.message}`;
-  else {
-    account.error = null;
-    account.lastSync = Date.now();
-    if (kinds.includes('profile') || kinds.includes('campaign')) await pushStats();
+  if (error) {
+    // Keep the kinds for the next attempt (and anything saved meanwhile), retry with backoff.
+    for (const k of kinds) dirty.add(k);
+    account.error = `Cloud save failed: ${error.message}. Retrying…`;
+    retryDelay = Math.min(300_000, retryDelay ? retryDelay * 2 : 5000);
+    schedulePush(retryDelay);
+    changed();
+    return false;
   }
+  retryDelay = 0;
+  account.error = null;
+  account.lastSync = Date.now();
+  if (kinds.includes('profile') || kinds.includes('campaign')) await pushStats();
   changed();
+  return true;
 }
 
 /** False once the live database said it has no coins columns (schema.sql migration not run yet). */
@@ -101,23 +155,6 @@ async function pushStats(): Promise<void> {
     coinColumns = false;
   }
   await client.from('profiles').update(base).eq('id', account.user.id);
-}
-
-/**
- * When the local profile is newer it wins, but coins and rewards granted in the cloud (by the
- * game's admin, or earned on another device) must survive: lifetimeCoins only ever grows, so any
- * extra in the cloud copy is added on top, and cloud rewards not yet collected are kept.
- */
-export function mergeCloudGrants(c: Partial<typeof profile>): void {
-  const extra = (c.lifetimeCoins ?? 0) - (profile.lifetimeCoins ?? 0);
-  if (extra > 0) {
-    profile.coins = (profile.coins ?? 0) + extra;
-    profile.lifetimeCoins = (profile.lifetimeCoins ?? 0) + extra;
-  }
-  const have = new Set([...(profile.rewards ?? []).map((r) => r.id), ...(profile.collectedRewards ?? [])]);
-  const fresh = (c.rewards ?? []).filter((r) => r && !have.has(r.id));
-  if (fresh.length) profile.rewards = [...(profile.rewards ?? []), ...fresh];
-  if (extra > 0 || fresh.length) saveProfile();
 }
 
 /**
@@ -149,36 +186,141 @@ export async function checkGrants(): Promise<void> {
   if (applyGrants(Number(data.granted_coins ?? 0), data.granted_rewards as Reward[] | null)) changed();
 }
 
-/** Two-way sync after login: the newer of local and cloud wins for each kind of save. */
+/**
+ * When the local profile is newer it wins, but coins and rewards granted in the cloud (by the
+ * game's admin, or earned on another device) must survive: lifetimeCoins only ever grows, so any
+ * extra in the cloud copy is added on top, and cloud rewards not yet collected are kept.
+ * The extra already contains any admin grants the other device applied, so grantsApplied moves up
+ * with it and applyGrants does not add those coins a second time.
+ */
+export function mergeCloudGrants(c: Partial<typeof profile>): void {
+  const extra = (c.lifetimeCoins ?? 0) - (profile.lifetimeCoins ?? 0);
+  if (extra > 0) {
+    profile.coins = (profile.coins ?? 0) + extra;
+    profile.lifetimeCoins = (profile.lifetimeCoins ?? 0) + extra;
+  }
+  const grants = Math.max(profile.grantsApplied ?? 0, c.grantsApplied ?? 0);
+  const grantsMoved = grants !== (profile.grantsApplied ?? 0);
+  if (grantsMoved) profile.grantsApplied = grants;
+  const have = new Set([...(profile.rewards ?? []).map((r) => r.id), ...(profile.collectedRewards ?? [])]);
+  const fresh = (c.rewards ?? []).filter((r) => r && !have.has(r.id));
+  if (fresh.length) profile.rewards = [...(profile.rewards ?? []), ...fresh];
+  if (extra > 0 || fresh.length || grantsMoved) saveProfile();
+}
+
+/** JSON with object keys sorted, so equal data compares equal whatever order its keys were set in. */
+const stableJson = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (x && typeof x === 'object' && !Array.isArray(x)
+  ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x));
+
+const COUNTERS = ['kills', 'deaths', 'aircraftKills', 'tankKills', 'missionsWon', 'missionsPlayed', 'playtimeS'] as const;
+const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+const union = (a: unknown, b: unknown): string[] => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])] as string[])];
+
+/**
+ * Field-by-field merge of the local and cloud profiles, so neither copy's progress is lost.
+ * Counters only grow, so the larger one is kept; lists are joined. The newer copy's coin balance
+ * is kept (it knows about the latest purchases), plus whatever the other copy earned beyond it
+ * (its lifetimeCoins surplus).
+ */
+export function mergeProfileData(local: Partial<Profile>, cloud: Partial<Profile>, cloudNewer: boolean): Profile {
+  const out = JSON.parse(JSON.stringify(cloudNewer ? { ...local, ...cloud } : { ...cloud, ...local })) as Profile;
+  for (const k of COUNTERS) out[k] = Math.max(count(local[k]), count(cloud[k]));
+  out.aircraftFlown = union(local.aircraftFlown, cloud.aircraftFlown);
+  out.vehiclesUsed = union(local.vehiclesUsed, cloud.vehiclesUsed);
+  const lLife = sanitizeCoins(local.lifetimeCoins);
+  const cLife = sanitizeCoins(cloud.lifetimeCoins);
+  const winnerCoins = sanitizeCoins(cloudNewer ? cloud.coins : local.coins);
+  const surplus = cloudNewer ? Math.max(0, lLife - cLife) : Math.max(0, cLife - lLife);
+  out.coins = sanitizeCoins(winnerCoins + surplus);
+  out.lifetimeCoins = Math.max(lLife, cLife);
+  migrateProfileCoins(out);
+  const grants = Math.max(count(local.grantsApplied), count(cloud.grantsApplied));
+  if (grants > 0) out.grantsApplied = grants;
+  const collected = union(local.collectedRewards, cloud.collectedRewards);
+  if (collected.length) out.collectedRewards = collected;
+  const rewards = new Map<string, Reward>();
+  for (const r of [...(local.rewards ?? []), ...(cloud.rewards ?? [])]) if (r && r.id && !collected.includes(r.id) && !rewards.has(r.id)) rewards.set(r.id, r);
+  if (rewards.size || out.rewards) out.rewards = [...rewards.values()];
+  return out;
+}
+
+/**
+ * Two-way sync after login: the newer of local and cloud wins for each kind of save (the profile
+ * is merged field by field). If the local saves belong to a different account than the one now
+ * signed in, the cloud wins for everything and nothing local is uploaded.
+ */
 export async function syncNow(): Promise<void> {
   if (!client || !account.user) return;
+  const user = account.user;
+  window.clearTimeout(pushTimer);
   account.syncing = true;
   changed();
-  const { data, error } = await client.from('player_data').select('kind,data,updated_at').eq('user_id', account.user.id);
+  const { data, error } = await client.from('player_data').select('kind,data,updated_at').eq('user_id', user.id);
+  if (account.user?.id !== user.id) {
+    // Signed out or switched account meanwhile: the new session runs its own sync.
+    account.syncing = false;
+    changed();
+    return;
+  }
   if (error) {
     account.error = `Cloud sync failed: ${error.message}`;
   } else {
+    const owner = readOwner();
+    const foreign = owner !== '' && owner !== user.id;
     const cloud = new Map((data ?? []).map((r) => [r.kind as Kind, r as { kind: Kind; data: object; updated_at: string }]));
+    if (foreign) dirty.clear();
     for (const kind of Object.keys(LOCAL) as Kind[]) {
       const c = cloud.get(kind);
       const localT = stamps[kind] ?? 0;
       const cloudT = c ? Date.parse(c.updated_at) : 0;
-      if (c && cloudT > localT) {
+      if (foreign) {
+        // Another player's progress: take this account's cloud copy, or start fresh (keeping
+        // device preferences such as controls and volume).
+        if (c) {
+          const fresh = defaultSave(kind);
+          replaceContents(LOCAL[kind](), { ...fresh, ...c.data });
+          stamps[kind] = cloudT;
+        } else if (kind !== 'settings') {
+          replaceContents(LOCAL[kind](), defaultSave(kind));
+          stamps[kind] = 0;
+        } else {
+          stamps[kind] = 0;
+        }
+        if (kind === 'profile') {
+          migrateProfileCoins(profile);
+          if (account.username) profile.callsign = account.username;
+        }
+        saveQuietly(kind);
+      } else if (kind === 'profile' && c) {
+        const cloudNewer = cloudT > localT;
+        const merged = mergeProfileData(profile, c.data as Partial<Profile>, cloudNewer);
+        replaceContents(profile, merged);
+        saveQuietly('profile');
+        if (stableJson(merged) !== stableJson(mergeProfileData(c.data as Partial<Profile>, c.data as Partial<Profile>, true))) {
+          stamps.profile = Math.max(Date.now(), localT, cloudT + 1);
+          dirty.add('profile');
+        } else {
+          stamps.profile = cloudT;
+        }
+      } else if (c && cloudT > localT) {
         applyingCloud = true;
-        Object.assign(LOCAL[kind](), c.data);
-        if (kind === 'profile') migrateProfileCoins(profile);
-        SAVE[kind]();
-        applyingCloud = false;
+        try {
+          Object.assign(LOCAL[kind](), c.data);
+          SAVE[kind]();
+        } finally {
+          applyingCloud = false;
+        }
         stamps[kind] = cloudT;
       } else if (!c || localT > cloudT) {
-        if (c && kind === 'profile') mergeCloudGrants(c.data as Partial<typeof profile>);
         dirty.add(kind);
       }
     }
     saveStamps();
+    writeOwner(user.id);
+    syncedUser = user.id;
     await checkGrants();
     await pushDirty();
-    account.error = null;
+    if (!dirty.size) account.error = null;
     account.lastSync = Date.now();
   }
   account.syncing = false;
@@ -189,9 +331,11 @@ async function loadUsername(u: User): Promise<void> {
   if (!client) return;
   const { data } = await client.from('profiles').select('username').eq('id', u.id).maybeSingle();
   account.username = (data?.username as string | undefined) ?? (u.user_metadata?.username as string | undefined) ?? null;
-  if (account.username) {
+  if (account.username && profile.callsign !== account.username) {
+    // The callsign comes from the account; it is not a new local change, so the save is not
+    // stamped (stamping it would make the local profile look newer than the cloud copy).
     profile.callsign = account.username;
-    saveProfile();
+    saveQuietly('profile');
   }
 }
 
@@ -200,10 +344,13 @@ function setSession(s: Session | null): void {
   account.user = s?.user ?? null;
   if (!account.user) {
     account.username = null;
+    syncedUser = null;
+    window.clearTimeout(pushTimer);
     changed();
     return;
   }
   if (account.user.id !== was) {
+    syncedUser = null;
     void loadUsername(account.user).then(() => syncNow());
   }
   changed();
@@ -240,10 +387,22 @@ export async function login(email: string, password: string): Promise<string | n
   return error ? explain(error.message) : null;
 }
 
-export async function logout(): Promise<void> {
-  if (!client) return;
-  await pushDirty();
+/**
+ * Signs out after uploading unsynced changes. If the upload fails, the player is not signed out
+ * unless `force` is set: the warning returned explains what would stay unsynced. Local saves stay
+ * tagged with this account, so they upload the next time it signs in here.
+ */
+export async function logout(force = false): Promise<string | null> {
+  if (!client) return null;
+  const ok = await pushDirty();
+  if (!ok && !force) {
+    const what = [...dirty].map((k) => ({ settings: 'settings', profile: 'profile', custom: 'customisation', campaign: 'campaign progress' })[k]).join(', ');
+    return `Your latest changes (${what || 'saves'}) could not be uploaded to the cloud yet. Sign out anyway? They stay in this browser and upload the next time you sign in here.`;
+  }
+  window.clearTimeout(pushTimer);
+  dirty.clear();
   await client.auth.signOut();
+  return null;
 }
 
 export async function resetPassword(email: string): Promise<string | null> {

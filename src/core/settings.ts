@@ -175,6 +175,12 @@ const DEFAULT_CUSTOM: Customization = {
 };
 const DEFAULT_CAMPAIGN: CampaignSave = { completed: {}, difficulty: 'realistic', lastPlayed: null };
 
+/** A fresh copy of a save kind's defaults (used when a different account takes over this browser). */
+export function defaultSave(kind: 'settings' | 'profile' | 'custom' | 'campaign'): object {
+  const d = { settings: DEFAULT_SETTINGS, profile: DEFAULT_PROFILE, custom: DEFAULT_CUSTOM, campaign: DEFAULT_CAMPAIGN }[kind];
+  return structuredClone(d);
+}
+
 function load<T extends object>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);

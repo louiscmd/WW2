@@ -677,7 +677,17 @@ export class Ui {
       if (panel.isConnected) this.profilePanel(panel, err ? mode : 'signin', err ?? ok);
     });
     panel.querySelector('#sync')?.addEventListener('click', () => void syncNow().then(() => panel.isConnected && this.profilePanel(panel)));
-    panel.querySelector('#out')?.addEventListener('click', () => void logout().then(() => panel.isConnected && this.profilePanel(panel, 'signin', '✓ Signed out. Your progress stays in this browser.')));
+    panel.querySelector<HTMLButtonElement>('#out')?.addEventListener('click', (e) => {
+      const force = (e.currentTarget as HTMLButtonElement).dataset.force === '1';
+      void logout(force).then((warn) => {
+        if (!panel.isConnected) return;
+        if (!warn) { this.profilePanel(panel, 'signin', '✓ Signed out. Your progress stays in this browser.'); return; }
+        // The upload failed: say so and let the player choose to sign out anyway.
+        this.profilePanel(panel, 'signin', warn);
+        const again = panel.querySelector<HTMLButtonElement>('#out');
+        if (again) { again.textContent = 'Sign out anyway'; again.dataset.force = '1'; }
+      });
+    });
     panel.querySelector<HTMLFormElement>('#addf')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const err = await addFriend(panel.querySelector<HTMLInputElement>('#fname')!.value);
