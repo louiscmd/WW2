@@ -20,7 +20,7 @@ import { drawEmplacedHud } from './emplacedHud';
 
 /** Short HUD names of the grenades. */
 const GRENADE_LABEL: Record<string, string> = {
-  stg24: 'Stg. 24', wz24: 'wz. 24', wz33: 'wz. 33', mk2: 'Mk 2', f1: 'F-1', rgd33: 'RGD-33', type97: 'Type 97', type99_mine: 'Type 99 mine', geballte_ladung: 'Geballte Ladung', wiazka_wz33: 'Wiązka wz. 33',
+  stg24: 'Stg. 24', wz24: 'wz. 24', wz33: 'wz. 33', mk2: 'Mk 2', f1: 'F-1', rgd33: 'RGD-33', type97: 'Type 97', type99_mine: 'Type 99 mine', no36: 'No. 36', geballte_ladung: 'Geballte Ladung', wiazka_wz33: 'Wiązka wz. 33',
 };
 
 const FONT = '"Courier New", Courier, monospace';

@@ -154,7 +154,7 @@ export function rateLabel(spec: WeaponSpec, rpm: number): string {
   return `${name} ${rpm}/min`;
 }
 
-/** HUD label of a sight range mark: yards on US sights (the bazooka's studs), metres otherwise. */
+/** HUD label of a sight range mark: yards on US and British sights (the bazooka's studs, the Boys), metres otherwise. */
 export function rangeLabel(spec: WeaponSpec, m: number): string {
-  return spec.nation === 'US' ? `${Math.round(m / 0.9144 / 10) * 10} yd` : `${Math.round(m)} m`;
+  return spec.nation === 'US' || spec.nation === 'UK' ? `${Math.round(m / 0.9144 / 10) * 10} yd` : `${Math.round(m)} m`;
 }

@@ -29,6 +29,14 @@ Pacific 1943 (the soldier_pacific.glb variants):
   anchor on a dark navy disc (seaman first class / leading seaman), with a cherry blossom above it and a
   wreath (petty officer). The helmet's brass anchor badge is geometry in soldier.py.
 
+British Eighth Army (El Alamein, October 1942):
+- The 51st (Highland) Division's sign on both upper sleeves: the red "HD" in a red ring on dark blue.
+- Rank on both sleeves, pointing down as British chevrons do: one (lance corporal) or two (corporal), khaki
+  worsted on the battledress.
+
+Afrikakorps (1942): the tropical tunic's breast eagle and Litzen woven in blue-grey on tan; the Gefreiter /
+Obergefreiter chevrons and the Unteroffizier's braid as on the 1944 soldiers.
+
 All decals share the material 'insignia' (not tinted by the game): close soldiers get one extra draw call.
 The decals are left out of the distant levels of detail (too small to see there).
 """
@@ -65,6 +73,17 @@ R_GEFR = (208, 64, 240, 96)       # 1:1
 R_WHITE = (192, 64, 208, 80)      # 1:1
 R_TRESSE = (0, 48, 64, 64)        # 4:1
 R_OGEFR = (64, 16, 96, 48)        # 1:1
+R_UK_LCPL = (96, 16, 160, 48)     # 2:1
+R_UK_CPL = (160, 0, 208, 48)      # 1:1
+R_UK_HD = (208, 0, 256, 48)       # 1:1
+R_DAK_BREAST = (0, 0, 64, 32)     # 2:1
+R_DAK_LITZEN = (96, 48, 128, 64)  # 2:1
+UK_KHAKI = (0.74, 0.67, 0.48, 1.0)       # worsted chevron
+UK_BACK = (0.36, 0.29, 0.18, 1.0)        # serge backing
+HD_BLUE = (0.07, 0.10, 0.28, 1.0)
+HD_RED = (0.70, 0.08, 0.07, 1.0)
+DAK_TAN = (0.50, 0.42, 0.28, 1.0)
+DAK_THREAD = (0.56, 0.62, 0.68, 1.0)     # blue-grey (the "tropical" weave)
 US_BLUE = (0.08, 0.2, 0.45, 1.0)
 US_GREY = (0.6, 0.6, 0.58, 1.0)
 US_OD = (0.36, 0.34, 0.24, 1.0)
@@ -275,6 +294,24 @@ def atlas():
                         (sgn * (0.74 + 0.1 * math.sin(a + 0.3)), 0.7 * math.cos(a + 0.3) - 0.05), (sgn * (0.62 + 0.1 * math.sin(a + 0.3)), 0.7 * math.cos(a + 0.3) - 0.05)])
               for sgn in (-1, 1) for a in [0.5 + 0.3 * i for i in range(7)]]
     _paint(px, R_JP_PO, (-1, -1, 1, 1), [([('circle', (0, 0, 0.98))], IJN_NAVY), (small + blossom + wreath, IJN_GOLD)])
+    # British chevrons point down: one (lance corporal), two (corporal), khaki worsted on a serge backing
+    _paint(px, R_UK_LCPL, (-1, -0.5, 1, 0.5), [([chevron(-0.30, t=0.30, w=0.96, drop=0.62, up=False)], UK_BACK),
+                                               ([chevron(-0.36, t=0.18, w=0.88, drop=0.56, up=False)], UK_KHAKI)])
+    _paint(px, R_UK_CPL, (-1, -1, 1, 1), [([chevron(-0.70, t=0.30, w=0.96, drop=0.62, up=False), chevron(-0.22, t=0.30, w=0.96, drop=0.62, up=False)], UK_BACK),
+                                          ([chevron(-0.76, t=0.18, w=0.88, drop=0.56, up=False), chevron(-0.28, t=0.18, w=0.88, drop=0.56, up=False)], UK_KHAKI)])
+    # 51st (Highland) Division: the red HD in a red ring on dark blue
+    letters = [('poly', [(-0.56, -0.42), (-0.44, -0.42), (-0.44, 0.42), (-0.56, 0.42)]),  # H
+               ('poly', [(-0.16, -0.42), (-0.04, -0.42), (-0.04, 0.42), (-0.16, 0.42)]),
+               ('poly', [(-0.44, -0.06), (-0.16, -0.06), (-0.16, 0.06), (-0.44, 0.06)]),
+               ('poly', [(0.06, -0.42), (0.18, -0.42), (0.18, 0.42), (0.06, 0.42)])]
+    dbow = [(0.18 + 0.40 * math.cos(math.radians(a)) * 0.95, 0.42 * math.sin(math.radians(a))) for a in range(-90, 91, 15)]
+    dbow_in = [(0.18 + 0.28 * math.cos(math.radians(a)) * 0.95, 0.30 * math.sin(math.radians(a))) for a in range(90, -91, -15)]
+    _paint(px, R_UK_HD, (-1, -1, 1, 1), [([('circle', (0, 0, 0.98))], HD_RED), ([('circle', (0, 0, 0.84))], HD_BLUE),
+                                         ([('poly', dbow + [(0.18, 0.42), (0.18, -0.42)])], HD_RED), ([('poly', dbow_in)], HD_BLUE),
+                                         (letters, HD_RED)])
+    # Afrikakorps: the breast eagle and Litzen in blue-grey on tan
+    _paint(px, R_DAK_BREAST, (-1, -0.5, 1, 0.5), [(backing, DAK_TAN), (DE_EAGLE, DAK_THREAD)])
+    _paint(px, R_DAK_LITZEN, (-1, -0.5, 1, 0.5), [(tab, DAK_TAN), (bars, DAK_THREAD), (stripes, DAK_TAN)])
     img = bpy.data.images.new('insignia_atlas', SIZE, SIZE, alpha=True)
     img.pixels = px
     img.pack()
@@ -475,3 +512,41 @@ def jp_ranks(tunic, J):
     m = sh.lerp(el, 0.4)
     return {key: [(decal(f'jp_rank_{key}', [tunic], Vector((m.x + 0.4, m.y, m.z)), Vector((-1, 0, 0)), 0.05, 0.05, reg, offset=0.0012), 'sleeve')]
             for key, reg in (('sea', R_JP_SEA), ('po', R_JP_PO))}
+
+
+def uk_insignia(tunic, J):
+    """British: the 51st (Highland) Division's sign on both upper sleeves and the rank chevrons on both sleeves:
+    {'patch_hd', 'lcpl', 'cpl': [(object, 'sleeve')]}, each shown or hidden by the game."""
+    out = {'patch_hd': [], 'lcpl': [], 'cpl': []}
+    for s, x in (('L', 1), ('R', -1)):
+        a, b = J[f'shoulder.{s}'], J[f'elbow.{s}']
+        top = a.lerp(b, 0.16)
+        out['patch_hd'].append((decal(f'uk_patch_hd{s}', [tunic], Vector((top.x + x * 0.4, top.y, top.z - 0.012)), Vector((-x, 0, 0)), 0.05, 0.05, R_UK_HD, offset=0.0012), 'sleeve'))
+        m = a.lerp(b, 0.5)
+        out['lcpl'].append((decal(f'uk_rank_lcpl{s}', [tunic], Vector((m.x + x * 0.4, m.y, m.z)), Vector((-x, 0, 0)), 0.075, 0.0375, R_UK_LCPL, offset=0.0012), 'sleeve'))
+        out['cpl'].append((decal(f'uk_rank_cpl{s}', [tunic], Vector((m.x + x * 0.4, m.y, m.z - 0.01)), Vector((-x, 0, 0)), 0.075, 0.075, R_UK_CPL, offset=0.0012), 'sleeve'))
+    return out
+
+
+def uniform_insignia_dak(tunic, collar, J):
+    """Tropical tunic: blue-grey on tan breast eagle and Litzen ([(object, 'skin')]) and the rank pieces as on the 1944
+    blouse ({'gefr' / 'ogefr': [(object, 'sleeve')], 'uffz': [(object, 'skin')]})."""
+    parts, ranks = uniform_insignia_de44(tunic, collar, J)
+    for o, _ in parts:
+        o.name = 'dak_' + o.name[5:]
+        lo = 'R_DAK_BREAST' if 'eagle' in o.name else 'R_DAK_LITZEN'
+        src = R_BREAST if lo == 'R_DAK_BREAST' else R_LITZEN
+        dst = R_DAK_BREAST if lo == 'R_DAK_BREAST' else R_DAK_LITZEN
+        su0, sv0, su1, sv1 = _uv(src)
+        du0, dv0, du1, dv1 = _uv(dst)
+        uvl = o.data.uv_layers['UVMap']
+        for d in uvl.data:
+            u = (d.uv[0] - su0) / (su1 - su0)
+            v = (d.uv[1] - sv0) / (sv1 - sv0)
+            d.uv = (du0 + u * (du1 - du0), dv0 + v * (dv1 - dv0))
+    out = {}
+    for k, items in ranks.items():
+        for o, _ in items:
+            o.name = 'dak_' + o.name[5:]
+        out[k] = items
+    return parts, out

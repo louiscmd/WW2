@@ -9,6 +9,7 @@ import { tomaszowTerrain } from './terrains/tomaszow';
 import { omahaTerrain } from './terrains/omaha';
 import { stalingradTerrain } from './terrains/stalingrad';
 import { tarawaTerrain } from './terrains/tarawa';
+import { alameinTerrain } from './terrains/alamein';
 
 export type Surface = 'sand' | 'grass' | 'forest' | 'dirt' | 'road' | 'fieldA' | 'fieldB' | 'fieldC' | 'mud' | 'concrete';
 
@@ -23,6 +24,8 @@ export interface Road {
   kind: RoadKind;
   width: number;
   points: Vec2[];
+  /** Surface colour in place of the kind's (e.g. churned sand in the desert): drawn with plain noise, no ruts or grass crown. */
+  color?: number;
 }
 
 export interface Lake {
@@ -1057,4 +1060,5 @@ export const TERRAINS: Record<string, TerrainDef> = {
   get omaha() { return omahaTerrain; },
   get stalingrad() { return stalingradTerrain; },
   get tarawa() { return tarawaTerrain; },
+  get alamein() { return alameinTerrain; },
 };

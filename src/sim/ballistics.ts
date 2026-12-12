@@ -72,6 +72,14 @@ export const MUNITIONS: readonly Munition[] = [
   M('762x54r_b30', '7.62x54R B-30 (AP)', 'apBullet', 0.0110, 7.92, 1.0, 840, 11, 100, 0, 72, 0),
   M('762x25', '7.62x25 Tokarev P', 'bullet', 0.0055, 7.85, 1.7, 490, 3, 45, 0, 78, 0),
   M('145x114', '14.5x114 B-32 (AP-I)', 'apBullet', 0.064, 14.9, 0.9, 1012, 38, 200, 0, 65, 2),
+  // 1942, British (El Alamein). .303 British Ball Mk VII: 174 gr (11.3 g) spitzer with its aluminium-tipped nose, about
+  // 2,440 ft/s (744 m/s) from the SMLE; the Bren fires the same round. The AP W Mk I Z: steel core, about 12 mm of
+  // plate at 100 m. .55 Boys W Mk I: 47.6 g steel-cored bullet at 2,900 ft/s (884 m/s), about 23 mm at 100 m. Cartridge,
+  // Pistol, .38 Mk I (the ".38/200"): 200 gr (13 g) lead bullet at about 620 ft/s (190 m/s) from the Enfield No. 2.
+  M('303_mk7', '.303 Ball Mk VII', 'bullet', 0.0113, 7.9, 1.05, 744, 8, 110, 0, 75, 0),
+  M('303_ap', '.303 AP W Mk I Z', 'apBullet', 0.0112, 7.9, 1.0, 760, 12, 100, 0, 72, 0),
+  M('55_boys', '.55 Boys W Mk I (AP)', 'apBullet', 0.0476, 14.3, 0.95, 884, 23, 160, 0, 65, 2),
+  M('38_200', '.38/200 Mk I (revolver)', 'bullet', 0.013, 9.1, 2.4, 190, 1.5, 48, 0, 78, 0),
   // Rockets and recoilless charges (hollow charge, penetration independent of velocity). M6A1: 1.59 kg, 60 mm, about
   // 0.23 kg of pentolite, 83 m/s (270 ft/s), 80-100 mm of plate. Panzerfaust 30: the 149 mm warhead with 0.8 kg of
   // TNT/RDX, about 2.9 kg in flight, 30 m/s; about 200 mm of plate (the 140 mm often quoted is the smaller-headed

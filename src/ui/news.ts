@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-alamein', date: '2026-12-12', title: 'El Alamein: through the minefields',
+    text: 'A new battle for Great Britain: the Second Battle of El Alamein, October 1942. The Eighth Army attacks at first light after the night of the great barrage. Follow the swept lanes Boat, Bottle and Hat, marked with white tape and lamps, through the Axis minefields (step off the lane and you may set off a mine), take the outpost line and the strongpoint with its 88, then climb Miteirya Ridge against the Afrika Korps dug in behind wire and rock sangars. Burnt-out tanks smoke on the plain, flares and searchlights still hang over the ridge, and the old telegraph line and the railway mark the way west.',
+    art: { word: 'ALAMEIN', tone: 'paper' }, action: { play: 'battle-alamein' },
+  },
+  {
     id: '2026-12-12-tarawa', date: '2026-12-12', title: 'New battle: Tarawa, November 1943',
     text: 'The first battle in the Pacific. On Betio, a tiny coral island in the Tarawa Atoll, the 2nd Marine Division lands against the Japanese Special Naval Landing Forces. The tide is too low: the landing boats run aground on the reef far out, and the Marines have to wade hundreds of metres through turquoise water under fire from the bunkers behind a log sea wall. Fight your way along the long Central Pier, past burning amtracs and wrecked landing craft, take the sea wall, cross the airstrip and take the big concrete command bunker. You play the Japanese defenders by default, holding the bunkers and the 8-inch guns, or switch sides and storm the beach with the Marines. The island is built from the real map: Red Beach 1, 2 and 3, the pier, the Burns-Philp wharf, the airstrip, the shattered coconut palms and the coconut-log pillboxes.',
     art: { word: 'TARAWA', tone: 'olive' },

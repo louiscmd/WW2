@@ -10,8 +10,12 @@ export interface UniformOption {
   coat?: boolean;
 }
 
-/** helmetUS: the US M1 (1944, and the Marines' of 1943); helmetDE44: the German M42 (1944); helmetJP: the Japanese Type 90. */
-export type HeadgearKind = 'helmetPL' | 'helmetDE' | 'capPL' | 'capDE' | 'helmetUS' | 'helmetDE44' | 'helmetSU' | 'capSU' | 'helmetJP';
+/**
+ * helmetUS: the US M1 (1944, and the Marines' of 1943); helmetDE44: the German M42 (1944); helmetJP: the Japanese Type
+ * 90; helmetUK: the British Mk II (Brodie); helmetDAK: the M35 painted sand (Afrikakorps); pithDAK: the tropical sun
+ * helmet; capDAK: the tropical side cap (1942).
+ */
+export type HeadgearKind = 'helmetPL' | 'helmetDE' | 'capPL' | 'capDE' | 'helmetUS' | 'helmetDE44' | 'helmetSU' | 'capSU' | 'helmetJP' | 'helmetUK' | 'helmetDAK' | 'pithDAK' | 'capDAK';
 
 export interface HeadgearOption {
   name: string;
@@ -115,8 +119,45 @@ const USMC_HEADGEAR: HeadgearOption[] = [
   { name: 'M1 with net', note: 'A camouflage net over the M1.', kind: 'helmetUS', foliage: true },
 ];
 
-const VARIANT_UNIFORMS: Record<SoldierVariant, UniformOption[]> = { pl: UNIFORMS[Faction.Poland], de: UNIFORMS[Faction.Germany], us: US_UNIFORMS, de44: DE44_UNIFORMS, su: SU_UNIFORMS, jp: JP_UNIFORMS, usmc: USMC_UNIFORMS };
-const VARIANT_HEADGEAR: Record<SoldierVariant, HeadgearOption[]> = { pl: HEADGEAR[Faction.Poland], de: HEADGEAR[Faction.Germany], us: US_HEADGEAR, de44: DE44_HEADGEAR, su: SU_HEADGEAR, jp: JP_HEADGEAR, usmc: USMC_HEADGEAR };
+/**
+ * British Eighth Army, El Alamein, the night of 23 October 1942: desert nights were cold and most infantry went in
+ * wearing battledress serge (or the khaki drill jacket with a pullover), with 37 pattern webbing scrubbed pale and
+ * the Mk II steel helmet, often under a net or hessian scrim.
+ */
+const UK_UNIFORMS: UniformOption[] = [
+  { name: 'Battledress, serge', note: 'The 1937 pattern battledress blouse and trousers in khaki serge, worn for the cold desert nights of October.', color: 0x6a5a3c },
+  { name: 'Khaki drill', note: 'The cotton khaki drill of the Middle East, bleached pale by months of desert sun.', color: 0xa38d64 },
+  { name: 'Faded battledress', note: 'Serge washed out by sun, sand and sweat to a sandy brown.', color: 0x7f6d4c },
+];
+const UK_HEADGEAR: HeadgearOption[] = [
+  { name: 'Helmet Mk II', note: 'The British steel helmet: a shallow bowl with a wide brim, the chin strap under the chin.', kind: 'helmetUK' },
+  { name: 'Mk II with net', note: 'A camouflage net over the helmet, with strips of hessian scrim against the glare.', kind: 'helmetUK', foliage: true },
+];
+/**
+ * Deutsches Afrikakorps, 1942: the olive cotton tropical tunic with its open collar, long trousers in the lace-up
+ * canvas and leather tropical boots; the M35 helmet painted sand, the cork sun helmet (pith helmet) or the tropical
+ * side cap. Colours fade fast in the desert from olive to a pale sand.
+ */
+const DAK_UNIFORMS: UniformOption[] = [
+  { name: 'Tropenrock', note: 'The tropical tunic in olive cotton drill, open collar, pleated pockets.', color: 0x6f6745 },
+  { name: 'Faded Tropenrock', note: 'Bleached by the sun to a pale sand: the look of a desert veteran.', color: 0x9c9068 },
+  { name: 'Tropenrock, khaki', note: 'A browner cotton of a later delivery.', color: 0x7d6a48 },
+];
+const DAK_HEADGEAR: HeadgearOption[] = [
+  { name: 'Stahlhelm M35, sand', note: 'The M35 painted sand-yellow over its field grey, the eagle decal still on the side.', kind: 'helmetDAK' },
+  { name: 'M35 with net', note: 'A net over the sand helmet for scrub and camel-thorn.', kind: 'helmetDAK', foliage: true },
+  { name: 'Tropenhelm', note: 'The cork sun helmet with its olive cloth cover and the two metal shields: worn early, rare at the front by 1942.', kind: 'pithDAK' },
+  { name: 'Feldmütze, tropical', note: 'The olive tropical side cap with the eagle and the cockade.', kind: 'capDAK' },
+];
+
+const VARIANT_UNIFORMS: Record<SoldierVariant, UniformOption[]> = {
+  pl: UNIFORMS[Faction.Poland], de: UNIFORMS[Faction.Germany], us: US_UNIFORMS, de44: DE44_UNIFORMS, su: SU_UNIFORMS, jp: JP_UNIFORMS, usmc: USMC_UNIFORMS,
+  uk: UK_UNIFORMS, dak: DAK_UNIFORMS,
+};
+const VARIANT_HEADGEAR: Record<SoldierVariant, HeadgearOption[]> = {
+  pl: HEADGEAR[Faction.Poland], de: HEADGEAR[Faction.Germany], us: US_HEADGEAR, de44: DE44_HEADGEAR, su: SU_HEADGEAR, jp: JP_HEADGEAR, usmc: USMC_HEADGEAR,
+  uk: UK_HEADGEAR, dak: DAK_HEADGEAR,
+};
 
 /** Uniforms of a team in the active battle, by its soldier variant (Germany's 1939 or 1944 look by the battle). */
 export const uniformsFor = (f: Faction): UniformOption[] => VARIANT_UNIFORMS[soldierVariant(f)] ?? UNIFORMS[Faction.Poland];

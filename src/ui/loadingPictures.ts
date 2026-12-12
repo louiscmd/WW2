@@ -6,7 +6,7 @@ import type { MapId } from '../game/scenarios';
 
 /** Maps that have a picture in public/loading/. */
 export const LOADING_PICTURES: readonly MapId[] = [
-  'westerplatte', 'bzura', 'countryside', 'warsaw', 'kock', 'mokra', 'wizna', 'jordanow', 'mlawa', 'tomaszow', 'omaha', 'stalingrad', 'tarawa',
+  'westerplatte', 'bzura', 'countryside', 'warsaw', 'kock', 'mokra', 'wizna', 'jordanow', 'mlawa', 'tomaszow', 'omaha', 'stalingrad', 'tarawa', 'alamein',
 ];
 
 /** Picture shown on the startup screen (before any battle); also referenced in index.html. */
@@ -53,5 +53,15 @@ export const MAP_TIPS: Partial<Record<string, readonly string[]>> = {
     'The 2nd Marine Division lost about 1,000 dead and 2,000 wounded in 76 hours.',
     'The amtracs (LVTs) were the only craft that could cross the reef; about half were knocked out on D-Day.',
     'The 8-inch guns on Betio were British Vickers guns, not captured at Singapore as the story went.',
+  ],
+  alamein: [
+    'At 21:40 on 23 October 1942 some 900 British guns opened the barrage that began the Second Battle of El Alamein.',
+    'The Axis minefields were so deep that the Germans called them the "Devil\'s Gardens": some half a million mines.',
+    'Sappers swept lanes 8 yards wide through the mines, marked them with white tape and lit them with lamps in petrol tins.',
+    'The 10th Armoured Division\'s lanes to Miteirya Ridge were named Boat, Bottle and Hat; the 1st Armoured\'s further north Sun, Moon and Star.',
+    'The 51st Highland Division went in with pipers playing; the New Zealanders took Miteirya Ridge in the night.',
+    'Searchlights shone up into the sky behind the British line so the infantry could keep direction: "Monty\'s moonlight".',
+    'The German 88 mm Flak gun, built against aircraft, was the deadliest anti-tank gun in the desert.',
+    'On 4 November 1942 Rommel began the retreat; the Axis never came this close to Alexandria again.',
   ],
 };

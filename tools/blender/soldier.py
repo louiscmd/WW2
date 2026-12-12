@@ -43,6 +43,7 @@ import soldier_bake as SBK  # noqa: E402
 import soldier_body as SB  # noqa: E402
 import soldier_clothes as SC  # noqa: E402
 import soldier_insignia as INS  # noqa: E402
+import soldier_desert as SD  # noqa: E402
 import wlib as W  # noqa: E402
 
 OUT = os.environ.get('SOLDIER_OUT') or os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'models', 'soldier.glb')
@@ -51,7 +52,8 @@ FPS = 30
 # Tarawa 1943 are built into their own file (the game loads it only for those battles):
 #   SOLDIER_NATIONS=jp,usmc SOLDIER_OUT=public/models/soldier_pacific.glb
 # jp: Japanese Special Naval Landing Force (Rikusentai); usmc: US Marines, 2nd Marine Division.
-NATIONS = tuple(os.environ.get('SOLDIER_NATIONS', 'de,pl,us,de44').split(','))
+# uk: British Eighth Army and dak: Afrikakorps, El Alamein 1942 (soldier_desert.py), in the main file.
+NATIONS = tuple(os.environ.get('SOLDIER_NATIONS', 'de,pl,us,de44,uk,dak').split(','))
 J = {}
 HANDLE = {}
 
@@ -773,7 +775,10 @@ def uniform_details(nation, g, mats):
     """Collar, placket, buttons, pockets with flaps and shoulder straps, all built onto the tunic surface.
     de: M36 (dark green collar, pleated pockets, scalloped flaps); de44: M43 (field-grey collar, plain pockets,
     straight flaps, six buttons); pl: wz. 36; us: M1941 field jacket (lay-down collar, buttoned fly, slanted
-    hip pockets with flaps, no breast pockets)."""
+    hip pockets with flaps, no breast pockets); dak: the tropical tunic (the M36's pockets and scalloped flaps, the
+    collar worn open); uk: the battledress blouse (soldier_desert.py)."""
+    if nation == 'uk':
+        return SD.uniform_details_uk(g, mats)
     pre = f'{nation}_'
     parts = []
     tunic, skirt = g['tunic'], g['skirt']
@@ -782,9 +787,11 @@ def uniform_details(nation, g, mats):
     cz = J['chest'].z
     # jp: brass buttons; usmc: the dark blackened steel tack buttons of the HBT utilities
     btn = mats['metal'] if nation in ('pl', 'jp') else mats['metal_paint']
-    usl = nation in ('us', 'usmc')  # the open falling collar of the M1941 jacket and the Marines' P41 utility jacket
+    # the open falling collar of the M1941 jacket, the Marines' P41 utility jacket and the tropical tunic (worn open)
+    usl = nation in ('us', 'usmc', 'dak')
     if usl:
-        col, col_top = collar_from(tunic, 0.014, -0.4, pre + 'collar')  # a falling collar lying out over the shoulders
+        # a falling collar lying out over the shoulders (the tropical tunic's worn open, a little taller)
+        col, col_top = collar_from(tunic, 0.013 if nation == 'dak' else 0.014, -0.5 if nation == 'dak' else -0.4, pre + 'collar')
     else:
         col, col_top = collar_from(tunic, 0.042 if nation in ('de', 'de44') else 0.045 if nation == 'jp' else 0.048, 0.1, pre + 'collar')
     W.assign(col, mats['collar_de'] if nation == 'de' else mats['uniform'])
@@ -805,15 +812,15 @@ def uniform_details(nation, g, mats):
     plk = patch(pre + 'placket', bv, 0.0, (top_z + bot_z) / 2 - 0.02, 0.036 if not usl else 0.042, top_z - bot_z + 0.06, 0.0012, nx=2, nz=12, thick=0.0025)
     W.assign(plk, mats['uniform'])
     parts.append((plk, 'skin'))
-    nb = {'de': 5, 'de44': 6, 'pl': 4, 'us': 5, 'jp': 5, 'usmc': 4}[nation]
+    nb = {'de': 5, 'de44': 6, 'pl': 4, 'us': 5, 'jp': 5, 'usmc': 4, 'dak': 4}[nation]
     for i in range(nb):
         z = top_z - 0.01 - (top_z - 0.01 - bot_z) * i / (nb - 1)
         b = surface_button(pre + f'button{i}', bv, 0.006 if usl else 0.0, z, 0.0045, btn, r=0.0085 if not usl else 0.007)
         if b:
             parts.append((b, 'skin'))
     # Pockets: a patch with real thickness (pleat) and a flap standing slightly proud, with a button
-    point = {'de': (0.018, 0.02), 'pl': (0.006, 0.006), 'de44': (0.0, 0.0), 'us': (0.0, 0.0), 'jp': (0.0, 0.0), 'usmc': (0.0, 0.0)}[nation]
-    pleat = 0.007 if nation in ('de', 'pl') else 0.0035  # the M43 pockets have no pleats
+    point = {'de': (0.018, 0.02), 'pl': (0.006, 0.006), 'de44': (0.0, 0.0), 'us': (0.0, 0.0), 'jp': (0.0, 0.0), 'usmc': (0.0, 0.0), 'dak': (0.018, 0.02)}[nation]
+    pleat = 0.007 if nation in ('de', 'pl', 'dak') else 0.0035  # the M43 pockets have no pleats
     for x in (-1, 1):
         pieces = []
         if nation == 'us':
@@ -869,6 +876,8 @@ def uniform_details(nation, g, mats):
 
 def kit(nation, g, mats):
     """Belt and everything on it, built against the uniform: nothing floats."""
+    if nation == 'uk':
+        return SD.kit_uk(g, mats)
     pre = f'{nation}_'
     parts = []
     tunic, skirt = g['tunic'], g['skirt']
@@ -898,7 +907,7 @@ def kit(nation, g, mats):
     trunk = trunk_of(tunic)
     bv_belt = bvh_of([belt, skirt, trunk])
     front = min(top, key=lambda p: p.y)
-    de = nation in ('de', 'de44')
+    de = nation in ('de', 'de44', 'dak')
     bk = rounded_box(pre + 'buckle', (0.056 if de else 0.05 if nation == 'pl' else 0.045, 0.006, 0.044 if not usb else 0.05), (0, front.y - 0.01, belt_z), bevel=0.003, subsurf=0)
     seat_rigid(bk, bvh_of([belt]), 0.0005)
     W.assign(bk, mats['metal_paint'] if de or usb else mats['metal'])
@@ -1652,7 +1661,7 @@ def texture_uniform(nation, g, parts, mats, full):
     if os.environ.get('SOLDIER_NO_BAKE'):
         return
     SBK.cylinder_uvs(g['skirt'], J['pelvis'].y)
-    order = ['tunic', 'skirt', 'trousers', 'boots', 'puttees', 'leggings', 'gaiters', 'shoes']
+    order = ['tunic', 'skirt', 'trousers', 'boots', 'puttees', 'leggings', 'gaiters', 'anklets', 'shoes']
     lows = [g[k] for k in order if k in g]
     kinds = [k for k in order if k in g]
     SBK.pack(lows)
@@ -1701,7 +1710,7 @@ def build():
         g = SC.garments(full, J, nation)
         items = []
         mat_of = {'tunic': 'uniform', 'skirt': 'uniform', 'trousers': 'trousers' if nation == 'us' else 'uniform', 'boots': 'boots',
-                  'shoes': 'boots', 'puttees': 'legwear', 'leggings': 'legwear', 'gaiters': 'legwear'}
+                  'shoes': 'boots', 'puttees': 'legwear', 'leggings': 'legwear', 'gaiters': 'legwear', 'anklets': 'legwear'}
         for name, ob in g.items():
             ob.data.materials.clear()
             ob.data.materials.append(mats[mat_of[name]])
@@ -1727,6 +1736,14 @@ def build():
         elif nation == 'jp':
             for k, v in INS.jp_ranks(g['tunic'], J).items():
                 extra['jp_rank_' + k] = v
+        elif nation == 'dak':
+            ins, ranks = INS.uniform_insignia_dak(g['tunic'], next(o for o, _ in parts if o.name == 'dak_collar'), J)
+            parts += ins
+            for k in ('gefr', 'ogefr', 'uffz'):
+                extra['dak_rank_' + k] = ranks[k]
+        elif nation == 'uk':
+            for k, v in INS.uk_insignia(g['tunic'], J).items():
+                extra['uk_' + ('rank_' + k if k in ('lcpl', 'cpl') else k)] = v
         for ob, bone in parts:
             if os.environ.get('SOLDIER_DEBUG'):
                 vs = [v.co for v in ob.data.vertices]
@@ -1745,9 +1762,13 @@ def build():
     opt = optional_kit(mats, ref)
     us_ref = next((groups[k][1] for k in ('us_kit', 'usmc_kit') if k in groups), None)
     opt_us = us_pack(mats, us_ref) if us_ref else []
+    opt_uk = SD.pack_uk(mats, groups['uk_kit'][1]) if 'uk_kit' in groups else []
     hel = helmets(mats, full)
     hel += INS.helmet_decals(hel, J['head'].y + 0.005)
     hel += [(o, 'head') for o in INS.m1_stripes(next(o for o, _ in hel if o.name == 'helmet_m1'), J['head'].y + 0.005)]
+    # 1942: the Brodie Mk II, the sand M35 and the Tropenhelm (soldier_desert.py)
+    hel42 = SD.helmets(mats, full)
+    hel42 += SD.helmet_decals(hel42, J['head'].y + 0.005)
     # Visible skin: head, neck, hands; hair; eyes
     SC.trim_body(body, J)
     body.data.materials.clear()
@@ -1793,6 +1814,10 @@ def build():
         skin_like(ob, full, rig)
     if opt_us:
         meshes.append(join_group('pack_us', [o for o, _ in opt_us], rig))
+    if opt_uk:
+        for ob, bone in opt_uk:
+            skin_like(ob, full, rig)
+        meshes.append(join_group('pack_uk', [o for o, _ in opt_uk], rig))
     for gname, objs in extra.items():
         meshes.append(join_group(gname, [o for o, _ in objs], rig))
     for ob, bone in hel:
@@ -1824,6 +1849,11 @@ def build():
     # 1944: M42 (Germany) and M1 (US); the nets and the 29th Division's helmet stripes are separate meshes
     for gname, objs in h44.items():
         if gname in keep:
+            meshes.append(join_group(gname, objs, rig))
+    if europe:
+        for ob, bone in hel42:
+            attach(ob, bone)
+        for gname, objs in SD.helmet_groups(hel42).items():
             meshes.append(join_group(gname, objs, rig))
     meshes.append(join_group('fp_arms', fp_src, rig))
     bpy.data.objects.remove(full)

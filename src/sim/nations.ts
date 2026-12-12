@@ -24,11 +24,12 @@ export interface NationProfile {
   /** Rank shown in kill notices, indexed by InfantryClass (0 Rifleman .. 6 Squad Leader). */
   ranks: string[];
   /**
-   * Soldier model family (tools/blender/soldier.py): PL and DE are the 1939 soldiers, US the US Army of 1944.
+   * Soldier model family (tools/blender/soldier.py): PL and DE are the 1939 soldiers, US the US Army of 1944,
+   * UK the British 8th Army of 1942 (El Alamein).
    * Nations without a model of their own borrow one. Germany's 1939 or 1944 look depends on the battle
    * (soldierVariant).
    */
-  body: 'PL' | 'DE' | 'US' | 'SU' | 'JP';
+  body: 'PL' | 'DE' | 'US' | 'SU' | 'JP' | 'UK';
   /** Colour overrides for the soldier's model materials (helmet, legwear, boots, leather, canvas, metal_paint). */
   colours?: Partial<Record<'helmet' | 'legwear' | 'boots' | 'leather' | 'canvas' | 'metal_paint', number>>;
   /** Cavalry horses at the team's spawns (only the Polish Army of 1939). */
@@ -105,11 +106,15 @@ export const NATION_PROFILES: Partial<Record<CountryId, NationProfile>> = {
   },
   UK: {
     label: 'BRITAIN',
-    army: 'British Army',
-    names: ['Smith', 'Jones', 'Williams', 'Taylor', 'Davies', 'Evans', 'Thomas', 'Roberts', 'Walker', 'Wright', 'Robinson', 'Hughes'],
+    army: 'Eighth Army',
+    names: ['Smith', 'Jones', 'Williams', 'Taylor', 'Davies', 'Evans', 'Thomas', 'Roberts', 'Walker', 'Wright', 'Robinson', 'Hughes',
+      'MacDonald', 'Campbell', 'Stewart', 'Fraser', 'Murray', 'Ross', 'Cameron', 'Grant', 'Atkins', 'Clarke', 'Hall', 'Wood'],
     squad: (n) => `${n} Section`,
+    // British infantry section, 1942: privates, the Bren No. 1 a lance corporal, a sapper of the Royal Engineers
+    // clearing the minefield gaps, a corporal commanding (the section's insignia are on the soldier model)
     ranks: ['Private', 'Private', 'Lance Corporal', 'Private', 'Sapper', 'Private', 'Corporal'],
-    body: 'PL',
+    // Eighth Army at El Alamein, October 1942: its own soldier model (battledress, 37 pattern webbing, Brodie helmet)
+    body: 'UK',
     cavalry: false,
   },
   // Imperial Japanese Navy, Special Naval Landing Force (Rikusentai): the Sasebo 7th SNLF and the 3rd Special Base
@@ -199,10 +204,13 @@ export const sideLabel = (f: Faction, n: SideNations = active): string => profil
 /**
  * Soldier model variant of a team (mesh groups in public/models/soldier.glb): 'pl' and 'de' the 1939 soldiers,
  * 'us' the US Army of June 1944, 'de44' the German infantry of 1944 (M43 blouse, M42 helmet, gaiters), 'su' the Red Army
- * of 1942 (soldier_su.glb). Germany wears its M36 look against Poland and the Soviet Union (Stalingrad, 1942) and its
- * 1944 look against anyone else (the US and UK in Normandy).
+ * of 1942 (soldier_su.glb), 'uk' the British Eighth Army of October 1942 (battledress, 37 pattern webbing, Brodie
+ * Mk II) and 'dak' the Deutsches Afrikakorps of 1942 (tropical tunic, lace-up tropical boots, sand-painted M35, pith
+ * helmet or tropical cap). Germany wears its M36 look against Poland and the Soviet Union (Stalingrad, 1942), its
+ * desert look against Britain (El Alamein, the only British battle so far; a British battle in Europe will need a
+ * scenario setting here) and its 1944 look against anyone else.
  */
-export type SoldierVariant = 'pl' | 'de' | 'us' | 'de44' | 'su' | 'jp' | 'usmc';
+export type SoldierVariant = 'pl' | 'de' | 'us' | 'de44' | 'su' | 'jp' | 'usmc' | 'uk' | 'dak';
 
 /**
  * Variants built into public/models/soldier_pacific.glb (Tarawa 1943): 'jp' the Japanese Special Naval Landing
@@ -215,9 +223,9 @@ export function soldierVariant(f: Faction, n: SideNations = active): SoldierVari
   if (nation === 'DE') {
     const foe = nationOf(f === Faction.Germany ? Faction.Poland : Faction.Germany, n);
     // the M36 field blouse and M35 helmet were still the German infantry's dress in the east in 1942 (Stalingrad)
-    return foe === 'PL' || foe === 'SU' ? 'de' : 'de44';
+    return foe === 'PL' || foe === 'SU' ? 'de' : foe === 'UK' ? 'dak' : 'de44';
   }
   if (marines(f, n)) return 'usmc';
   const body = profileOf(f, n).body;
-  return body === 'US' ? 'us' : body === 'SU' ? 'su' : body === 'JP' ? 'jp' : body === 'DE' ? 'de' : 'pl';
+  return body === 'US' ? 'us' : body === 'SU' ? 'su' : body === 'JP' ? 'jp' : body === 'UK' ? 'uk' : body === 'DE' ? 'de' : 'pl';
 }

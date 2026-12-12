@@ -42,6 +42,10 @@ const VARIANT_COLOURS: Record<SoldierVariant, Record<string, number>> = {
   jp: { legwear: 0x6e6448, boots: 0x3e2a1a, helmet: 0x4f5034, leather: 0x4a3020, canvas: 0x7a7050, metal_paint: 0x4f5034 },
   // US Marines 1943: khaki canvas leggings, rough-out brown "boondockers", khaki web gear, the M1 in olive drab
   usmc: { legwear: 0x9a8f6a, boots: 0x6a4a30, helmet: 0x4c4f36, leather: 0x5a3a22, canvas: 0x7f7a58, metal_paint: 0x4c4f36 },
+  // Eighth Army 1942: 37 pattern webbing and anklets scrubbed pale, brown ammunition boots, the Mk II painted sand-khaki
+  uk: { legwear: 0xb3a27a, boots: 0x2e2015, helmet: 0x7f7254, leather: 0x3a2a1a, canvas: 0xb3a27a, metal_paint: 0x76694a },
+  // Afrikakorps 1942: canvas-and-leather tropical boots, olive web equipment, the M35 painted sand
+  dak: { legwear: 0x7a6446, boots: 0x7a6446, helmet: 0xa59269, leather: 0x6b5a3b, canvas: 0x8a7d58, metal_paint: 0x6e6a50 },
 };
 
 /** A glTF mesh or one of its primitives ('name', 'name_1', 'name_2' ...). */
@@ -320,9 +324,9 @@ export class RiggedSoldier {
     const uni = pickIndex(uniformsFor(faction), look.uniform).color;
     const hg = pickIndex(headgearFor(faction), look.headgear);
     const colours: Record<string, number> = { uniform: uni, skin: pickIndex(FACES, look.face).skin, ...VARIANT_COLOURS[v] };
-    const helmet = { pl: 'helmet_wz31', de: 'helmet_m35', us: 'helmet_m1', de44: 'helmet_m42', su: 'helmet_ssh40', jp: 'helmet_t90', usmc: 'helmet_m1' }[v];
-    const helmetOn = hg.kind.startsWith('helmet');
-    const net = helmetOn && !!hg.foliage && (v === 'us' || v === 'de44' || v === 'jp' || v === 'usmc');
+    const helmet = { pl: 'helmet_wz31', de: 'helmet_m35', us: 'helmet_m1', de44: 'helmet_m42', su: 'helmet_ssh40', jp: 'helmet_t90', usmc: 'helmet_m1', uk: 'helmet_brodie', dak: hg.kind === 'pithDAK' ? 'helmet_tropen' : 'helmet_dak' }[v];
+    const helmetOn = hg.kind.startsWith('helmet') || hg.kind === 'pithDAK';
+    const net = helmetOn && !!hg.foliage && (v === 'us' || v === 'de44' || v === 'jp' || v === 'usmc' || v === 'uk' || v === 'dak');
     const cover = helmetOn && !!hg.cover && v === 'usmc';
     const usPack = v === 'us' || v === 'usmc';
     // rank by class (InfantryClass: 1-3 PFC / Gefreiter, 3 Obergefreiter for Germany, 6 squad leader); the 29th Division's patch, and its
@@ -336,11 +340,16 @@ export class RiggedSoldier {
       ...(v === 'pl' && hg.kind === 'capPL' ? ['cap_pl'] : []),
       ...(v === 'de' && hg.kind === 'capDE' ? ['cap_de'] : []),
       ...(v === 'su' && hg.kind === 'capSU' ? ['cap_su'] : []),
+      // the tropical side cap is the M34's cut in olive cotton: the same mesh, tinted with the tunic
+      ...(v === 'dak' && hg.kind === 'capDAK' ? ['cap_de'] : []),
       // the Red Army man's veshchmeshok and rolled greatcoat (pack_su); his canteen hangs on the belt (su_kit)
-      ...(look.equipment.pack ? [usPack ? 'pack_us' : v === 'su' ? 'pack_su' : 'pack'] : []),
-      ...(look.equipment.breadBag && !usPack && v !== 'su' ? ['breadbag'] : []),
+      ...(look.equipment.pack ? [usPack ? 'pack_us' : v === 'su' ? 'pack_su' : v === 'uk' ? 'pack_uk' : 'pack'] : []),
+      ...(look.equipment.breadBag && !usPack && v !== 'su' && v !== 'uk' ? ['breadbag'] : []),
       ...(v === 'us' ? ['us_patch29', ...(nco ? ['us_rank_ssgt', 'helmet_m1_nco'] : cls >= 1 && cls <= 3 ? ['us_rank_pfc'] : [])] : []),
       ...(v === 'de44' ? (nco ? ['de44_rank_uffz'] : cls === 3 ? ['de44_rank_ogefr'] : cls >= 1 && cls <= 2 ? ['de44_rank_gefr'] : []) : []),
+      ...(v === 'dak' ? (nco ? ['dak_rank_uffz'] : cls === 3 ? ['dak_rank_ogefr'] : cls >= 1 && cls <= 2 ? ['dak_rank_gefr'] : []) : []),
+      // the 51st (Highland) Division's sign on both sleeves; the Bren No. 1 a lance corporal, the section commander a corporal
+      ...(v === 'uk' ? ['uk_patch_hd', ...(nco ? ['uk_rank_cpl'] : cls === 2 ? ['uk_rank_lcpl'] : [])] : []),
       // Marines: sergeant's three chevrons, PFC's one; SNLF: the petty officer's and the senior seaman's sleeve patches
       ...(v === 'usmc' ? (nco ? ['usmc_rank_sgt'] : cls >= 2 && cls <= 3 ? ['usmc_rank_pfc'] : []) : []),
       ...(v === 'jp' ? (nco ? ['jp_rank_po'] : cls >= 2 && cls <= 3 ? ['jp_rank_sea'] : []) : []),
@@ -376,10 +385,10 @@ export class RiggedSoldier {
       }
       // straps, badges and the canteen: sub-pixel beyond the far detail distance
       const part = /^(helmet|cap|breadbag).*_(\d+)$/.exec(n);
-      const small = /^(us_patch|us_rank|de44_rank|usmc_rank|jp_rank|helmet_m1_nco|helmet_m1_off)/.test(n);
+      const small = /^(us_patch|us_rank|de44_rank|usmc_rank|jp_rank|dak_rank|uk_patch|uk_rank|helmet_m1_nco|helmet_m1_off)/.test(n);
       if (m.visible && ((part && Number(part[2]) > 1) || small)) this.accessories.push(m);
       // the figure's shadow: the far body and the larger kit (see setShadows)
-      const big = (part && Number(part[2]) === 1) || n === 'pack' || isPart(n, 'pack_us') || isPart(n, 'pack_su');
+      const big = (part && Number(part[2]) === 1) || n === 'pack' || isPart(n, 'pack_us') || isPart(n, 'pack_su') || isPart(n, 'pack_uk');
       if ((lod && lod[1] === '2' && lod[2] === v) || (m.visible && big && !small)) this.shadowCasters.add(m);
     });
     // A living figure is culled with a sphere round its middle (2.2 m: any pose, prone included) instead of

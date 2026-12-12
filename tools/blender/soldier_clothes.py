@@ -257,14 +257,18 @@ def thicken(ob, t=0.004):
 # Pacific 1943 (tools/blender/soldier.py, SOLDIER_NATIONS=jp,usmc): jp (Japanese Special Naval Landing Force):
 # wool puttees wound up to just under the knee over split-toe tabi or ankle boots; usmc (US Marines): khaki canvas
 # leggings over rough-out "boondocker" shoes, cut like the US Army's.
-LEGWEAR = {'pl': 'puttees', 'us': 'leggings', 'de44': 'gaiters', 'jp': 'puttees', 'usmc': 'leggings'}
+# uk (British Eighth Army 1942): 37 pattern web anklets over ammunition boots; dak (Afrikakorps 1942): the trousers
+# tucked into the high lace-up tropical boots, like the 1939 marching boots.
+LEGWEAR = {'pl': 'puttees', 'us': 'leggings', 'de44': 'gaiters', 'jp': 'puttees', 'usmc': 'leggings', 'uk': 'anklets'}
 # the cut a Pacific variant shares with an older one (wraps, shoes, trouser ends)
 CUT = {'jp': 'pl', 'usmc': 'us'}
 
 
 def trouser_stop(J, nation):
-    if nation == 'de':
+    if nation in ('de', 'dak'):
         return J['knee.L'].z - 0.20
+    if nation == 'uk':
+        return J['ankle.L'].z + 0.115
     if nation == 'us':
         return J['knee.L'].z - 0.17
     if nation == 'de44':
@@ -289,6 +293,8 @@ def garments(body, J, nation):
     belt_z = J['waist'].z - 0.005
     # the M1941 field jacket and the Marines' HBT utility jacket are a little shorter
     hem_z = crotch - 0.03 if nation not in ('us', 'usmc') else crotch - 0.005
+    if nation == 'uk':  # the battledress blouse ends in its waistband at the belt: the trousers show below it
+        hem_z = belt_z - 0.06
     # --- Tunic above the belt: torso and arms, cuffs at the wrist ---
     def tunic_face(c, f):
         part, t, sd = classify(c, J)
@@ -332,7 +338,7 @@ def garments(body, J, nation):
         part, t, sd = classify(p, J)
         if nation in LEGWEAR and p.z < stop + 0.08:
             # gathered and bloused over the top of the puttees (Poland), tucked into leggings or gaiters
-            return {'pl': 0.03, 'us': 0.024, 'de44': 0.022, 'jp': 0.028, 'usmc': 0.024}[nation]
+            return {'pl': 0.03, 'us': 0.024, 'de44': 0.022, 'jp': 0.028, 'usmc': 0.024, 'uk': 0.026}[nation]
         if p.z > hem_z - 0.02:
             return 0.014  # inside the tunic skirt
         if part == 'thigh':
@@ -344,13 +350,13 @@ def garments(body, J, nation):
     cut(trousers, Vector((0, 0, hem_z + 0.045)), Vector((0, 0, 1)))
     cut(trousers, Vector((0, 0, stop)), Vector((0, 0, -1)))
     out['trousers'] = trousers
-    if nation == 'de':
+    if nation in ('de', 'dak'):
         top = J['knee.L'].z - 0.12
 
         def boot_face(c, f):
             part, t, sd = classify(c, J)
             return part == 'foot' or (part == 'shin' and c.z < top + 0.03)
-        boots = _extract(body, boot_face, 'de_boots')
+        boots = _extract(body, boot_face, f'{nation}_boots')
         drape(boots, src, lambda p: (0.016 + 0.012 * max(0.0, (p.z - 0.25) / 0.15)) if p.z > J['ankle.L'].z + 0.03 else 0.011, repeat=50, sole=True)
         cut(boots, Vector((0, 0, top)), Vector((0, 0, 1)))
         out['boots'] = boots

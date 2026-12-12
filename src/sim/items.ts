@@ -72,6 +72,11 @@ export const AMMO_PACK: Record<string, { rounds: number; kg: number; unit: strin
   '8_nambu': { rounds: 16, kg: 0.18, unit: 'carton of 16 rounds' },
   '30_carbine': { rounds: 30, kg: 0.5, unit: '30 rounds (two carbine magazines)' },
   '50_type89_he': { rounds: 2, kg: 1.6, unit: 'two Type 89 shells in a canvas carrier' },
+  // 1942, British: the 50-round cotton bandolier (ten 5-round chargers), Boys magazines, revolver rounds by the dozen
+  '303_mk7': { rounds: 50, kg: 1.45, unit: '50 rounds in ten chargers (cotton bandolier)' },
+  '303_ap': { rounds: 20, kg: 0.6, unit: '20 armour-piercing rounds in four chargers' },
+  '55_boys': { rounds: 5, kg: 1.1, unit: 'one 5-round Boys magazine' },
+  '38_200': { rounds: 12, kg: 0.2, unit: '12 rounds (two cylinder loads)' },
 };
 const pack = (munition: string) => AMMO_PACK[munition] ?? { rounds: 10, kg: 0.25, unit: '10 rounds' };
 
@@ -133,6 +138,12 @@ const WEAPON_NOTES: Record<string, string> = {
   nambu14: 'Nambu Type 14 pistol (1925), 8 mm, eight-round magazine. Weak cartridge; carried by petty officers and corpsmen.',
   type89: 'Type 89 grenade discharger, the "knee mortar": a 50 mm tube on a curved base plate set on the ground. Throws the Type 89 shell to some 670 m; deadly in the hands of a practised crew. The range marks here go to 150 m.',
   m1carbine: 'US Carbine, Caliber .30, M1: light (2.4 kg) and handy, 15-round magazine, semi-automatic. Carried by Marine officers, NCOs, corpsmen and crews.',
+  smle: 'Rifle No. 1 Mk III*, the Short Magazine Lee-Enfield: the British Army\'s rifle since 1907. A ten-round magazine and a smooth bolt that cocks on closing: a trained rifleman fired fifteen aimed rounds a minute. Sights in yards.',
+  smle_t: 'The SMLE fitted with a 3x Aldis or PPCo telescope on a side mount, the "(T)": the sniper rifle of the Eighth Army in the desert.',
+  bren: 'Bren light machine gun Mk I, the Czech ZB vz. 26 made at Enfield for the .303 round: 30-round top magazine, about 500 rounds a minute, accurate enough to snipe with. The base of fire of every British section.',
+  thompson_1928: 'Thompson M1928A1 bought from the United States in 1940: .45 ACP, about 700 rounds a minute, finned barrel, Cutts compensator and fore grip; 20-round box magazines. Carried by section commanders and patrols.',
+  enfield_no2: 'Pistol, Revolver, No. 2 Mk I*: .38/200, six rounds, double action only (the hammer spur was taken off so it would not snag inside tanks). Breaks open to reload.',
+  boys: 'Boys anti-tank rifle Mk I: .55 in, bolt action, 5-round top magazine, monopod and muzzle brake. Punches through about 23 mm of armour at 100 m: light tanks, armoured cars and the sides of Italian tanks. Brutal recoil. Sights for 300 and 500 yards.',
   panzerfaust: 'Panzerfaust 30: a throw-away launcher with a 149 mm hollow-charge warhead that goes through about 200 mm of armour. Effective at 30 m; fire it from under the arm, nobody behind you.',
 };
 
@@ -244,6 +255,20 @@ const BASE_STOCK: Record<KitId, [ItemKind, string, number][]> = {
     ['weapon', 'm1garand', 8], ['weapon', 'm1carbine', 3], ['weapon', 'thompson', 2], ['weapon', 'bar', 2], ['weapon', 'm1903a4', 1], ['weapon', 'bazooka', 1], ['weapon', 'm1911', 3],
     ['ammo', '3006_m2', 20], ['ammo', '3006_ap', 4], ['ammo', '30_carbine', 8], ['ammo', '45acp', 16], ['ammo', 'm6a1', 6],
     ['grenade', 'mk2', 18],
+    ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
+  ],
+  // British Eighth Army, October 1942
+  UK: [
+    ['weapon', 'smle', 8], ['weapon', 'bren', 1], ['weapon', 'thompson_1928', 2], ['weapon', 'smle_t', 1], ['weapon', 'boys', 1], ['weapon', 'enfield_no2', 3],
+    ['ammo', '303_mk7', 20], ['ammo', '303_ap', 4], ['ammo', '45acp', 12], ['ammo', '55_boys', 6], ['ammo', '38_200', 6],
+    ['grenade', 'no36', 16],
+    ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
+  ],
+  // Afrikakorps, 1942
+  DAK: [
+    ['weapon', 'kar98k', 7], ['weapon', 'mp40', 2], ['weapon', 'mg34', 1], ['weapon', 'kar98k_zf', 1], ['weapon', 'pzb38', 1], ['weapon', 'p08', 3],
+    ['ammo', '792_ss', 40], ['ammo', '792_smk', 10], ['ammo', '9x19', 20], ['ammo', '792_p318', 8],
+    ['grenade', 'stg24', 16], ['grenade', 'geballte_ladung', 2],
     ['bandage', '', 24], ['medkit', '', 12], ['repairkit', '', 6], ['binoculars', '', 2],
   ],
   // US Army, June 1944

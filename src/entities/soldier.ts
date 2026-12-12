@@ -161,10 +161,10 @@ class SoldierModel {
     if (uni.coat) add(this.hips, geo.coat, uniform, 0, 0.06, 0.02);
     add(this.upper, geo.head, skin, 0, 0.72, 0);
     if (face.moustache) add(this.upper, geo.moustache, mat(0x3a2c20), 0, 0.68, -0.11);
-    if (hg.kind === 'helmetPL' || hg.kind === 'helmetUS' || hg.kind === 'helmetSU' || hg.kind === 'helmetJP') {
+    if (hg.kind === 'helmetPL' || hg.kind === 'helmetUS' || hg.kind === 'helmetSU' || hg.kind === 'helmetJP' || hg.kind === 'helmetUK' || hg.kind === 'pithDAK') {
       add(this.upper, geo.domePL, helmet, 0, 0.75, 0);
       add(this.upper, geo.brimPL, helmet, 0, 0.75, 0);
-    } else if (hg.kind === 'helmetDE') {
+    } else if (hg.kind === 'helmetDE' || hg.kind === 'helmetDAK') {
       add(this.upper, geo.domeDE, helmet, 0, 0.76, 0);
       add(this.upper, geo.skirtDE, helmet, 0, 0.73, 0.01);
     } else if (hg.kind === 'capPL') {

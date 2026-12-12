@@ -45,6 +45,9 @@ const EYE_RELIEF: Record<string, number> = {
   // Tarawa 1943: the Arisakas' rear sights sit forward on the receiver (open V on the Type 38, the Type 99's aperture
   // leaf), the carbine's peep close to the eye, the Type 96's offset drum sight well forward, the knee mortar held out
   type38: 0.30, type99: 0.24, m1carbine: 0.13, type96: 0.30, type89: 0.40,
+  // 1942, British: the SMLE's U-notch leaf sits on the barrel ahead of the action; the Bren's and the Boys' apertures are
+  // offset to the left of the gun (the magazine is on top), the Thompson's Lyman peep close to the eye
+  smle: 0.26, bren: 0.13, thompson_1928: 0.14, boys: 0.42,
 };
 const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.category === 'pistol' ? 0.38 : spec.scoped ? 0.085 : 0.22);
 /**
@@ -59,7 +62,7 @@ const eyeRelief = (spec: WeaponSpec): number => EYE_RELIEF[spec.id] ?? (spec.cat
  */
 const ADS_FOV: Record<string, number> = { rifle: 24, smg: 24, mg: 20, lmg: 38, pistol: 22, atRifle: 48, launcher: 50 };
 /** Weapons whose sight wants another aimed field than their category's: the aperture (peep) sights. */
-const ADS_FOV_ID: Record<string, number> = { m1garand: 36, thompson: 36, m1carbine: 36, type99: 30 };
+const ADS_FOV_ID: Record<string, number> = { m1garand: 36, thompson: 36, m1carbine: 36, type99: 30, thompson_1928: 36, bren: 36 };
 const FORWARD = new Vector3(0, 0, -1);
 const IDENTITY = new Quaternion();
 

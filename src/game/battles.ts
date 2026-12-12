@@ -99,7 +99,7 @@ export const BATTLES: BattleDef[] = [
     matchups: [m('SU', 'DE', "9 January Square and Pavlov's House playable")], status: 'playable', battles: ['battle-stalingrad'],
     history: 'Street fighting in the ruins, then Operation Uranus encircled the German 6th Army, which surrendered in February 1943.' },
   { id: 'el-alamein', year: 1942, dates: '23 October - 11 November 1942', name: 'Second Battle of El Alamein', place: 'El Alamein, Egypt', environment: 'desert',
-    matchups: [m('UK', 'DE'), m('UK', 'IT', 'Italian divisions formed much of the Axis line')], status: 'planned',
+    matchups: [m('UK', 'DE'), m('UK', 'IT', 'Italian divisions formed much of the Axis line: coming soon')], status: 'playable', battles: ['battle-alamein'],
     history: 'The British Eighth Army broke the Axis line; Rommel\'s German-Italian army retreated across Libya.' },
   { id: 'midway', year: 1942, dates: '4-7 June 1942', name: 'Battle of Midway', place: 'Midway Atoll', environment: 'tropical-island',
     matchups: [m('US', 'JP', 'Atoll defence during the air raid', false)], status: 'planned',

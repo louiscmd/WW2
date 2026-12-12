@@ -64,7 +64,8 @@ export function antiTankIssue(side: Faction, cls: InfantryClass): { id: string; 
   const kit = kitOf(side);
   // Tarawa: the Japanese knee-mortar man carries one Type 99 magnetic mine; the Marine bazooka man hand grenades
   if (kit === 'JP') return { id: 'type99_mine', count: 1 };
-  if (kit === 'US' || kit === 'DE44' || kit === 'USMC') return null;
+  // the Boys gunner too (the Polish bundle is not British kit); the Afrikakorps man keeps the German bundle charge
+  if (kit === 'US' || kit === 'DE44' || kit === 'USMC' || kit === 'UK') return null;
   // Red Army 1942: the PTRD (17 kg, a two-man weapon) leaves no room for a bundle; he keeps hand grenades
   if (kit === 'SU') return null;
   return { id: antiTankGrenadeFor(side).id, count: side === Faction.Germany ? 1 : 2 };

@@ -50,7 +50,7 @@ export function buildRoads(scene: Scene, roads: Road[], rails: Vec2[][], heightA
   clip: { minX: number; maxX: number; minZ: number; maxZ: number }, step: number): Mesh {
   const pos: number[] = [], col: number[] = [], kind: number[] = [], across: number[] = [], idx: number[] = [];
   const c = new Color();
-  const ribbon = (pts: Vec2[], width: number, k: string, lift: number, offset = 0): void => {
+  const ribbon = (pts: Vec2[], width: number, k: string, lift: number, offset = 0, color?: number): void => {
     // resample
     const samples: Vec2[] = [];
     for (let i = 0; i + 1 < pts.length; i++) {
@@ -60,7 +60,8 @@ export function buildRoads(scene: Scene, roads: Road[], rails: Vec2[][], heightA
       for (let s = 0; s < n; s++) samples.push({ x: a.x + ((b.x - a.x) * s) / n, z: a.z + ((b.z - a.z) * s) / n });
     }
     samples.push(pts[pts.length - 1]);
-    c.setHex(KIND_COLOR[k as keyof typeof KIND_COLOR]);
+    c.setHex(color ?? KIND_COLOR[k as keyof typeof KIND_COLOR]);
+    const kindId = color !== undefined ? KIND_ID.ballast : KIND_ID[k];
     let started = false;
     let prevBase = -1;
     for (let i = 0; i < samples.length; i++) {
@@ -82,7 +83,7 @@ export function buildRoads(scene: Scene, roads: Road[], rails: Vec2[][], heightA
         const y = Math.max(heightAt(x, z), heightAt(p.x, p.z) - 0.3) + lift;
         pos.push(x, y, z);
         col.push(c.r, c.g, c.b);
-        kind.push(KIND_ID[k]);
+        kind.push(kindId);
         across.push(side);
       }
       if (started && prevBase >= 0) idx.push(prevBase, prevBase + 1, base, prevBase + 1, base + 1, base); // CCW from above
@@ -90,7 +91,7 @@ export function buildRoads(scene: Scene, roads: Road[], rails: Vec2[][], heightA
       prevBase = base;
     }
   };
-  for (const r of roads) ribbon(r.points, r.width, r.kind, 0.06);
+  for (const r of roads) ribbon(r.points, r.width, r.kind, 0.06, 0, r.color);
   for (const r of rails) {
     ribbon(r, 3.4, 'ballast', 0.12);
     ribbon(r, 0.12, 'rail', 0.3, -0.72);

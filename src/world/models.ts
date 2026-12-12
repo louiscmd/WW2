@@ -54,12 +54,20 @@ const WEAPON_FILES: Record<string, string> = {
   tt33: 'tt33',
   // the PzB 39 has no model of its own yet: the PzB 38's stands in
   pzb39: 'pzb38',
+  // October 1942, British (tools/blender/weapons42.py)
+  smle: 'smle',
+  smle_t: 'smle_t',
+  bren: 'bren',
+  thompson_1928: 'thompson_1928',
+  enfield_no2: 'enfield_no2',
+  boys: 'boys',
 };
 
 /** Models with the physically based finishes of tools/blender/pbr.py (see limitSkyGlare). */
 const PBR_WEAPON_FILES = new Set(['kb_ppanc_wz35', 'pzb38', 'mors_wz39', 'm1garand', 'm1903a4', 'thompson', 'bar', 'm1911', 'bazooka', 'mp40', 'mg42', 'p38', 'g43', 'g43_zf4', 'stg44', 'panzerfaust',
   'mosin9130', 'mosin9130_pu', 'ppsh41', 'dp28', 'ptrd41', 'tt33',
-  'type99', 'type38', 'type97_sniper', 'type96', 'nambu14', 'type89', 'm1carbine']);
+  'type99', 'type38', 'type97_sniper', 'type96', 'nambu14', 'type89', 'm1carbine',
+  'smle', 'smle_t', 'bren', 'thompson_1928', 'enfield_no2', 'boys']);
 
 const IBL_LINE = 'radiance += iblRadiance;';
 

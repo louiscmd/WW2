@@ -135,7 +135,7 @@ def fold(p, kind, J, nation):
             d = p - kn
             back = max(0.0, d.y) / (d.length + 1e-6)
             h += _g(d.length / 0.085) * (0.3 + 0.7 * back) * 0.0042 * math.sin(p.z / 0.02 * TAU + 2.0 * noise.noise(p * 18.0))
-        top = (J['knee.L'].z - 0.12) if nation == 'de' else SC.trouser_stop(J, nation) + 0.01
+        top = (J['knee.L'].z - 0.12) if nation in ('de', 'dak') else SC.trouser_stop(J, nation) + 0.01
         h += _g((p.z - (top + 0.035)) / 0.035) * 0.0055 * math.sin(p.z / 0.014 * TAU + 3.0 * noise.noise(p * 15.0))
         # drag folds from the crotch down the inner thigh
         if abs(p.x) < 0.12 and p.z > J['knee.L'].z + 0.1:
@@ -162,8 +162,9 @@ def fold(p, kind, J, nation):
         lace = _g(a / 0.22)
         h += lace * (0.0012 + 0.0016 * max(0.0, math.sin(p.z / 0.016 * TAU)))
         h -= _g((a - 0.3) / 0.06) * 0.0015 + _g((a + 0.3) / 0.06) * 0.0015  # the seams either side of the lacing
-    elif kind == 'gaiters':
-        # Gamaschen: canvas wrapped round the ankle, two leather straps with buckles on the outside
+    elif kind in ('gaiters', 'anklets'):
+        # Gamaschen: canvas wrapped round the ankle, two leather straps with buckles on the outside (the British
+        # 37 pattern web anklets the same: two straps through brass buckles)
         stop = SC.trouser_stop(J, nation)
         for z in (J['ankle.L'].z + 0.045, stop - 0.02):
             h += _g((p.z - z) / 0.009) * 0.0022
@@ -270,7 +271,7 @@ def _bake_material(img, emit_ao=False, mud=False):
 
 
 def bake_nation(lows, kinds, occluders, J, nation, size=2048, dsize=1024):
-    if nation in ('us', 'de44', 'jp', 'usmc'):  # the 1944 variants: half-size normal map keeps the GLB small
+    if nation in ('us', 'de44', 'jp', 'usmc', 'uk', 'dak'):  # the 1942-44 variants: half-size normal map keeps the GLB small
         size = 1024
     """Bakes the normal and detail maps for one nation's garments. `occluders`: everything that should
     shade the cloth (the nation's kit, the visible skin). Returns (normal image, detail image)."""
@@ -448,6 +449,8 @@ LOD_TINT = {
     # Pacific 1943: Japanese SNLF green Type 3 uniform, brown leather, khaki puttees; US Marines in sage-green HBT
     'jp': {'uniform': 0x5c5e3c, 'skin': 0xd9a585, 'legwear': 0x6e6448, 'boots': 0x3e2a1a, 'helmet': 0x4f5034, 'leather': 0x4a3020, 'canvas': 0x7a7050, 'metal_paint': 0x4f5034},
     'usmc': {'uniform': 0x6f7357, 'skin': 0xd9a585, 'legwear': 0x9a8f6a, 'boots': 0x6a4a30, 'helmet': 0x4c4f36, 'leather': 0x5a3a22, 'canvas': 0x7f7a58, 'metal_paint': 0x4c4f36},
+    'uk': {'uniform': 0x6a5a3c, 'skin': 0xd9a585, 'legwear': 0xb3a27a, 'boots': 0x2e2015, 'helmet': 0x7f7254, 'leather': 0x3a2a1a, 'canvas': 0xb3a27a, 'metal_paint': 0x76694a},
+    'dak': {'uniform': 0x6f6745, 'skin': 0xd9a585, 'legwear': 0x7a6446, 'boots': 0x7a6446, 'helmet': 0xa59269, 'leather': 0x6b5a3b, 'canvas': 0x8a7d58, 'metal_paint': 0x6e6a50},
 }
 
 

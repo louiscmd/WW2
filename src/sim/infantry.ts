@@ -64,6 +64,8 @@ const PL = Faction.Poland;
 const DE = Faction.Germany;
 /** The US Army of 1944 plays on the Allied team (Faction.Poland in the code). */
 const US = PL;
+/** So does the British Eighth Army of 1942. */
+const UK = PL;
 
 const W = (
   id: string, name: string, side: Faction, category: WeaponCategory, mode: FireMode, munition: string,
@@ -108,6 +110,7 @@ export const WEAPONS: readonly WeaponSpec[] = [
   ...WEAPONS_1944(),
   ...WEAPONS_SU42(),
   ...WEAPONS_PACIFIC(),
+  ...WEAPONS_1942(),
 ];
 
 /**
@@ -172,6 +175,38 @@ function WEAPONS_PACIFIC(): WeaponSpec[] {
     // M1 carbine: .30 Carbine, 15-round magazine, semi-automatic, 2.36 kg, 904 mm. Carried by Marine officers, NCOs,
     // BAR assistants and corpsmen on Tarawa.
     us(W('m1carbine', 'M1 Carbine', US, 'rifle', 'semi', '30_carbine', 600, 300, 15, 75, 2.4, 1.8, 0.5, 2.0, 0.07, 57, 2.36, 0.904, 0), { short: 'M1 Carbine' }),
+  ];
+}
+
+/**
+ * October 1942 (El Alamein): the British Eighth Army's small arms. Figures from the War Office manuals and Small
+ * Arms Training pamphlets of the time and the usual references (Skennerton for the rifles, Dugelby for the Bren).
+ * The Afrikakorps fought with the Wehrmacht's 1939-42 weapons (Kar 98k, MG 34, MP 40, P 08).
+ */
+function WEAPONS_1942(): WeaponSpec[] {
+  const uk = (w: WeaponSpec, extra: Partial<WeaponSpec>): WeaponSpec => ({ ...w, nation: 'UK', ...extra });
+  return [
+    // Rifle No. 1 Mk III* (SMLE): .303, 10-round box magazine filled from two 5-round chargers, the fast cock-on-closing
+    // bolt (some 15 aimed rounds a minute, the "mad minute"), 3.96 kg, 1.13 m, 744 m/s. A rifleman carried 50 rounds in
+    // his basic pouches and another 50 in a cotton bandolier (reserve: 9 magazine loads).
+    uk(W('smle', 'Lee-Enfield No. 1 Mk III*', UK, 'rifle', 'bolt', '303_mk7', 744, 60, 10, 90, 4.2, 3.4, 0.8, 2.2, 0.055, 55, 3.96, 1.13, 0), { short: 'SMLE' }),
+    // The same rifle fitted by Holland & Holland with the Aldis or PPCo 3x telescope on a side mount (the "(T)"),
+    // the British sniper rifle of the desert. Loaded a round at a time or from chargers under the scope.
+    uk(W('smle_t', 'Lee-Enfield No. 1 Mk III* (T)', UK, 'sniper', 'bolt', '303_mk7', 744, 45, 10, 50, 4.6, 3.5, 0.8, 2.6, 0.033, 15, 4.6, 1.13, 0, true), { short: 'SMLE (T)', scopeFov: 22, reticle: 'post' }),
+    // Bren Mk I: .303, 30-round curved top magazine (loaded with 28 to spare the spring; 30 here), 500 rounds a minute,
+    // 10.15 kg, 1.156 m, the drum rear sight on the left of the body, gentle recoil from the long return spring. The
+    // section carried some 25 magazines; the gunner and his No. 2 hold eight of them here.
+    uk(W('bren', 'Bren Mk I', UK, 'lmg', 'auto', '303_mk7', 744, 500, 30, 240, 3.2, 1.2, 0.5, 3.0, 0.2, 55, 10.15, 1.156, 5), { short: 'Bren' }),
+    // Thompson M1928A1 bought from the United States in 1940-41: finned barrel, Cutts compensator, vertical fore grip,
+    // Lyman adjustable rear sight; the British used the 20-round box (the 50-round drum was heavy and rattled).
+    uk(W('thompson_1928', 'Thompson M1928A1', UK, 'smg', 'auto', '45acp', 285, 700, 20, 140, 3.0, 1.1, 0.55, 2.0, 0.5, 60, 4.9, 0.851, 0), { short: 'Tommy gun' }),
+    // Pistol, Revolver, No. 2 Mk I*: .38/200, six chambers, double action only (no hammer spur, for tank crews), break
+    // open with the automatic extractor; 0.77 kg, 260 mm. Officers, signallers, Bren and Boys gunners, orderlies.
+    uk(W('enfield_no2', 'Enfield No. 2 Mk I* revolver', UK, 'pistol', 'semi', '38_200', 190, 120, 6, 12, 4.2, 2.6, 1.0, 1.8, 0.36, 65, 0.77, 0.26, 0), { short: 'Enfield No. 2' }),
+    // Rifle, Anti-Tank, .55 in, Boys Mk I: bolt action, 5-round top magazine, monopod and muzzle brake, padded butt;
+    // 16.3 kg, 1.575 m, 884 m/s, about 23 mm of plate at 100 m (enough for the Italian M13/40's sides, not a Panzer III's
+    // front). Sights for 300 and 500 yards on a bracket on the left of the barrel.
+    uk(W('boys', 'Boys anti-tank rifle Mk I', UK, 'atRifle', 'bolt', '55_boys', 884, 10, 5, 20, 4.4, 7.0, 1.2, 3.5, 0.08, 50, 16.3, 1.575, 0), { short: 'Boys', sightRanges: [274, 457] }),
   ];
 }
 
@@ -353,6 +388,32 @@ const DE42_LOADOUTS: readonly Loadout[] = [
 ];
 
 /**
+ * British Eighth Army, El Alamein (October 1942). The rifle section: SMLE riflemen, the Bren group (a lance corporal
+ * as No. 1), the section commander with the Tommy gun; the platoon's Boys rifle; RAMC orderlies went unarmed (a
+ * revolver here, as for the other specialists); Royal Engineers sappers cleared the gaps in the minefields.
+ */
+const UK_LOADOUTS: readonly Loadout[] = [
+  L(UK, InfantryClass.Rifleman, 'smle', undefined, 2, 0, 0, 1.0, 'Rifleman with the Lee-Enfield: ten rounds and the fastest bolt of the war.'),
+  L(UK, InfantryClass.Medic, 'enfield_no2', undefined, 4, 12, 0, 1.0, 'Stretcher bearer: treats wounded comrades (H).'),
+  L(UK, InfantryClass.MachineGunner, 'bren', 'enfield_no2', 2, 0, 0, 0.88, 'Bren gunner, the section\'s base of fire: accurate, short bursts.'),
+  L(UK, InfantryClass.Sniper, 'smle_t', 'enfield_no2', 2, 0, 0, 1.0, 'Sniper with the No. 1 Mk III* (T) and its 3x telescope.'),
+  L(UK, InfantryClass.Engineer, 'smle', undefined, 2, 0, 6, 1.0, 'Sapper: clears the gaps in the minefields and repairs vehicles (H near a vehicle).'),
+  L(UK, InfantryClass.AntiTank, 'boys', 'enfield_no2', 2, 0, 0, 0.82, 'Boys anti-tank rifle: hits light armour and the sides of tanks at short range.'),
+  L(UK, InfantryClass.SquadLeader, 'thompson_1928', 'enfield_no2', 2, 0, 0, 1.0, 'Section commander with the Tommy gun; AI section follows you.'),
+];
+
+/** Deutsches Afrikakorps, 1942: the MG 34 and MP 40, the P 08 still the usual pistol. */
+const DAK_LOADOUTS: readonly Loadout[] = [
+  L(DE, InfantryClass.Rifleman, 'kar98k', undefined, 2, 0, 0, 1.0, 'Schuetze with the Karabiner 98k.'),
+  L(DE, InfantryClass.Medic, 'p08', undefined, 4, 12, 0, 1.0, 'Sanitaeter: treats wounded comrades (H).'),
+  L(DE, InfantryClass.MachineGunner, 'mg34', 'p08', 2, 0, 0, 0.85, 'MG 34 gunner, the squad\'s base of fire.'),
+  L(DE, InfantryClass.Sniper, 'kar98k_zf', 'p08', 2, 0, 0, 1.0, 'Scharfschuetze with the scoped Kar 98k.'),
+  L(DE, InfantryClass.Engineer, 'kar98k', undefined, 2, 0, 6, 1.0, 'Pionier: lays and lifts mines, repairs vehicles (H near a vehicle).'),
+  L(DE, InfantryClass.AntiTank, 'pzb38', 'p08', 2, 0, 0, 0.82, 'Anti-tank rifle and a bundle charge for the tanks coming through the gaps.'),
+  L(DE, InfantryClass.SquadLeader, 'mp40', 'p08', 2, 0, 0, 1.0, 'Gruppenfuehrer with the MP 40; AI squad follows you.'),
+];
+
+/**
  * Special Naval Landing Force, Betio 1943 (Sasebo 7th SNLF, 3rd Special Base Force). Riflemen with the Type 38 (the
  * 6.5 mm the Type 96 gun fires) or the Type 99; the section's Type 96 light machine gun; the Type 89 discharger and
  * the Type 99 magnetic mine against the amphtracs and Shermans; the corpsman and the petty officer with the Nambu.
@@ -383,9 +444,10 @@ const USMC_LOADOUTS: readonly Loadout[] = [
 
 /**
  * Kit of a team: a nation's, Germany's of 1939, 1942 (against the Soviet Union) or 1944 (against anyone but
- * Poland and the Soviet Union, as its uniforms), and the US Marines' (the United States against Japan).
+ * Poland and the Soviet Union, as its uniforms) or of the desert in 1942 (DAK, against Britain), the US Marines'
+ * (the United States against Japan) and the British Eighth Army's.
  */
-export type KitId = 'PL' | 'DE' | 'DE44' | 'US' | 'SU' | 'DE42' | 'JP' | 'USMC';
+export type KitId = 'PL' | 'DE' | 'DE44' | 'US' | 'SU' | 'DE42' | 'JP' | 'USMC' | 'UK' | 'DAK';
 
 /** Infantry kit by nation. A nation without its own kit uses its team's 1939 kit (Poland or Germany). */
 const KITS: Record<KitId, readonly Loadout[]> = {
@@ -397,6 +459,8 @@ const KITS: Record<KitId, readonly Loadout[]> = {
   DE42: DE42_LOADOUTS,
   JP: JP_LOADOUTS,
   USMC: USMC_LOADOUTS,
+  UK: UK_LOADOUTS,
+  DAK: DAK_LOADOUTS,
 };
 
 /** Nation whose kit a team carries in the active battle. */
@@ -410,7 +474,9 @@ export const kitOf = (side: Faction): KitId => {
   const n = kitNation(side) as KitId;
   if (n === 'DE' && nationOf(side === PL ? DE : PL) === 'SU') return 'DE42';
   if (n === 'US' && soldierVariant(side) === 'usmc') return 'USMC';
-  return n === 'DE' && soldierVariant(side) === 'de44' ? 'DE44' : n;
+  if (n !== 'DE') return n;
+  const v = soldierVariant(side);
+  return v === 'de44' ? 'DE44' : v === 'dak' ? 'DAK' : n;
 };
 
 const sided = new Map<Loadout, Loadout>();
@@ -541,6 +607,9 @@ export const GRENADES: readonly GrenadeSpec[] = [
   { id: 'wz24', name: 'Granat zaczepny wz. 24', side: PL, fuse: 3.5, explosiveKg: 0.1, fragmentation: false, massKg: 0.45, throwSpeed: 17, note: 'Offensive blast grenade for clearing positions.' },
   { id: 'stg24', name: 'Stielhandgranate 24', side: DE, fuse: 4.5, explosiveKg: 0.17, fragmentation: false, massKg: 0.6, throwSpeed: 20, note: 'Stick grenade: long throw, blast effect.' },
   // Mk 2 "pineapple": 595 g, about 57 g of flaked TNT (EC powder in the early ones), M204 or M10A3 fuze of 4-5 s.
+  // Grenade, Hand, No. 36M Mk I ("Mills bomb"): cast-iron segmented body, 765 g, about 71 g of Baratol, 4-second fuse
+  // (7 s when fired from the rifle cup). Defensive: the fragments carry well beyond the thrower's reach.
+  { id: 'no36', name: 'No. 36M Mills bomb', side: UK, fuse: 4, explosiveKg: 0.071, fragmentation: true, massKg: 0.765, throwSpeed: 15.5, note: 'Segmented cast-iron "Mills bomb": pull the pin, keep the lever down, throw from cover.' },
   { id: 'mk2', name: 'Mk 2 fragmentation grenade', side: US, fuse: 4.5, explosiveKg: 0.057, fragmentation: true, massKg: 0.595, throwSpeed: 16.5, note: 'Cast-iron "pineapple" defensive grenade: throw from cover, splinters fly far.' },
   // Soviet, 1942. F-1 "limonka": 600 g, cast-iron body, 60 g of TNT, UZRG fuze of 3.2-4.2 s; splinters to 200 m.
   // RGD-33: stick grenade, 85 g of TNT, 750 g with the notched-steel fragmentation sleeve (as the model; 500 g
@@ -614,6 +683,16 @@ const ARMOURY: Record<KitId, Armoury> = {
   DE42: {
     pistol: 'p08', rifles: ['kar98k'], lmg: 'mg34', lmgAmmo: ['792_ss', '792_smk'], sniper: ['kar98k_zf'],
     at: 'pzb39', atAmmo: '792_p318', leader: ['mp40', 'kar98k'], leaderAmmo: ['9x19', '792_ss'], nades: ['stg24'], ball: '792_ss',
+  },
+  // British Eighth Army 1942
+  UK: {
+    pistol: 'enfield_no2', rifles: ['smle'], lmg: 'bren', lmgAmmo: ['303_mk7', '303_ap'], sniper: ['smle_t'],
+    at: 'boys', atAmmo: '55_boys', leader: ['thompson_1928', 'smle'], leaderAmmo: ['45acp', '303_mk7'], nades: ['no36'], ball: '303_mk7',
+  },
+  // Afrikakorps 1942
+  DAK: {
+    pistol: 'p08', rifles: ['kar98k'], lmg: 'mg34', lmgAmmo: ['792_ss', '792_smk'], sniper: ['kar98k_zf'],
+    at: 'pzb38', atAmmo: '792_p318', leader: ['mp40', 'kar98k'], leaderAmmo: ['9x19', '792_ss'], nades: ['stg24'], ball: '792_ss',
   },
   US: {
     pistol: 'm1911', rifles: ['m1garand'], lmg: 'bar', lmgAmmo: ['3006_m2', '3006_ap'], sniper: ['m1903a4'],

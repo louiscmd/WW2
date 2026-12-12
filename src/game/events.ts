@@ -17,6 +17,7 @@ import { mlawaEvents } from './battles/mlawa';
 import { omahaEvents } from './battles/omaha';
 import { stalingradEvents } from './battles/stalingrad';
 import { tarawaEvents } from './battles/tarawa';
+import { alameinEvents } from './battles/alamein';
 import { tomaszowEvents } from './battles/tomaszow';
 
 export interface ScriptedEvent {
@@ -495,6 +496,7 @@ export function eventsFor(b: Battle): ScriptedEvent[] {
   if (map === 'omaha') return omahaEvents();
   if (map === 'stalingrad') return stalingradEvents();
   if (map === 'tarawa') return tarawaEvents();
+  if (map === 'alamein') return alameinEvents();
   // Air theatre
   return [
     { id: 'distant-guns', at: 60, repeat: 60, run: (bb) => distantGuns(bb, rand(bb.rng, 250, 310), 8000) },

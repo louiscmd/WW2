@@ -33,7 +33,7 @@ import { BodyBatches } from '../entities/bodyBatch';
 import type { WeaponState } from '../entities/weapon';
 import { Tank } from '../entities/tank';
 import type { BattleContext, Combatant, ProjectileSpawn } from '../entities/types';
-import { buildBzura, buildCountryside, buildJordanow, buildKock, buildMlawa, buildMokra, buildOmaha, buildStalingrad, buildTomaszow, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
+import { buildAlamein, buildBzura, buildCountryside, buildJordanow, buildKock, buildMlawa, buildMokra, buildOmaha, buildStalingrad, buildTomaszow, buildWarsaw, buildWesterplatte, buildWizna, MapLayout } from '../world/maps/index';
 import { buildTarawa } from '../world/maps/tarawa';
 import { World } from '../world/world';
 import { knockBuildingDebris } from '../world/buildingDamage';
@@ -276,6 +276,7 @@ export class Battle implements BattleContext {
       : scenario.map === 'omaha' ? buildOmaha(this.world)
       : scenario.map === 'stalingrad' ? buildStalingrad(this.world)
       : scenario.map === 'tarawa' ? buildTarawa(this.world)
+      : scenario.map === 'alamein' ? buildAlamein(this.world)
       : scenario.map === 'tomaszow' ? buildTomaszow(this.world) : buildCountryside(this.world);
     if (scenario.navArea && !this.world.nav) this.world.buildNav(2, 0.45, scenario.navArea);
     if (kitRequested()) this.placeKitRow();
