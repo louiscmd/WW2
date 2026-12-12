@@ -10,6 +10,7 @@ import { jordanowBattle } from './battles/jordanow';
 import { mlawaBattle } from './battles/mlawa';
 import { omahaBattle } from './battles/omaha';
 import { stalingradBattle } from './battles/stalingrad';
+import { tarawaBattle } from './battles/tarawa';
 import { tomaszowBattle } from './battles/tomaszow';
 import { AFTERNOON, DAWN, findScenario, OVERCAST, ScenarioDef, SMOKE } from './scenarios';
 
@@ -607,6 +608,7 @@ export function battleModeScenarios(): ScenarioDef[] {
     omahaBattle(),
     stalingradBattle(),
     omahaTestBattle(),
+    tarawaBattle(),
   ];
 }
 

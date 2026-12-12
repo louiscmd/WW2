@@ -8,6 +8,7 @@ import { mlawaTerrain } from './terrains/mlawa';
 import { tomaszowTerrain } from './terrains/tomaszow';
 import { omahaTerrain } from './terrains/omaha';
 import { stalingradTerrain } from './terrains/stalingrad';
+import { tarawaTerrain } from './terrains/tarawa';
 
 export type Surface = 'sand' | 'grass' | 'forest' | 'dirt' | 'road' | 'fieldA' | 'fieldB' | 'fieldC' | 'mud' | 'concrete';
 
@@ -72,6 +73,13 @@ export interface TerrainDef {
   wadeDepth?: number;
   /** Colour of the water plane (default a dark green-grey). */
   waterColor?: number;
+  /**
+   * Colour of the water over shallow ground (a coral reef's turquoise): the water plane blends to it where the
+   * bottom is within a few metres of the surface. Unset: one colour everywhere.
+   */
+  shallowColor?: number;
+  /** Ground colours in place of the defaults (linear-ish sRGB 0..1): a white coral sand, a pale coral pavement. */
+  palette?: { sand?: [number, number, number]; sandDark?: [number, number, number]; urban?: [number, number, number] };
   /** Speed factor for men on foot here (1 = firm ground; water, shingle and soft sand are slower). */
   footing?(x: number, z: number, h: number): number;
   /** Extra render weights taken before the usual ones: [channel, weight] (channels as in surfaceWeights). */
@@ -1048,4 +1056,5 @@ export const TERRAINS: Record<string, TerrainDef> = {
   get tomaszow() { return tomaszowTerrain; },
   get omaha() { return omahaTerrain; },
   get stalingrad() { return stalingradTerrain; },
+  get tarawa() { return tarawaTerrain; },
 };

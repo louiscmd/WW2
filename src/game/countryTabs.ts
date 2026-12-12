@@ -22,14 +22,14 @@ export const COUNTRY_TABS: CountryTab[] = [
   ] },
   { id: 'US', planned: [
     { battle: 'd-day', name: 'Omaha Beach (D-Day)' }, { battle: 'bulge', name: 'Battle of the Bulge' }, { battle: 'guadalcanal', name: 'Guadalcanal' },
-    { battle: 'iwo-jima', name: 'Iwo Jima' }, { battle: 'okinawa', name: 'Okinawa' },
+    { battle: 'iwo-jima', name: 'Iwo Jima' }, { battle: 'okinawa', name: 'Okinawa' }, { battle: 'tarawa', name: 'Tarawa' },
   ] },
   { id: 'UK', planned: [
     { battle: 'dunkirk', name: 'Dunkirk' }, { battle: 'el-alamein', name: 'El Alamein' }, { battle: 'd-day', name: 'Gold and Sword Beaches (D-Day)' },
     { battle: 'market-garden', name: 'Arnhem (Market Garden)' }, { battle: 'monte-cassino', name: 'Monte Cassino' },
   ] },
   { id: 'JP', planned: [
-    { battle: 'guadalcanal', name: 'Guadalcanal' }, { battle: 'iwo-jima', name: 'Iwo Jima' }, { battle: 'okinawa', name: 'Okinawa' },
+    { battle: 'tarawa', name: 'Tarawa' }, { battle: 'guadalcanal', name: 'Guadalcanal' }, { battle: 'iwo-jima', name: 'Iwo Jima' }, { battle: 'okinawa', name: 'Okinawa' },
   ] },
 ];
 

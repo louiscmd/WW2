@@ -279,7 +279,11 @@ export class World {
     this.lodInstances = this.scene.children.filter((o) => o.userData.lodInstances).map((o) => o.userData.lodInstances as InstancedBuildings);
     this.terrainRenderer = new TerrainRenderer(this.scene, t, this.col, this.weights, viewDistance);
     this.terrainRenderer.prime(camera);
-    this.water = new Water(this.scene, t.waterLevel, Math.max(20000, t.horizon * 2.4), t.waterColor);
+    const m = 600;
+    this.water = new Water(this.scene, t.waterLevel, Math.max(20000, t.horizon * 2.4), t.waterColor, t.shallowColor === undefined ? undefined : {
+      color: t.shallowColor, depthAt: (x, z) => this.terrainRenderer!.height(x, z),
+      bounds: { minX: t.minX - m, maxX: t.maxX + m, minZ: t.minZ - m, maxZ: t.maxZ + m },
+    });
     const clip = { minX: t.minX - t.margin, maxX: t.maxX + t.margin, minZ: t.minZ - t.margin, maxZ: t.maxZ + t.margin };
     buildRoads(this.scene, t.typedRoads, t.rails, this.heightAt, clip, Math.max(3, t.cell * 0.75));
     this.vegetation = new Vegetation(this.scene, t, this.heightAt, trees, extraTrees);

@@ -4,7 +4,8 @@
 // surface. Heights inside the playable area come from the collision grid (so what you see is what
 // you collide with); outside they come from the analytic height function.
 import {
-  BufferAttribute, BufferGeometry, Mesh, MeshStandardMaterial, PlaneGeometry, Scene, Vector2, Vector3, Vector4,
+  BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DataTexture, LinearFilter, Mesh, MeshStandardMaterial, PlaneGeometry, RedFormat, Scene,
+  UnsignedByteType, Vector2, Vector3, Vector4,
 } from 'three';
 import { quality } from '../core/quality';
 import { surfaceWeights, TerrainDef } from '../sim/terrain';
@@ -82,8 +83,13 @@ vec3 stripFields(vec2 p){
 }
 `;
 
-export function createSplatMaterial(): MeshStandardMaterial {
+/** GLSL vec3 of a colour triple. */
+const v3 = (c: [number, number, number]): string => `srgb(${c.map((v) => v.toFixed(3)).join(',')})`;
+
+export function createSplatMaterial(palette: TerrainDef['palette'] = {}): MeshStandardMaterial {
   const m = new MeshStandardMaterial({ roughness: 0.96, metalness: 0 });
+  const sandA = v3(palette.sand ?? [0.80, 0.67, 0.47]), sandB = v3(palette.sandDark ?? [0.71, 0.58, 0.40]);
+  const urbA = v3(palette.urban ?? [0.47, 0.45, 0.41]), urbB = palette.urban ? v3(palette.urban.map((v) => v * 0.88) as [number, number, number]) : v3([0.40, 0.38, 0.35]);
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
@@ -108,10 +114,10 @@ ${NOISE_GLSL}`)
   vec3 forest = mix(srgb(0.21,0.22,0.13), srgb(0.32,0.27,0.17), n1) * (0.85 + 0.25*n3);
   // warm mid tan (Normandy and Baltic beach sand): a paler sand reads as snow or chalk under the bright
   // overcast, a cooler one as grey-green; it needs the saturation of real damp quartz sand
-  vec3 sand = mix(srgb(0.80,0.67,0.47), srgb(0.71,0.58,0.40), n2) * (0.94 + 0.10*n3);
+  vec3 sand = mix(${sandA}, ${sandB}, n2) * (0.94 + 0.10*n3);
   vec3 dirt = mix(srgb(0.45,0.37,0.26), srgb(0.36,0.30,0.21), n2) * (0.9 + 0.15*n3);
   vec3 mud = mix(srgb(0.27,0.24,0.18), srgb(0.33,0.30,0.22), n2);
-  vec3 urban = mix(srgb(0.47,0.45,0.41), srgb(0.40,0.38,0.35), n2) * (0.9 + 0.12*n3);
+  vec3 urban = mix(${urbA}, ${urbB}, n2) * (0.9 + 0.12*n3);
   vec3 scorch = srgb(0.13,0.12,0.10) * (0.8 + 0.4*n2);
   float wsum = dot(vSplatA, vec4(1.0)) + dot(vSplatB, vec4(1.0)) + 1e-4;
   vec3 col = (grass*vSplatA.x + field*vSplatA.y + forest*vSplatA.z + sand*vSplatA.w
@@ -136,7 +142,7 @@ interface Chunk {
 }
 
 export class TerrainRenderer {
-  readonly material = createSplatMaterial();
+  readonly material: MeshStandardMaterial;
   private readonly chunks = new Map<number, Chunk>();
   private readonly chunkSize: number;
   private readonly cells: number;
@@ -156,6 +162,7 @@ export class TerrainRenderer {
     /** Chunks beyond this distance are not drawn (fog hides them; the horizon ring takes over). */
     private readonly viewDistance = Infinity,
   ) {
+    this.material = createSplatMaterial(t.palette);
     this.cells = cellsFor(t.cell);
     this.chunkSize = this.cells * t.cell;
     // Align chunk origins with the collision grid.
@@ -439,11 +446,57 @@ export class Water {
     uHoleN: { value: 0 },
     uHoleA: { value: Array.from({ length: MAX_WATER_HOLES }, () => new Vector4()) },
     uHoleB: { value: Array.from({ length: MAX_WATER_HOLES }, () => new Vector2()) },
+    uDepth: { value: null as DataTexture | null },
+    uDepthBox: { value: new Vector4() },
+    uShallow: { value: new Color() },
   };
 
-  constructor(scene: Scene, private readonly level: number, size: number, color = 0x2a3f45) {
+  /**
+   * shallow: the water over shallow ground blends to `color` (a reef's turquoise): the depth under the plane is
+   * sampled once into a coarse texture over `bounds` (deep water all round it).
+   */
+  constructor(scene: Scene, private readonly level: number, size: number, color = 0x2a3f45,
+    shallow?: { color: number; depthAt: (x: number, z: number) => number; bounds: { minX: number; maxX: number; minZ: number; maxZ: number } }) {
     const m = new MeshStandardMaterial({ color, roughness: 0.12, metalness: 0.05 });
+    let depthTex: DataTexture | null = null;
+    if (shallow) {
+      const B = shallow.bounds, step = 8;
+      const nx = Math.ceil((B.maxX - B.minX) / step) + 1, nz = Math.ceil((B.maxZ - B.minZ) / step) + 1;
+      const data = new Uint8Array(nx * nz);
+      for (let j = 0; j < nz; j++) {
+        for (let i = 0; i < nx; i++) {
+          // 0 = dry or awash, 255 = 8 m or deeper (the rim of the texture is deep: nothing smears beyond it)
+          const rim = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
+          const d = rim ? 8 : Math.max(0, Math.min(8, level - shallow.depthAt(B.minX + i * step, B.minZ + j * step)));
+          data[j * nx + i] = Math.round((d / 8) * 255);
+        }
+      }
+      depthTex = new DataTexture(data, nx, nz, RedFormat, UnsignedByteType);
+      depthTex.magFilter = depthTex.minFilter = LinearFilter;
+      depthTex.wrapS = depthTex.wrapT = ClampToEdgeWrapping;
+      depthTex.needsUpdate = true;
+      this.uniforms.uDepth.value = depthTex;
+      this.uniforms.uDepthBox.value.set(B.minX, B.minZ, (nx - 1) * step, (nz - 1) * step);
+      this.uniforms.uShallow.value.set(shallow.color);
+    }
     m.onBeforeCompile = (shader) => {
+      if (depthTex) {
+        shader.uniforms.uDepth = this.uniforms.uDepth;
+        shader.uniforms.uDepthBox = this.uniforms.uDepthBox;
+        shader.uniforms.uShallow = this.uniforms.uShallow;
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform sampler2D uDepth; uniform vec4 uDepthBox; uniform vec3 uShallow;')
+          .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  vec2 uv = (vWWorld.xz - uDepthBox.xy) / uDepthBox.zw;
+  // (the texture's rows run with z; half a texel in so the edges sample the rim)
+  float dep = (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 8.0 : texture2D(uDepth, uv).r * 8.0;
+  float sh = 1.0 - smoothstep(0.4, 5.0, dep);
+  vec3 sand = uShallow * vec3(1.18, 1.1, 1.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uShallow, sh);
+  diffuseColor.rgb = mix(diffuseColor.rgb, sand, (1.0 - smoothstep(0.05, 0.6, dep)) * 0.5);
+}`);
+      }
       shader.uniforms.uTime = this.uniforms.uTime;
       shader.uniforms.uHoleN = this.uniforms.uHoleN;
       shader.uniforms.uHoleA = this.uniforms.uHoleA;
