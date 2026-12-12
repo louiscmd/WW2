@@ -17,9 +17,19 @@ export const PLAYER_TANK_CAP = 2;
  */
 export function deployTanks(f: Faction, n: SideNations = activeNations()): string[] {
   if (f === Faction.None) return [];
+  const listed = battleTanks?.[f];
+  if (listed) return listed.filter((id) => TANKS.some((t) => t.id === id));
   if (kit1939(f, n)) return tanks1939(f).map((t) => t.id);
   const nation = nationOf(f, n);
-  return TANKS.filter((t) => t.side === f && tankEra(t) === 1944 && tankNation(t) === nation).map((t) => t.id);
+  return TANKS.filter((t) => t.side === f && tankEra(t) === 1944 && tankNation(t) === nation && !t.listedOnly).map((t) => t.id);
+}
+
+/** The current battle's own deploy list per side (ScenarioDef.deployTanks), if it has one. */
+let battleTanks: Partial<Record<number, string[]>> | undefined;
+
+/** Set by the battle when it starts (and cleared when it ends): its own list of tanks on call per side. */
+export function setBattleTanks(list?: Partial<Record<number, string[]>>): void {
+  battleTanks = list;
 }
 
 /** True when `id` is a tank of this side the player may deploy in. */

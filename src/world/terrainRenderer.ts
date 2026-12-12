@@ -5,7 +5,7 @@
 // you collide with); outside they come from the analytic height function.
 import {
   BufferAttribute, BufferGeometry, ClampToEdgeWrapping, Color, DataTexture, LinearFilter, Mesh, MeshStandardMaterial, PlaneGeometry, RedFormat, Scene,
-  UnsignedByteType, Vector2, Vector3, Vector4,
+  SRGBColorSpace, UnsignedByteType, Vector2, Vector3, Vector4,
 } from 'three';
 import { quality } from '../core/quality';
 import { surfaceWeights, TerrainDef } from '../sim/terrain';
@@ -449,6 +449,7 @@ export class Water {
     uDepth: { value: null as DataTexture | null },
     uDepthBox: { value: new Vector4() },
     uShallow: { value: new Color() },
+    uShore: { value: new Color() },
   };
 
   /**
@@ -456,11 +457,16 @@ export class Water {
    * sampled once into a coarse texture over `bounds` (deep water all round it).
    */
   constructor(scene: Scene, private readonly level: number, size: number, color = 0x2a3f45,
-    shallow?: { color: number; depthAt: (x: number, z: number) => number; bounds: { minX: number; maxX: number; minZ: number; maxZ: number } }) {
+    shallow?: {
+      color: number; depthAt: (x: number, z: number) => number; bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+      /** The beach sand (sRGB, as the terrain palette): the last few centimetres of water at the waterline take its colour (a soft edge). */
+      shore?: [number, number, number];
+    }) {
     const m = new MeshStandardMaterial({ color, roughness: 0.12, metalness: 0.05 });
     let depthTex: DataTexture | null = null;
     if (shallow) {
-      const B = shallow.bounds, step = 8;
+      // 4 m texels, the depth stored as its square root (fine steps near the waterline, where the edge is drawn)
+      const B = shallow.bounds, step = 4;
       const nx = Math.ceil((B.maxX - B.minX) / step) + 1, nz = Math.ceil((B.maxZ - B.minZ) / step) + 1;
       const data = new Uint8Array(nx * nz);
       for (let j = 0; j < nz; j++) {
@@ -468,7 +474,7 @@ export class Water {
           // 0 = dry or awash, 255 = 8 m or deeper (the rim of the texture is deep: nothing smears beyond it)
           const rim = i === 0 || j === 0 || i === nx - 1 || j === nz - 1;
           const d = rim ? 8 : Math.max(0, Math.min(8, level - shallow.depthAt(B.minX + i * step, B.minZ + j * step)));
-          data[j * nx + i] = Math.round((d / 8) * 255);
+          data[j * nx + i] = Math.round(Math.sqrt(d / 8) * 255);
         }
       }
       depthTex = new DataTexture(data, nx, nz, RedFormat, UnsignedByteType);
@@ -478,24 +484,33 @@ export class Water {
       this.uniforms.uDepth.value = depthTex;
       this.uniforms.uDepthBox.value.set(B.minX, B.minZ, (nx - 1) * step, (nz - 1) * step);
       this.uniforms.uShallow.value.set(shallow.color);
+      const sc = shallow.shore ?? [0.7, 0.62, 0.46];
+      this.uniforms.uShore.value.setRGB(sc[0], sc[1], sc[2], SRGBColorSpace);
     }
     m.onBeforeCompile = (shader) => {
       if (depthTex) {
         shader.uniforms.uDepth = this.uniforms.uDepth;
         shader.uniforms.uDepthBox = this.uniforms.uDepthBox;
         shader.uniforms.uShallow = this.uniforms.uShallow;
+        shader.uniforms.uShore = this.uniforms.uShore;
         shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', '#include <common>\nuniform sampler2D uDepth; uniform vec4 uDepthBox; uniform vec3 uShallow;')
+          .replace('#include <common>', '#include <common>\nuniform sampler2D uDepth; uniform vec4 uDepthBox; uniform vec3 uShallow; uniform vec3 uShore;')
           .replace('#include <color_fragment>', `#include <color_fragment>
 {
   vec2 uv = (vWWorld.xz - uDepthBox.xy) / uDepthBox.zw;
   // (the texture's rows run with z; half a texel in so the edges sample the rim)
-  float dep = (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 8.0 : texture2D(uDepth, uv).r * 8.0;
+  float dr = (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 1.0 : texture2D(uDepth, uv).r;
+  float dep = dr * dr * 8.0;
   float sh = 1.0 - smoothstep(0.4, 5.0, dep);
   vec3 sand = uShallow * vec3(1.12, 1.08, 1.0);
   diffuseColor.rgb = mix(diffuseColor.rgb, uShallow, sh);
   diffuseColor.rgb = mix(diffuseColor.rgb, sand, (1.0 - smoothstep(0.05, 0.5, dep)) * 0.35);
-}`);
+  // the waterline: the last centimetres of water show the wet sand under them, so the edge is soft, not a slab
+  gShore = 1.0 - smoothstep(0.0, 0.32, dep);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uShore * vec3(0.78, 0.8, 0.8), gShore * 0.92);
+}`)
+          .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+roughnessFactor = mix(roughnessFactor, 0.55, gShore);`);
       }
       shader.uniforms.uTime = this.uniforms.uTime;
       shader.uniforms.uHoleN = this.uniforms.uHoleN;
@@ -506,7 +521,7 @@ export class Water {
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
-varying vec3 vWWorld; uniform float uTime;
+varying vec3 vWWorld; uniform float uTime; float gShore = 0.0;
 uniform int uHoleN; uniform vec4 uHoleA[${MAX_WATER_HOLES}]; uniform vec2 uHoleB[${MAX_WATER_HOLES}];
 float wHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float wNoise(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.0-2.0*f);
@@ -527,6 +542,7 @@ for (int i = 0; i < ${MAX_WATER_HOLES}; i++) {
   float hx = wNoise((p+vec2(e,0.0))*0.35 + vec2(t*0.25, t*0.1)) + 0.5*wNoise((p+vec2(e,0.0))*1.1 - vec2(t*0.4, t*0.3));
   float hz = wNoise((p+vec2(0.0,e))*0.35 + vec2(t*0.25, t*0.1)) + 0.5*wNoise((p+vec2(0.0,e))*1.1 - vec2(t*0.4, t*0.3));
   float fadeW = 1.0 - smoothstep(150.0, 1500.0, length(vWWorld - cameraPosition));
+  fadeW *= 1.0 - gShore * 0.85;
   vec3 wn = normalize(vec3((h0 - hx) * fadeW, e * 2.2, (h0 - hz) * fadeW));
   normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
 }`);

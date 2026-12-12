@@ -52,6 +52,10 @@ export interface TankSpec {
   nation?: CountryId;
   /** Year of the battles it belongs to (default 1939). The 1944 tanks appear only in battles of their nation. */
   era?: 1939 | 1944;
+  /** Offered on the deploy screen only in battles that list it (ScenarioDef.deployTanks), e.g. the Marines' M4A2. */
+  listedOnly?: boolean;
+  /** Authored model to draw it with when it has none of its own (a close sister type). */
+  model?: string;
   /**
    * Deepest water it drives through (m, default 0.8). Deep-wading trunks raise it; a DD tank swims: up to `fordM`
    * it drives on, slowed to `swimKmh` once the water is deeper than WADE_SWIM_DEPTH.
@@ -177,6 +181,15 @@ export const TANKS: readonly TankSpec[] = [
     ...SHERMAN, id: 'm4a1dd', name: 'M4A1 DD Sherman',
     note: 'Duplex Drive Sherman: raises its canvas screen and swims in on its propellers through the shallows (741st/743rd Tank Battalions).',
     massT: 31.5, fordM: 2.6, swimKmh: 7,
+  },
+  {
+    // Medium Tank M4A2 (75 mm), the Marine Corps' Sherman: welded hull, GM 6046 twin diesel (375 hp). At Tarawa the
+    // 14 tanks of C Company, I Marine Amphibious Corps Tank Battalion ("China Gal", "Colorado", "Cecilia"...) came in
+    // from LCMs at the reef edge and waded the reef; several drowned in shell holes on the way. Drawn with the M4A1
+    // model (the cast hull of its sister type).
+    ...SHERMAN, id: 'm4a2', name: 'M4A2 Sherman', model: 'm4a1', listedOnly: true,
+    note: 'The Marines\' Sherman: welded hull and twin diesels, 75 mm M3 gun. Waded in across the reef at Tarawa (C Company, I MAC Tank Battalion).',
+    massT: 31.8, powerKw: 280, maxRoadKmh: 42, fordM: 1.1,
   },
 ];
 

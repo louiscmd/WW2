@@ -46,7 +46,7 @@ import { GroundItem } from '../entities/groundItem';
 import { takeOne, type Stack } from '../sim/items';
 import { WheeledVehicle } from '../entities/vehicle';
 import { findWheeled, spawnVehicles, WHEELED } from '../sim/vehicles';
-import { isDeployTank, tankCooldownLeft, tanksToClear } from './tankDeploy';
+import { isDeployTank, setBattleTanks, tankCooldownLeft, tanksToClear } from './tankDeploy';
 import { ConvoyAI } from '../ai/convoyAI';
 import { BZURA, WESTERPLATTE, Vec2 } from '../sim/terrain';
 import { ScenarioDef, SpawnDef } from './scenarios';
@@ -258,6 +258,7 @@ export class Battle implements BattleContext {
     this.scenario = scenario;
     // which nation plays each team (US vs DE ...): names, uniforms and kit read it from here on
     setActiveNations(scenario.nations);
+    setBattleTanks(scenario.deployTanks);
     this.world = new World(TERRAINS[scenario.map], scenario.atmosphere, renderer);
     this.effects = new Effects(this.world.scene);
     this.grenades = new GrenadeSystem(this.world.scene);
@@ -2317,6 +2318,7 @@ export class Battle implements BattleContext {
 
   dispose(): void {
     setActiveNations();
+    setBattleTanks();
     this.net?.dispose();
     this.stopEngine();
     audio.setOccluder(null);

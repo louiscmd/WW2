@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_FORD_M, evaluateArmorHit, findTank, fordDepth, tankEra, tankNation, TANKS, tanks1939, WADE_SWIM_DEPTH } from '../src/sim/armor';
 import { Faction, findMunition, penetrationAt } from '../src/sim/ballistics';
 import { findWeapon } from '../src/sim/infantry';
-import { deployTanks, isDeployTank } from '../src/game/tankDeploy';
+import { deployTanks, isDeployTank, setBattleTanks } from '../src/game/tankDeploy';
 import { setActiveNations } from '../src/sim/nations';
 import { sightFor, usRangeMarks } from '../src/ui/gunsight';
 import { tankSchemes } from '../src/world/liveries';
@@ -82,7 +82,19 @@ describe('M4A1 Sherman (75 mm)', () => {
     expect(isDeployTank(US, 'm4a1')).toBe(false);
     // the 1939 menus never list the Shermans
     expect(tanks1939(US).some((t) => tankNation(t) === 'US')).toBe(false);
-    expect(TANKS.filter((t) => tankNation(t) === 'US').map((t) => t.id)).toEqual(['m4a1', 'm4a1dd']);
+    expect(TANKS.filter((t) => tankNation(t) === 'US').map((t) => t.id)).toEqual(['m4a1', 'm4a1dd', 'm4a2']);
+  });
+
+  it('offers the Marines\' M4A2 only where a battle lists it (Tarawa), and nothing to a side listed empty', () => {
+    setActiveNations({ [US]: 'US', [DE]: 'JP' });
+    setBattleTanks({ [US]: ['m4a2'], [DE]: [] });
+    expect(deployTanks(US)).toEqual(['m4a2']);
+    expect(deployTanks(DE)).toEqual([]);
+    expect(findTank('m4a2').model).toBe('m4a1');
+    setBattleTanks();
+    setActiveNations(OMAHA_NATIONS);
+    expect(deployTanks(US)).not.toContain('m4a2');
+    setActiveNations();
   });
 
   it('uses the M70F telescope with the US graticule', () => {

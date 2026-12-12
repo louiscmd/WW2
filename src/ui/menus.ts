@@ -429,7 +429,7 @@ export class Ui {
     const soon = plannedBattles(tab, battles);
     const label = (id: CountryId): string => (id === 'US' ? 'USA' : COUNTRIES[id].name);
     panel.innerHTML = `<h2>INFANTRY</h2>
-      <p class="muted">First-person infantry combat with ballistic bullets, material penetration, wounds and bleeding, suppression and seven classes. Choose a country; Germany is the enemy, and you can also take the German side in each battle.</p>
+      <p class="muted">First-person infantry combat with ballistic bullets, material penetration, wounds and bleeding, suppression and seven classes. Choose a country, then a battle; you can play either side in each one.</p>
       <div class="countries">${COUNTRY_TABS.map((t) => `<button class="cchip ${t.id === tab.id ? 'active' : ''}" data-ctab="${t.id}">${flagSvg(t.id, 24, 16)}${esc(label(t.id))}</button>`).join('')}</div>
       ${battles.length ? this.missionCards(battles) : ''}
       ${soon.length ? `<h3>Coming soon</h3><div class="cards">${soon.map((p) => `<div class="card disabled" aria-disabled="true"><div class="k">${esc(p.name)}</div><div class="s">${esc(p.def?.place ?? '')}</div><div class="d"><span class="tag">Coming soon</span>${p.def ? `<span class="tag">${esc(p.def.dates)}</span>` : ''}</div></div>`).join('')}</div>` : ''}`;
@@ -961,7 +961,7 @@ export class Ui {
         ? ['Take off and intercept the bomber formation.', 'Shoot down at least four bombers.', 'Do not let three bombers release over the junction.', 'Land back at a friendly airfield.']
         : ['Escort the bombers to the railway junction.'];
     }
-    const out = sc.zones.map((z) => `${faction === sc.attacker ? 'Capture' : 'Hold'} ${z.name}`);
+    const out = sc.zones.map((z) => `${faction === sc.attacker ? 'Capture' : 'Hold'} ${z.name.replace(/^The /, 'the ')}`);
     if (faction !== sc.attacker) out.push(`Hold out for ${Math.round(sc.timeLimitS / 60)} minutes or exhaust the enemy's reserves.`);
     for (const p of sc.protect ?? []) if (p.side === faction) out.push(p.label);
     if (sc.mode === 'tank') out.push('Knock out four enemy tanks.');
@@ -1015,7 +1015,7 @@ export class Ui {
         ? faction === Faction.Poland
           ? ['Intercept the bomber formation before the target.', 'Shoot down at least four bombers.', 'Do not let three bombers release over the railway junction.']
           : ['Escort the bombers to the railway junction.', 'Three bombers must complete their bomb run.', 'Keep the Polish P.11c fighters off the bombers.']
-        : sc.zones.map((z, i) => `${i + 1}. ${faction === sc.attacker ? 'Capture' : 'Hold'} ${z.name}`);
+        : sc.zones.map((z, i) => `${i + 1}. ${faction === sc.attacker ? 'Capture' : 'Hold'} ${z.name.replace(/^The /, 'the ')}`);
       // the "secret" stamp in the languages of the two armies of this battle
       const SECRET: Partial<Record<string, string>> = { PL: 'TAJNE', DE: 'GEHEIM', SU: 'СЕКРЕТНО', US: 'SECRET', UK: 'SECRET', CA: 'SECRET', FR: 'SECRET', JP: '極秘', IT: 'SEGRETO', FI: 'SALAINEN', NO: 'HEMMELIG' };
       const sn = scenarioNations(sc);

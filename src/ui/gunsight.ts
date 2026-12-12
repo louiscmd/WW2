@@ -42,6 +42,7 @@ const SIGHTS: Record<string, SightSpec> = {
   tks: { label: 'CELOWNIK LUNETOWY', nation: 'pl', magnification: 2.5, fieldDeg: 22, gunMaxM: 0, mgMaxM: 1000 },
   m4a1: { label: 'TELESCOPE M70F', nation: 'us', magnification: 3, fieldDeg: 12, gunMaxM: 2700, mgMaxM: 1100 },
   m4a1dd: { label: 'TELESCOPE M70F', nation: 'us', magnification: 3, fieldDeg: 12, gunMaxM: 2700, mgMaxM: 1100 },
+  m4a2: { label: 'TELESCOPE M70F', nation: 'us', magnification: 3, fieldDeg: 12, gunMaxM: 2700, mgMaxM: 1100 },
 };
 
 export function sightFor(tankId: string, side: 'de' | 'pl' | 'us'): SightSpec {

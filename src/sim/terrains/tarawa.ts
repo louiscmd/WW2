@@ -216,7 +216,7 @@ export const tarawaTerrain: TerrainDef = {
   waterColor: 0x1d5468,
   shallowColor: 0x3c9c97,
   // warm cream coral sand: the greyer first palette read as snow under the bright tropical sky
-  palette: { sand: [0.76, 0.68, 0.51], sandDark: [0.65, 0.57, 0.42], urban: [0.60, 0.57, 0.50] },
+  palette: { sand: [0.72, 0.64, 0.48], sandDark: [0.60, 0.52, 0.38], urban: [0.58, 0.55, 0.48] },
   height(x, z) {
     let h = betio(x, z);
     for (const m of MOUNDS) h = Math.max(h, mound(m, x, z));
@@ -238,7 +238,11 @@ export const tarawaTerrain: TerrainDef = {
     // the island: bare coral sand churned by the shelling, scorched where it burnt, sparse scrub and grass
     const scorch = smoothstep(0.12, 0.32, fbm(x / 40, z / 40, 931, 3));
     const scrub = smoothstep(-0.05, 0.2, fbm(x / 60, z / 60, 933, 3)) * (1 - smoothstep(seawallZ(x) + 20, seawallZ(x) + 60, z) * 0.4);
-    return [[7, scorch * 0.55], [0, scrub * 0.6], [4, 0.2 + 0.5 * Math.max(0, fbm(x / 14, z / 14, 935, 2))], [3, 1]];
+    // the dark litter and humus under the groves, and pale rubble-strewn sand churned up round the shell holes
+    // (the weights are taken in order out of a budget of 1: the patches first, the sand takes what is left)
+    const litter = smoothstep(0.02, 0.3, fbm(x / 26, z / 26, 937, 3));
+    const churn = smoothstep(0.15, 0.45, fbm(x / 8, z / 8, 939, 2));
+    return [[7, scorch * 0.7], [5, litter * 0.45], [4, churn * 0.5 + 0.2 * Math.max(0, fbm(x / 14, z / 14, 935, 2))], [0, scrub * 0.55], [3, 1]];
   },
   surface(x, z, h) {
     if (h < 0.05) return 'sand';

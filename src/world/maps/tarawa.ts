@@ -11,7 +11,11 @@
 // the middle of the island with aircraft wrecked in their revetments, Shibasaki's two-storey command bunker behind
 // Red 3, the barracks and the anti-aircraft guns by the ocean shore, and the 8-inch "Singapore" guns at the south-west
 // point. Coordinates: x = east, z = south (the lagoon is at negative z). Layout in src/sim/terrains/tarawa.ts.
-import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, MeshStandardMaterial, Vector3 } from 'three';
+import {
+  BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, DodecahedronGeometry, DoubleSide, Float32BufferAttribute, IcosahedronGeometry,
+  MeshStandardMaterial, Vector3,
+} from 'three';
+import { fbm, smoothstep } from '../../core/math';
 import { Faction } from '../../sim/ballistics';
 
 import type { Vec2 } from '../../sim/terrain';
@@ -73,10 +77,12 @@ function frame(x: number, z: number, yaw: number): (lx: number, lz: number) => [
 const LOG = mat(0x6e604c, { roughness: 1 });
 const LOG_DARK = mat(0x4b4134, { roughness: 1 });
 const TRUNK = mat(0x7b6c58, { roughness: 1 });
-const TRUNK_BURNT = mat(0x2f2924, { roughness: 1 });
+// charred, not black: the burnt trunks are a dark grey-brown with the grain still showing
+const TRUNK_BURNT = mat(0x6b6054, { roughness: 1 });
 const FROND = mat(0x56652d, { roughness: 0.9, side: DoubleSide });
 const FROND_DRY = mat(0x8c7c4a, { roughness: 0.95, side: DoubleSide });
-const SAND = 0xcfc6ab;
+// the coral sand heaped on the roofs (as warm as the ground: a paler one reads as snow or concrete)
+const SAND = 0x9a8560;
 /** Japanese concrete with coral aggregate: pale, salt-stained. */
 const CONC = 0xa39d8d;
 const RUST = mat(0x5a3b28, { metalness: 0.4, roughness: 0.85 });
@@ -92,12 +98,68 @@ function logAlong(b: Builder, m: MeshStandardMaterial, ax: number, az: number, b
 
 // ------------------------------------------------------------------------------------------- the coconut palms
 
+/** One sandbag (laid as a stretcher): a box drawn in at the top and the ends so the courses read as filled bags. */
+const BAG: BufferGeometry = (() => {
+  const g = new BoxGeometry(0.6, 0.25, 0.38);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const top = p.getY(i) > 0;
+    p.setX(i, p.getX(i) * (top ? 0.86 : 0.97));
+    p.setZ(i, p.getZ(i) * (top ? 0.72 : 1));
+  }
+  g.computeVertexNormals();
+  return g;
+})();
+const BAG_MATS = [0xa08f69, 0x938462, 0xab9b76, 0x887a5a, 0x9a8a62].map((c) => mat(c, { roughness: 1 }));
+
+/**
+ * Tarawa's sandbag walls (in place of Builder.sandbags for this map): staggered courses of bags of rice straw and
+ * coral sand in a few tints, the same colliders (a box per 1.2 m piece) and cover points as the builder's.
+ */
+function bags(b: Builder, ax: number, az: number, bx: number, bz: number, threat: { x: number; z: number } | null, height = 1.05): void {
+  const len = Math.hypot(bx - ax, bz - az);
+  if (len < 0.05) return;
+  const yaw = Math.atan2(-(bz - az), bx - ax);
+  const ux = (bx - ax) / len, uz = (bz - az) / len;
+  const n = Math.max(1, Math.ceil(len / 1.2));
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n;
+    const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+    b.col.addBox(x, b.ground(x, z) - 0.1 + height / 2, z, (len / n + 0.05) / 2, height / 2, 0.35, yaw, 'sandbag');
+  }
+  const courses = Math.max(2, Math.round(height / 0.24));
+  const step = height / courses;
+  for (let c = 0; c < courses; c++) {
+    const inset = c === courses - 1 ? 0.12 : 0;
+    // every other course shifted half a bag
+    for (let d = c % 2 ? 0.05 : 0.35; d < len + 0.05; d += 0.6) {
+      const dd = len < 0.5 ? len / 2 : Math.max(0.25, Math.min(d, len - 0.25));
+      const x = ax + ux * dd, z = az + uz * dd;
+      const g = b.ground(x, z) - 0.1;
+      b.add(BAG, BAG_MATS[Math.floor(b.rng.next() * BAG_MATS.length)], x, g + step * (c + 0.5) - inset * 0.2, z,
+        yaw + b.rng.range(-0.09, 0.09), b.rng.range(-0.03, 0.03), b.rng.range(-0.05, 0.05));
+    }
+  }
+  if (threat) {
+    let nx = -uz, nz = ux;
+    const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+    if ((threat.x - mx) * nx + (threat.z - mz) * nz < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    for (let d = 0.8; d < len; d += 2.2) {
+      const x = ax + ux * d - nx * 0.75, z = az + uz * d - nz * 0.75;
+      b.cover.push({ x, y: b.ground(x, z), z, nx, nz, claimedBy: -1 });
+    }
+  }
+}
+
 /** A frond as a drooping, tapered strip from the crown out along `a` (world geometry). */
-function frond(x: number, y: number, z: number, a: number, len: number, droop: number): BufferGeometry {
+function frond(x: number, y: number, z: number, a: number, len: number, droop: number, width = 0.6): BufferGeometry {
   const ux = Math.cos(a), uz = Math.sin(a), px = -uz, pz = ux;
   const pts: [number, number, number, number][] = [
     // along, rise, half width
-    [0, 0, 0.12, 0], [len * 0.45, 0.35, 0.6, 0], [len, -droop, 0.08, 0],
+    [0, 0, 0.12 * width / 0.6, 0], [len * 0.45, 0.35, width, 0], [len, -droop, 0.08 * width / 0.6, 0],
   ];
   const v: number[] = [];
   const at = (i: number, sd: number): number[] => {
@@ -148,6 +210,13 @@ function palm(b: Builder, x: number, z: number, h: number, intact: boolean): voi
     // the snapped top: splinters
     b.add(new ConeGeometry(0.15, b.rng.range(0.5, 1.3), 4, 1, true), burnt ? TRUNK_BURNT : TRUNK, px, py + 0.35, pz, b.rng.range(0, 3), b.rng.range(-0.3, 0.3), 0);
   }
+  // dead fronds on the sand round its foot (the crown blown off and lying beside a snapped one)
+  const litter = intact ? Math.floor(b.rng.next() * 3) : b.rng.next() < 0.45 ? 3 + Math.floor(b.rng.next() * 3) : 0;
+  for (let i = 0; i < litter; i++) {
+    const la = b.rng.range(0, Math.PI * 2), ld = b.rng.range(1, intact ? 4 : 6);
+    const lx = x + Math.cos(la) * ld, lz = z + Math.sin(la) * ld;
+    b.add(frond(lx, b.ground(lx, lz) + 0.04, lz, b.rng.range(0, Math.PI * 2), b.rng.range(2.4, 4), 0.3), b.rng.next() < 0.25 ? FROND : FROND_DRY, 0, 0, 0);
+  }
   b.col.addBox(x, g + Math.min(h, 4) / 2, z, 0.2, Math.min(h, 4) / 2, 0.2, 0, 'wood', true, true);
 }
 
@@ -163,8 +232,15 @@ function fallenPalm(b: Builder, x: number, z: number, a: number): void {
 }
 
 /** Gun positions (kept clear of palms so their fields of fire stay open). */
-const gunSpots: Vec2[] = [];
-const nearGun = (x: number, z: number): boolean => gunSpots.some((g) => Math.hypot(g.x - x, g.z - z) < 25);
+const gunSpots: { x: number; z: number; bearing: number }[] = [];
+/** Close to an inland gun, or in its field of fire (40 degrees either side, out to 140 m). */
+const nearGun = (x: number, z: number): boolean => gunSpots.some((g) => {
+  const d = Math.hypot(g.x - x, g.z - z);
+  if (d < 25) return true;
+  if (d > 140) return false;
+  const f = (g.bearing * Math.PI) / 180;
+  return ((x - g.x) * Math.sin(f) - (z - g.z) * Math.cos(f)) / d > Math.cos((40 * Math.PI) / 180);
+});
 
 function palms(b: Builder): void {
   // groves, not a grid: a jittered sweep with the density of the plantations (thinner where the shelling was
@@ -175,15 +251,142 @@ function palms(b: Builder): void {
       if (!onIsland(px, pz, 3) || onAirfield(px, pz, 8) || coralRoadDist(px, pz) < 4) continue;
       if (!clearOf(px, pz, 5) || inFootprint(b, px, pz, 3) || nearGun(px, pz)) continue;
       const behindBeach = px > -560 && px < 460 && pz < seawallZ(px) + 120;
-      if (b.rng.next() > (behindBeach ? 0.32 : 0.55)) continue;
+      if (b.rng.next() > (behindBeach ? 0.4 : 0.7)) continue;
       const intact = b.rng.next() < (behindBeach ? 0.12 : 0.3);
       palm(b, px, pz, intact ? b.rng.range(9, 16) : b.rng.next() < 0.5 ? b.rng.range(1.5, 4.5) : b.rng.range(4.5, 9), intact);
     }
   }
+  // the groves the shelling spared: tight clumps of standing palms, most of them away from the landing beaches
+  for (let k = 0; k < 46; k++) {
+    const cx = b.rng.range(-800, 880), cz = b.rng.range(40, 470);
+    if (!onIsland(cx, cz, 15) || onAirfield(cx, cz, 14)) continue;
+    const n = 5 + Math.floor(b.rng.next() * 8);
+    for (let i = 0; i < n; i++) {
+      const a = b.rng.range(0, Math.PI * 2), d = Math.sqrt(b.rng.next()) * 14;
+      const px = cx + Math.cos(a) * d, pz = cz + Math.sin(a) * d;
+      if (!onIsland(px, pz, 3) || onAirfield(px, pz, 8) || coralRoadDist(px, pz) < 4) continue;
+      if (!clearOf(px, pz, 5) || inFootprint(b, px, pz, 3) || nearGun(px, pz)) continue;
+      const intact = b.rng.next() < 0.5;
+      palm(b, px, pz, intact ? b.rng.range(10, 17) : b.rng.range(3, 9), intact);
+    }
+  }
   for (let i = 0; i < 160; i++) {
     const x = b.rng.range(-800, 880), z = b.rng.range(-20, 500);
-    if (!onIsland(x, z, 4) || onAirfield(x, z, 4) || !clearOf(x, z, 5) || inFootprint(b, x, z, 2)) continue;
+    if (!onIsland(x, z, 4) || onAirfield(x, z, 4) || !clearOf(x, z, 5) || inFootprint(b, x, z, 2) || nearGun(x, z)) continue;
     fallenPalm(b, x, z, b.rng.range(0, Math.PI));
+  }
+}
+
+// ------------------------------------------------------------------------------------------- scrub and debris
+
+/** Low bush shapes (beach naupaka and scrub): squashed icosahedra, cloned for each use (b.add moves its geometry). */
+const SHRUB_DIMS = [[0.8, 0.8], [1.1, 0.7], [0.6, 1.0], [1.4, 0.6]];
+const SHRUB_SHAPES: BufferGeometry[] = SHRUB_DIMS.map(([r, sy], k) => {
+  // a lumpy, softly shaded mound: the corners pushed in and out a little, the normals those of a smooth dome
+  const g = new IcosahedronGeometry(r, 0);
+  const p = g.getAttribute('position'), n = g.getAttribute('normal');
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const j = 1 + 0.18 * Math.sin(x * 7.1 + z * 5.3 + k * 1.7) * Math.cos(y * 6.2 - k);
+    p.setXYZ(i, x * j, y * sy * j, z * j);
+    const l = Math.hypot(x, y * 1.6, z) || 1;
+    n.setXYZ(i, x / l, (y * 1.6) / l, z / l);
+  }
+  return g;
+});
+const SHRUB_MATS = [0x56672f, 0x4a5a2a, 0x63703a, 0x7f7447, 0x8e8150, 0x4a4433].map((c) => mat(c, { roughness: 0.95 }));
+const RUBBLE_SHAPES: BufferGeometry[] = [0.18, 0.28, 0.42].map((r) => new DodecahedronGeometry(r, 0).scale(1, 0.6, 1));
+const RUBBLE_MATS = [0xb9b2a1, 0x9f988b, 0xc9c0a8, 0x8a8478].map((c) => mat(c, { roughness: 1, flatShading: true }));
+const PLANK = mat(0x7a6a52, { roughness: 1 });
+const COCONUT = mat(0x5a4a30, { roughness: 0.9 });
+
+/** A bush of a few blobs, no collider (it hides a man, it does not stop a bullet). */
+function shrub(b: Builder, x: number, z: number, scale: number, dry: number): void {
+  const n = 1 + Math.floor(b.rng.next() * 3);
+  for (let i = 0; i < n; i++) {
+    const sx = x + b.rng.range(-0.9, 0.9) * scale, sz = z + b.rng.range(-0.9, 0.9) * scale;
+    const k = Math.floor(b.rng.next() * SHRUB_SHAPES.length);
+    const shape = SHRUB_SHAPES[k].clone();
+    if (scale !== 1) shape.scale(scale, scale, scale);
+    const half = SHRUB_DIMS[k][0] * SHRUB_DIMS[k][1] * scale;
+    const m = b.rng.next() < dry ? SHRUB_MATS[3 + Math.floor(b.rng.next() * 3)] : SHRUB_MATS[Math.floor(b.rng.next() * 3)];
+    b.add(shape, m, sx, b.ground(sx, sz) + half * 0.5, sz, b.rng.range(0, 6));
+  }
+}
+
+/** A pandanus (screw pine): a short leaning trunk on prop roots and a crown of long narrow leaves. */
+function pandanus(b: Builder, x: number, z: number): void {
+  const g = b.ground(x, z);
+  const h = b.rng.range(1.6, 3.2), a = b.rng.range(0, Math.PI * 2), lean = b.rng.range(0.1, 0.35);
+  const tx = x + Math.cos(a) * h * lean, tz = z + Math.sin(a) * h * lean;
+  b.add(new CylinderGeometry(0.1, 0.13, h, 5, 1, true), TRUNK, (x + tx) / 2, g + h / 2, (z + tz) / 2, Math.atan2(tx - x, tz - z), Math.atan(lean), 0);
+  for (let i = 0; i < 3; i++) {
+    const ra = a + Math.PI + (i - 1) * 0.9;
+    b.add(new CylinderGeometry(0.03, 0.04, 1.0, 4, 1, true), TRUNK, x + Math.cos(ra) * 0.3, g + 0.4, z + Math.sin(ra) * 0.3, ra, 0.6, 0);
+  }
+  const n = 9 + Math.floor(b.rng.next() * 5);
+  for (let i = 0; i < n; i++) {
+    const fa = (i / n) * Math.PI * 2 + b.rng.range(-0.2, 0.2);
+    b.add(frond(tx, g + h, tz, fa, b.rng.range(1.3, 2.0), b.rng.range(0.4, 1.1), 0.12), b.rng.next() < 0.3 ? FROND_DRY : FROND, 0, 0, 0);
+  }
+}
+
+/**
+ * What lies between the landmarks: thickets of scrub and pandanus where the plantation was thin, coral rubble thrown
+ * out of the shell holes and the dug-outs, splintered timbers and planks, sheets of roofing iron blown off the huts,
+ * coconuts, ammunition boxes. All hand-scattered by rule (noise for the thickets), none of it on the airstrip.
+ */
+function scrubAndDebris(b: Builder): void {
+  const land = (x: number, z: number, m: number): boolean =>
+    onIsland(x, z, m) && z > seawallZ(x) + 5 && !onAirfield(x, z, 4) && coralRoadDist(x, z) > 3.5 && clearOf(x, z, 3) && !inFootprint(b, x, z, 1.5);
+  // thickets: dense where the noise says, open sand between (the lanes stay readable)
+  for (let z = -30; z < 520; z += 6) {
+    for (let x = -840; x < 900; x += 6) {
+      const px = x + b.rng.range(-2.8, 2.8), pz = z + b.rng.range(-2.8, 2.8);
+      const thick = fbm(px / 55, pz / 55, 941, 3);
+      if (b.rng.next() > smoothstep(-0.05, 0.3, thick) * 0.9) continue;
+      if (!land(px, pz, 4) || nearGun(px, pz)) continue;
+      // close behind the wall the shelling left little standing: smaller, drier, sparser
+      const nearWall = pz < seawallZ(px) + 50;
+      if (nearWall && b.rng.next() < 0.55) continue;
+      if (!nearWall && b.rng.next() < 0.12) pandanus(b, px, pz);
+      else shrub(b, px, pz, b.rng.range(0.6, nearWall ? 1.0 : 1.4), nearWall ? 0.7 : 0.3);
+    }
+  }
+  // lone bushes everywhere else
+  for (let i = 0; i < 1500; i++) {
+    const x = b.rng.range(-820, 900), z = b.rng.range(-20, 520);
+    if (land(x, z, 4) && !nearGun(x, z)) shrub(b, x, z, b.rng.range(0.4, 0.9), 0.5);
+  }
+  // coral rubble in heaps (thrown out of the dug-outs and shell holes) and scattered
+  for (let k = 0; k < 420; k++) {
+    const cx = b.rng.range(-820, 900), cz = b.rng.range(-10, 510);
+    if (!land(cx, cz, 3)) continue;
+    const n = 3 + Math.floor(b.rng.next() * 7);
+    for (let i = 0; i < n; i++) {
+      const x = cx + b.rng.range(-2.5, 2.5), z = cz + b.rng.range(-2.5, 2.5);
+      b.add(RUBBLE_SHAPES[Math.floor(b.rng.next() * RUBBLE_SHAPES.length)].clone(), RUBBLE_MATS[Math.floor(b.rng.next() * RUBBLE_MATS.length)],
+        x, b.ground(x, z) + 0.05, z, b.rng.range(0, 6), b.rng.range(-0.4, 0.4), b.rng.range(-0.4, 0.4));
+    }
+  }
+  // splintered timbers, planks and roofing iron, ammunition boxes
+  for (let i = 0; i < 950; i++) {
+    const x = b.rng.range(-820, 900), z = b.rng.range(-10, 510);
+    if (!land(x, z, 3)) continue;
+    const g = b.ground(x, z), a = b.rng.range(0, Math.PI), r = b.rng.next();
+    if (r < 0.35) {
+      const l = b.rng.range(0.8, 2.6);
+      logAlong(b, b.rng.next() < 0.4 ? TRUNK_BURNT : LOG, x - Math.cos(a) * l / 2, z - Math.sin(a) * l / 2, x + Math.cos(a) * l / 2, z + Math.sin(a) * l / 2, g + 0.08, b.rng.range(0.07, 0.14));
+    } else if (r < 0.62) {
+      b.add(new BoxGeometry(b.rng.range(1.2, 2.6), 0.04, 0.22), PLANK, x, g + 0.05, z, a, 0, b.rng.range(-0.15, 0.15));
+    } else if (r < 0.8) {
+      // a sheet of corrugated iron, bent and lying aslant
+      b.add(new BoxGeometry(1.8, 0.03, 0.8, 1, 1, 1), RUST, x, g + 0.18, z, a, b.rng.range(-0.25, 0.25), b.rng.range(-0.3, 0.3));
+    } else if (r < 0.9) {
+      for (let k = 0; k < 4; k++) b.add(new IcosahedronGeometry(0.11, 0), COCONUT, x + b.rng.range(-1, 1), g + 0.08, z + b.rng.range(-1, 1));
+    } else {
+      b.box(x, g - 0.02, z, 0.75, 0.32, 0.42, a, b.rng.next() < 0.5 ? 0x6b5a3e : 0x5e5236, null);
+    }
   }
 }
 
@@ -763,6 +966,8 @@ function inlandNest(b: Builder, x: number, z: number, aim: Vec2, note: string, g
 
 export function buildTarawa(w: World): MapLayout {
   const b = new Builder(w.scene, w.col, 1943_11_20);
+  // bags in courses instead of the builder's plain blocks (the nests in common.ts draw theirs through this too)
+  b.sandbags = (ax, az, bx, bz, threat, height) => bags(b, ax, az, bx, bz, threat, height);
   const guns: EmplacementDef[] = [];
   const posts: NonNullable<MapLayout['posts']> = [];
   tarawaFires.length = 0;
@@ -797,7 +1002,7 @@ export function buildTarawa(w: World): MapLayout {
     const z = seawallZ(x) - BEACH_W - out;
     if (clearOf(x, z, 6)) deadAmtrac(b, x, z, Math.PI + yaw, 0, b.rng.next() < 0.6);
   }
-  for (const [x, yaw] of [[-252, 0.25], [-60, -0.15], [168, 0.35], [-500, -0.2]] as const) {
+  for (const [x, yaw] of [[-252, 0.25], [-60, -0.15], [168, 0.35], [-474, -0.2]] as const) {
     const z = seawallZ(x) - 6.5;
     if (clearOf(x, z, 5)) deadAmtrac(b, x, z, Math.PI + yaw, 0, true);
   }
@@ -817,8 +1022,13 @@ export function buildTarawa(w: World): MapLayout {
   const sites = wallGunSites();
   seaWall(b, sites);
   for (const [i, sx] of sites.entries()) {
+    // laid obliquely across the reef, alternately left and right, unless the wharf, the pier or a wreck masks that
+    // side: then the other way
     const sd = i % 2 ? 1 : -1;
-    wallPillbox(b, sx, { x: sx + sd * 70, z: seawallZ(sx) - 160 }, guns, hmg);
+    const aim = (k: number): Vec2 => ({ x: sx + k * 70, z: seawallZ(sx) - 160 });
+    const fz = seawallZ(sx) - 2.2;
+    const keep = fieldClear(b, sx, fz, aim(sd)) >= fieldClear(b, sx, fz, aim(-sd)) - 0.08;
+    wallPillbox(b, sx, aim(keep ? sd : -sd), guns, hmg);
   }
   // the firing step behind the wall: riflemen every few metres, the first men the garrison puts out
   for (let x = -640; x < 560; x += b.rng.range(9, 15)) {
@@ -917,7 +1127,7 @@ export function buildTarawa(w: World): MapLayout {
   inlandNest(b, -150, 100, { x: -120, z: 20 }, 'Type 92 behind Red 2, on the beachhead', guns, hmg, posts);
 
   // ======================== Shell holes and the palms ========================
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 400; i++) {
     const x = b.rng.range(-780, 880), z = b.rng.range(-10, 500);
     if (!onIsland(x, z, 4) || !clearOf(x, z, 5) || inFootprint(b, x, z, 2)) continue;
     const r = b.rng.range(1.8, 3.4);
@@ -925,8 +1135,9 @@ export function buildTarawa(w: World): MapLayout {
     b.cover.push({ x, y: b.ground(x, z), z, nx: 0, nz: -1, claimedBy: -1 });
   }
   gunSpots.length = 0;
-  for (const g of guns) if (!tarawaNests.some((n) => Math.abs(n.x - g.x) < 1)) gunSpots.push({ x: g.x, z: g.z });
+  for (const g of guns) if (!tarawaNests.some((n) => Math.abs(n.x - g.x) < 1)) gunSpots.push({ x: g.x, z: g.z, bearing: g.bearing });
   palms(b);
+  scrubAndDebris(b);
 
   b.pruneCover();
   b.finish();

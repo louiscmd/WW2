@@ -45,4 +45,13 @@ export const MAP_TIPS: Partial<Record<string, readonly string[]>> = {
     'The bombing before H-Hour fell inland, behind the bluffs: the German positions on the beach were untouched.',
     'By nightfall on D-Day the Americans held a strip of Omaha little more than two kilometres deep.',
   ],
+  tarawa: [
+    'Betio, the main island of Tarawa Atoll, is about 3.5 km long and nowhere more than 3 m above the sea.',
+    'On 20 November 1943 a low tide left too little water over the reef: the boats grounded and the Marines waded in.',
+    'Rear Admiral Shibasaki was killed on the first day, his command post broken up by naval gunfire.',
+    'Of some 4,800 defenders only 17 Japanese and 129 Korean labourers were taken prisoner.',
+    'The 2nd Marine Division lost about 1,000 dead and 2,000 wounded in 76 hours.',
+    'The amtracs (LVTs) were the only craft that could cross the reef; about half were knocked out on D-Day.',
+    'The 8-inch guns on Betio were British Vickers guns, not captured at Singapore as the story went.',
+  ],
 };

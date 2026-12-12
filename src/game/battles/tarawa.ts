@@ -31,7 +31,7 @@ export function tarawaBattle(): ScenarioDef {
   const S = TARAWA.spawns, Z = TARAWA.zones;
   const lane = (id: string, name: string, x: number, spread: number) => ({ id, name, x, z: reefZ(x) - 3, fromZ: reefZ(x) - 210, spread });
   return {
-    id: 'battle-tarawa', title: 'Tarawa', subtitle: 'Red Beaches, Betio, 20 November 1943', date: '20-23 November 1943',
+    id: 'battle-tarawa', title: 'Tarawa', subtitle: 'Red Beaches 1-3, Betio', date: '20-23 November 1943',
     mode: 'infantry', map: 'tarawa',
     attacker: US, playable: [JP, US],
     nations: { [US]: 'US', [JP]: 'JP' },
@@ -48,7 +48,7 @@ export function tarawaBattle(): ScenarioDef {
     // the bombardment and the burning island
     atmosphere: {
       sunAzimuth: 112, sunElevation: 44, sunColor: 0xfff1da, sunIntensity: 2.7, fogColor: 0xb5c0bd, fogDensity: 0.00085,
-      turbidity: 7, rayleigh: 1.5, exposure: 0.44, shadowRange: 95, weather: ['clear'],
+      turbidity: 7, rayleigh: 1.5, exposure: 0.37, shadowRange: 95, weather: ['clear'],
     },
     zones: [
       { id: 'seawall', name: 'Red Beach 2 sea wall', x: Z.seawall.x, z: Z.seawall.z, radius: 38, captureTime: 140 },
@@ -92,14 +92,17 @@ export function tarawaBattle(): ScenarioDef {
       { id: 'us_reef_r1', name: 'Reef edge, Red 1 (3rd Battalion, 2nd Marines)', kind: 'base', faction: US, x: TARAWA.usRed1.x, z: TARAWA.usRed1.z, crate: false },
       { id: 'us_seawall', name: 'Under the sea wall (Red 2)', kind: 'fob', faction: US, zone: 'seawall', x: S.us_seawall.x, z: S.us_seawall.z, crate: true },
       { id: 'us_airfield', name: 'North edge of the airstrip', kind: 'fob', faction: US, zone: 'airfield', x: S.us_airfield.x, z: S.us_airfield.z, crate: false },
-      { id: 'jp_base', name: 'Barracks by the ocean shore (Sasebo 7th SNLF)', kind: 'base', faction: JP, x: TARAWA.japanBase.x, z: TARAWA.japanBase.z, crate: true },
+      // the forward positions first: a Japanese player starts at the sea wall (the default pick), not 450 m back
       { id: 'jp_seawall', name: 'Behind the sea wall (Red 2)', kind: 'position', faction: JP, zone: 'seawall', x: S.jp_seawall.x, z: S.jp_seawall.z, crate: false, classes: [0, 1, 2, 4, 5] },
       { id: 'jp_pocket', name: 'The Pocket (Red 1 and Red 2)', kind: 'position', faction: JP, x: S.jp_pocket.x, z: S.jp_pocket.z, crate: true, classes: [0, 1, 2, 3] },
+      { id: 'jp_base', name: 'Barracks by the ocean shore (Sasebo 7th SNLF)', kind: 'base', faction: JP, x: TARAWA.japanBase.x, z: TARAWA.japanBase.z, crate: true },
       { id: 'jp_airfield', name: 'Revetments by the airstrip', kind: 'position', faction: JP, zone: 'airfield', x: S.jp_airfield.x, z: S.jp_airfield.z, crate: true },
       { id: 'jp_bunker', name: 'Command bunker', kind: 'position', faction: JP, zone: 'bunker', x: S.jp_bunker.x, z: S.jp_bunker.z, crate: true },
       { id: 'jp_east', name: 'Bombproof by the Burns-Philp wharf', kind: 'position', faction: JP, x: S.jp_east.x, z: S.jp_east.z, crate: true },
     ],
     extraTanks: {}, motorPool: [], convoys: [],
+    // the Marines' Shermans were M4A2s (C Company, I MAC Tank Battalion); the defenders' Type 95s were dug in
+    deployTanks: { [US]: ['m4a2'], [JP]: [] },
     briefing: {
       [JP]: 'Rear Admiral Shibasaki has said a million men could not take Betio in a hundred years. The Americans are coming over the reef on a low tide: ' +
         'their boats ground at its edge and the men must wade hundreds of metres to the sea wall. Every machine gun in the wall has its lane across the reef. ' +
@@ -217,7 +220,7 @@ function reefTarget(bb: Battle): { x: number; z: number } {
 function landSherman(bb: Battle, x: number): void {
   const z = reefZ(x) + rand(bb.rng, 6, 14);
   const ox = x + rand(bb.rng, -20, 20);
-  bb.landAITank(US, 'm4a1', x, z, Math.PI + rand(bb.rng, -0.15, 0.15), { x: ox, z: seawallZ(ox) - rand(bb.rng, 8, 16) }, 10);
+  bb.landAITank(US, 'm4a2', x, z, Math.PI + rand(bb.rng, -0.15, 0.15), { x: ox, z: seawallZ(ox) - rand(bb.rng, 8, 16) }, 10);
 }
 
 const AI_TANKS_MAX = 2;
@@ -241,7 +244,7 @@ export function tarawaEvents(): ScriptedEvent[] {
       id: 'burning', at: 1,
       run: (bb) => {
         mortarNext.clear();
-        for (const w of tarawaWrecks) bb.placeTankWreck(US, 'm4a1', w.x, w.z, w.yaw + Math.PI, w.turret);
+        for (const w of tarawaWrecks) bb.placeTankWreck(US, 'm4a2', w.x, w.z, w.yaw + Math.PI, w.turret);
         for (const f of tarawaFires) {
           smoke(bb, f.x, f.z, f.fire ? 1.3 : 0.8);
           if (f.fire) {

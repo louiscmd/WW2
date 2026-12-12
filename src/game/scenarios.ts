@@ -86,6 +86,8 @@ export interface ScenarioDef {
   zones: { id: string; name: string; x: number; z: number; radius: number; captureTime: number }[];
   spawns: SpawnDef[];
   historical: string;
+  /** The battle's own list of tanks on call on the deploy screen, per side (default: the side's nation's tanks). */
+  deployTanks?: Partial<Record<number, string[]>>;
   // ---- Optional (story mode) ----
   /** Mission-specific scripted events (dialogue, barrages). */
   extraEvents?: ScriptedEvent[];

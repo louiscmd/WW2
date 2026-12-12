@@ -282,6 +282,7 @@ export class World {
     const m = 600;
     this.water = new Water(this.scene, t.waterLevel, Math.max(20000, t.horizon * 2.4), t.waterColor, t.shallowColor === undefined ? undefined : {
       color: t.shallowColor, depthAt: (x, z) => this.terrainRenderer!.height(x, z),
+      shore: t.palette?.sand,
       bounds: { minX: t.minX - m, maxX: t.maxX + m, minZ: t.minZ - m, maxZ: t.maxZ + m },
     });
     const clip = { minX: t.minX - t.margin, maxX: t.maxX + t.margin, minZ: t.minZ - t.margin, maxZ: t.maxZ + t.margin };

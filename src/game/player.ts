@@ -39,6 +39,7 @@ const DRIVER_SEAT: Record<string, { side: number; back: number; below: number }>
   // M4A1: the driver sits on the left and looks out through the M6 periscope in his hood (the model's cam_driver)
   m4a1: { side: -0.21, back: 1.32, below: -0.04 },
   m4a1dd: { side: -0.21, back: 1.32, below: -0.04 },
+  m4a2: { side: -0.21, back: 1.32, below: -0.04 },
 };
 
 export type TankCam = 'third' | 'gunner' | 'driver' | 'commander';

@@ -317,7 +317,7 @@ export class Tank implements Combatant {
     this.turretBoxes = [{ zone: 'turret', c: new Vector3(0, th / 2, 0), h: new Vector3(tw / 2, th / 2, tl / 2) }];
     // Head and shoulders of a commander standing in the open hatch (turret frame; the hatch is a little aft).
     this.headBox = [{ zone: 'commanderHead', c: new Vector3(0, th + 0.27, tl * 0.15), h: new Vector3(0.24, 0.29, 0.2) }];
-    const authored = tankScene(spec.id);
+    const authored = tankScene(spec.model ?? spec.id);
     if (authored) this.buildAuthored(authored);
     else {
       this.buildModel();
@@ -330,7 +330,7 @@ export class Tank implements Combatant {
   /** Replaces the procedural model with the authored one once it is loaded. */
   private upgradeModel(): void {
     if (this.authored || !this.alive) return;
-    const scene = tankScene(this.spec.id);
+    const scene = tankScene(this.spec.model ?? this.spec.id);
     if (!scene) return;
     this.model.traverse((o) => {
       if ((o as Mesh).isMesh) (o as Mesh).geometry.dispose();
