@@ -129,7 +129,7 @@ export class Ui {
           <div class="stage-hint muted">Drag to rotate · wheel to zoom · change the look in Customization · <kbd>F10</kbd> fullscreen</div></div>` : '<section class="panel" id="panel"></section>'}
       </div>`, landing ? 'screen clear' : 'screen');
     el.querySelectorAll<HTMLButtonElement>('nav.main button, .news-btn, .shop-banner').forEach((b) => b.addEventListener('click', () => this.mainMenu(b.dataset.s as Section)));
-    this.showcase(landing ? 0.32 : 0);
+    this.showcase(0); // the soldier stands in the middle, between the menu and the coins column
     if (landing) this.stage.attach(el.querySelector<HTMLElement>('#stage')!);
     else this.section(el.querySelector<HTMLElement>('#panel')!, section);
     if (landing) {
