@@ -1017,7 +1017,7 @@ export class Ui {
           : ['Escort the bombers to the railway junction.', 'Three bombers must complete their bomb run.', 'Keep the Polish P.11c fighters off the bombers.']
         : sc.zones.map((z, i) => `${i + 1}. ${faction === sc.attacker ? 'Capture' : 'Hold'} ${z.name}`);
       // the "secret" stamp in the languages of the two armies of this battle
-      const SECRET: Partial<Record<string, string>> = { PL: 'TAJNE', DE: 'GEHEIM', SU: 'СЕКРЕТНО', US: 'SECRET', UK: 'SECRET', CA: 'SECRET', FR: 'SECRET', JP: '軍事機密', IT: 'SEGRETO', FI: 'SALAINEN', NO: 'HEMMELIG' };
+      const SECRET: Partial<Record<string, string>> = { PL: 'TAJNE', DE: 'GEHEIM', SU: 'СЕКРЕТНО', US: 'SECRET', UK: 'SECRET', CA: 'SECRET', FR: 'SECRET', JP: '極秘', IT: 'SEGRETO', FI: 'SALAINEN', NO: 'HEMMELIG' };
       const sn = scenarioNations(sc);
       const stamp = [...new Set([Faction.Poland, Faction.Germany].map((f) => SECRET[nationOf(f, sn)] ?? 'SECRET'))].join(' / ');
       const el = this.mount(`

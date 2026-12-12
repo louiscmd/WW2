@@ -3,7 +3,7 @@ import { Vector3 } from 'three';
 import { Faction, findMunition } from '../src/sim/ballistics';
 import { findWeapon } from '../src/sim/infantry';
 import {
-  clampAim, EMPLACED, emplacedInterval, findEmplaced, GunMechanism, inArc, newHeat, heatShot, coolHeat, BARREL_WARN_C, totalRounds,
+  clampAim, EMPLACED, emplacedInterval, findEmplaced, GunMechanism, inArc, newHeat, heatShot, coolHeat, BARREL_WARN_C, totalRounds, feedUnit,
 } from '../src/sim/emplaced';
 import { EmplacedGun, gunOf } from '../src/entities/emplacedGun';
 import { chooseTarget, flanked } from '../src/ai/gunnerAI';
@@ -39,11 +39,12 @@ describe('emplaced weapon specifications (September 1939)', () => {
     expect(mg34.closedBolt).toBe(false);
   });
 
-  it('fires the 7.92 mm rounds of its side with the muzzle velocity of the same gun elsewhere in the game', () => {
+  it('fires the rifle rounds (7.92 mm, the Japanese 7.7 mm) of its side with the muzzle velocity of the same gun elsewhere in the game', () => {
     for (const e of EMPLACED.filter((x) => !x.antiAircraft)) {
       const m = findMunition(e.munition);
-      // 7.92 x 57 Mauser (8.2 mm bullet), or the Soviet Maxim's 7.62 x 54R (7.92 mm bullet)
-      expect(m.diameterMm).toBeCloseTo(e.munition === '762x54r' ? 7.92 : 8.2, 1);
+      // 7.92 x 57 Mauser (8.2 mm bullet), the Soviet Maxim's 7.62 x 54R (7.92 mm) or the Japanese 7.7 mm (7.9 mm)
+      expect(m.diameterMm).toBeGreaterThan(7.8);
+      expect(m.diameterMm).toBeLessThan(8.3);
       expect(e.shield).toBe(false);
       expect(e.crew).toBeGreaterThanOrEqual(2);
       expect(totalRounds(e)).toBeGreaterThan(1000);
@@ -52,6 +53,16 @@ describe('emplaced weapon specifications (September 1939)', () => {
     expect(findEmplaced('ckm_wz30').munition).toBe(findWeapon('ckm_wz30').munition);
     expect(findEmplaced('mg34_lafette').munition).toBe(findWeapon('mg34').munition);
     expect(() => findEmplaced('nope')).toThrow();
+  });
+
+  it('feeds the Type 92 from 30-round strips of 7.7 mm Arisaka, slower than the German guns', () => {
+    const t92 = findEmplaced('type92_hmg');
+    expect(t92.munition).toBe('77_arisaka');
+    expect(t92.beltRounds).toBe(30);
+    expect(feedUnit(t92)).toBe('strip');
+    expect(feedUnit(findEmplaced('mg34_lafette'))).toBe('belt');
+    expect(feedUnit(findEmplaced('bofors_wz36'))).toBe('clip');
+    expect(t92.rpm).toBeLessThan(findEmplaced('mg34_lafette').rpm / 1.5);
   });
 });
 

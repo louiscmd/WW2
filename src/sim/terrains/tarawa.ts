@@ -215,7 +215,8 @@ export const tarawaTerrain: TerrainDef = {
   wadeDepth: 1.05,
   waterColor: 0x1d5468,
   shallowColor: 0x3c9c97,
-  palette: { sand: [0.63, 0.58, 0.47], sandDark: [0.55, 0.50, 0.40], urban: [0.58, 0.56, 0.51] },
+  // warm cream coral sand: the greyer first palette read as snow under the bright tropical sky
+  palette: { sand: [0.76, 0.68, 0.51], sandDark: [0.65, 0.57, 0.42], urban: [0.60, 0.57, 0.50] },
   height(x, z) {
     let h = betio(x, z);
     for (const m of MOUNDS) h = Math.max(h, mound(m, x, z));

@@ -1,7 +1,7 @@
 // HUD for an emplaced weapon the player serves: belt and rounds, barrel heat or jacket water, belt or
 // barrel change in progress, the sight's range setting, and the sight picture (open sights of the Polish
 // guns, the MGZ 34 optical sight of the German MG 34 on its Lafette).
-import { BARREL_JAM_C, BARREL_WARN_C } from '../sim/emplaced';
+import { BARREL_JAM_C, BARREL_WARN_C, feedUnit } from '../sim/emplaced';
 import { ringLeadAngle } from '../sim/antiair';
 import { keyName, settings } from '../core/settings';
 import type { EmplacedGun } from '../entities/emplacedGun';
@@ -153,7 +153,8 @@ export function drawEmplacedHud(g: CanvasRenderingContext2D, gun: EmplacedGun, W
   text(g, spec.name.toUpperCase(), x, y0, 14, INK, 'left', true);
   text(g, spec.mount, x, y0 + 16, 11, DIM);
   text(g, `${m.ammo}`, x, y0 + 46, 30, m.ammo === 0 ? RED : INK, 'left', true);
-  text(g, `/ ${spec.beltRounds}   ${spec.clips ? (spec.beltRounds <= 5 ? 'clips' : 'magazines') : 'belts'} ${m.belts}`, x + 64, y0 + 52, 12, DIM);
+  const feedKey = feedUnit(spec);
+  text(g, `/ ${spec.beltRounds}   ${feedKey}s ${m.belts}`, x + 64, y0 + 52, 12, DIM);
   bar(g, x, y0 + 66, 264, 7, m.ammo / spec.beltRounds, m.ammo < spec.beltRounds * 0.15 ? RED : '#b9b08f');
   const h = m.heat;
   if (spec.cooling === 'water') {
@@ -175,7 +176,7 @@ export function drawEmplacedHud(g: CanvasRenderingContext2D, gun: EmplacedGun, W
     text(g, `${m.busy === 'belt' && spec.clips ? 'LOADING' : WORK[m.busy]}...`, W / 2, H * 0.62, 16, AMBER, 'center', true);
     bar(g, W / 2 - 90, H * 0.62 + 14, 180, 6, m.busyPhase, AMBER);
   } else if (m.ammo === 0) {
-    const feed = spec.clips ? (spec.beltRounds <= 5 ? 'clip' : 'magazine') : 'belt';
+    const feed = feedKey;
     text(g, m.belts > 0 ? `${feed.toUpperCase()} EMPTY  [${keyName('reload')}] new ${feed}` : 'OUT OF AMMUNITION', W / 2, H * 0.62, 16, RED, 'center', true);
   } else if (m.needsService) {
     const blink = 0.6 + 0.4 * Math.sin(time * 6);
@@ -184,6 +185,5 @@ export function drawEmplacedHud(g: CanvasRenderingContext2D, gun: EmplacedGun, W
     g.globalAlpha = 1;
   }
   const svc = spec.cooling === 'air' ? 'barrel' : 'water';
-  const feedKey = spec.clips ? (spec.beltRounds <= 5 ? 'clip' : 'magazine') : 'belt';
   text(g, `LMB fire · RMB sight · wheel range · ${keyName('reload')} ${feedKey} · ${keyName('camera')} ${svc} · ${keyName('interact')} leave`, W / 2, H - 18, 11, DIM, 'center');
 }

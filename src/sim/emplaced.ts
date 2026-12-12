@@ -104,6 +104,13 @@ export interface EmplacedSpec {
   groundRange?: number;
   /** Fed by clips or magazines rather than belts (the HUD's wording). */
   clips?: boolean;
+  /** The HUD's word for one load when it is neither a belt, a clip nor a magazine (the Type 92's strips). */
+  feedUnit?: string;
+}
+
+/** The HUD's word for one load of the gun: belt, clip, magazine or the spec's own word. */
+export function feedUnit(spec: EmplacedSpec): string {
+  return spec.feedUnit ?? (spec.clips ? (spec.beltRounds <= 5 ? 'clip' : 'magazine') : 'belt');
 }
 
 const PL = Faction.Poland;
@@ -155,6 +162,19 @@ export const EMPLACED: readonly EmplacedSpec[] = [
     boreHeight: 0.42, muzzleForward: 0.75, seatBack: 1.25, gunnerStance: 'prone', feedSide: -1,
     cooling: 'air', waterL: 0, waterCans: 0, spareBarrels: 3, serviceS: 5, closedBolt: false,
     tracerEvery: 5, shot: 'mg', antiAircraft: false, shield: false, aiRange: 900, crew: 2, weightKg: 11.6 + 20.5,
+  },
+  {
+    // Type 92 (1932), the Japanese heavy machine gun of the Army and the Special Naval Landing Forces (the guns in
+    // Betio's sea wall): Hotchkiss-pattern, gas operated, 7.7x58 Arisaka, air-cooled by the deep fins on the barrel,
+    // fed from the left by 30-round metal strips, about 450 rounds a minute (the slow knock that named it the
+    // Woodpecker), on its three-legged tripod with sockets for the carrying poles. The gunner sat behind the spade
+    // grips, the loader knelt on the left with the strips. Model: tools/blender/emplaced_pacific.py.
+    id: 'type92_hmg', name: 'Type 92 heavy machine gun', side: DE, model: 'type92_hmg', mount: 'Type 92 tripod, leaf sight',
+    munition: '77_arisaka', muzzleVelocity: 730, rpm: 450, beltRounds: 30, spareBelts: 36, feedName: '30-round feed strip', beltChangeS: 2.5,
+    traverseDeg: 35, elevMinDeg: -15, elevMaxDeg: 15, slewDegS: 70, dispersionDeg: 0.11, sightFov: 40, sightMaxRange: 2700,
+    boreHeight: 0.55, muzzleForward: 0.865, seatBack: 0.95, gunnerStance: 'crouch', feedSide: -1,
+    cooling: 'air', waterL: 0, waterCans: 0, spareBarrels: 1, serviceS: 12, closedBolt: false,
+    tracerEvery: 5, shot: 'mg', antiAircraft: false, shield: false, aiRange: 850, crew: 2, weightKg: 27.6 + 27.7, clips: true, feedUnit: 'strip',
   },
   {
     id: 'bofors_wz36', name: '40 mm Bofors wz. 36', side: PL, model: 'bofors_wz36', mount: 'carriage on jacks, ring sight',

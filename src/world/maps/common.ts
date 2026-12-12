@@ -78,7 +78,7 @@ export function bearingTo(from: Vec2, to: Vec2): number {
 }
 
 /** Bore height of the mounts, for the parapets (src/sim/emplaced.ts boreHeight). */
-const BORE: Record<string, number> = { ckm_wz30: 0.55, ckm_wz08: 0.6, mg34_lafette: 0.42, mg42_lafette: 0.42, bofors_wz36: 1.55, flak30: 0.95 };
+const BORE: Record<string, number> = { ckm_wz30: 0.55, ckm_wz08: 0.6, mg34_lafette: 0.42, mg42_lafette: 0.42, type92_hmg: 0.55, bofors_wz36: 1.55, flak30: 0.95 };
 
 /**
  * A sandbagged position for an emplaced weapon, built the way the field manuals drew them, and its entry

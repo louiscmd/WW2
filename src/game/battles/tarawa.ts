@@ -122,7 +122,7 @@ export function tarawaBattle(): ScenarioDef {
 
 /** The Type 92's 7.7 mm round when the Japanese weapons exist, a 7.92 mm round standing in until then. */
 function jpRound(): Munition {
-  return MUNITIONS.find((m) => m.id === '77_type92' || m.id === '77_jp' || m.id === '77_arisaka') ?? findMunition('792_ss');
+  return findMunition('77_arisaka');
 }
 
 /** A boat running in (or on the reef with its ramp still up) within `range` m of its landing point, at random. */
@@ -170,6 +170,9 @@ function mgBurst(bb: Battle, bt: LandingCraft): void {
   }
 }
 
+/** Burst charge of the knee mortar's 50 mm Type 89 HE shell (src/sim/ballistics.ts). */
+const KNEE_MORTAR_KG = MUNITIONS.find((m) => m.id === '50_type89_he')?.explosiveKg ?? 0.15;
+
 /** When each knee-mortar pit fires next (b.time), by post. */
 const mortarNext = new Map<object, number>();
 
@@ -197,7 +200,8 @@ function mortarCrews(bb: Battle): void {
     bb.later(rand(bb.rng, 6, 10), () => {
       if (bb.mission.result) return;
       for (const s of bb.soldiers) if (s.alive && s.faction === JP && Math.hypot(s.pos.x - x, s.pos.z - z) < 15) return;
-      bb.explode(new Vector3(x, Math.max(bb.world.terrain.waterLevel, bb.world.col.heightAt(x, z)) + 0.1, z), 0.35, null, {});
+      // the 50 mm Type 89 HE shell (about 150 g of TNT)
+      bb.explode(new Vector3(x, Math.max(bb.world.terrain.waterLevel, bb.world.col.heightAt(x, z)) + 0.1, z), KNEE_MORTAR_KG, null, {});
     });
   }
 }

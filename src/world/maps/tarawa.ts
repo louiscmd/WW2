@@ -13,7 +13,7 @@
 // point. Coordinates: x = east, z = south (the lagoon is at negative z). Layout in src/sim/terrains/tarawa.ts.
 import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, MeshStandardMaterial, Vector3 } from 'three';
 import { Faction } from '../../sim/ballistics';
-import { EMPLACED } from '../../sim/emplaced';
+
 import type { Vec2 } from '../../sim/terrain';
 import {
   BEACH_W, coralRoadDist, MOUNDS, onAirfield, reefZ, RUNWAY, seawallZ, southShoreZ, TARAWA, westShoreX,
@@ -258,13 +258,15 @@ function wallPillbox(b: Builder, x: number, aim: Vec2, guns: EmplacementDef[], h
   // front wall below the slit, the side walls, the log roof and its sand
   const [fx, fz] = at(0, -1.25);
   b.box(fx, base, fz, 3.6, g + 0.28 - base, 0.6, yaw, 0x6a5d4a, 'wood');
+  // the side walls and roof stop a metre short at the back: the open rear is the crew's way in, and the gunner's
+  // place behind the Type 92 stays reachable on the 2 m navigation grid whatever lies along the wall
   for (const sd of [-1, 1]) {
-    const [sx, sz] = at(sd * 1.65, 0.2);
-    b.box(sx, base, sz, 0.6, g + 1.45 - base, 3.5, yaw, 0x6a5d4a, 'wood');
+    const [sx, sz] = at(sd * 1.65, -0.3);
+    b.box(sx, base, sz, 0.6, g + 1.45 - base, 2.5, yaw, 0x6a5d4a, 'wood');
   }
-  const [rx, rz] = at(0, 0.1);
-  b.box(rx, g + 0.95, rz, 3.9, 0.5, 3.4, yaw, 0x5c5040, 'wood');
-  b.add(new CylinderGeometry(1.6, 2.6, 0.9, 4, 1), mat(SAND, { roughness: 1 }), rx, g + 1.88, rz, yaw + Math.PI / 4);
+  const [rx, rz] = at(0, -0.3);
+  b.box(rx, g + 0.95, rz, 3.9, 0.5, 2.6, yaw, 0x5c5040, 'wood');
+  b.add(new CylinderGeometry(1.4, 2.2, 0.9, 4, 1), mat(SAND, { roughness: 1 }), rx, g + 1.88, rz, yaw + Math.PI / 4);
   for (const lx of [-1.2, 0, 1.2]) {
     const [lxw, lzw] = at(lx, -1.5);
     b.add(new CylinderGeometry(0.15, 0.15, 3.6, 6, 1, true), LOG_DARK, lxw, g + 1.05, lzw, yaw + Math.PI / 2, Math.PI / 2, 0);
@@ -766,8 +768,8 @@ export function buildTarawa(w: World): MapLayout {
   tarawaFires.length = 0;
   tarawaWrecks.length = 0;
   tarawaNests.length = 0;
-  // the Rikusentai's Type 92 heavy machine gun (an MG 42 stands in until the Japanese guns exist)
-  const hmg = EMPLACED.some((e) => e.id === 'type92_hmg') ? 'type92_hmg' : 'mg42_lafette';
+  // the Rikusentai's Type 92 heavy machine gun
+  const hmg = 'type92_hmg';
 
   // ======================== The landmarks that fix the ground first ========================
   commandBunker(b);
