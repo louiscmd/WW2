@@ -1,6 +1,6 @@
 // Authored 3D models (glTF from the Blender scripts in tools/blender/). Loaded once at start-up and
 // cloned per use; geometry and materials are shared between clones.
-import { AnimationClip, BoxGeometry, BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, ShaderChunk, SkinnedMesh, Texture, Vector3 } from 'three';
+import { AnimationClip, BoxGeometry, Cache, BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Object3D, Quaternion, ShaderChunk, SkinnedMesh, Texture, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { patchKitMaterial } from './breach';
@@ -489,14 +489,33 @@ function parseBuilding(id: string, scene: Group): BuildingAsset {
   return out;
 }
 
+let sharedFetches = 0;
+/**
+ * Runs `load` with three's file cache on, so loads that name the same file share one fetch and one decode (the
+ * building kit's GLBs reference the same few dozen textures over a thousand times, and GLTFLoader only shares
+ * textures within one file). Off and emptied again once the last such load is done: the cache would otherwise pin
+ * every model file fetched afterwards in memory.
+ */
+export async function withSharedFetches<T>(load: () => Promise<T>): Promise<T> {
+  if (sharedFetches++ === 0) Cache.enabled = true;
+  try {
+    return await load();
+  } finally {
+    if (--sharedFetches === 0) {
+      Cache.enabled = false;
+      Cache.clear();
+    }
+  }
+}
+
 /** Loads the authored buildings listed in public/models/buildings/index.json. */
 export function loadBuildingModels(): Promise<void> {
   if (buildingsLoading) return buildingsLoading;
   const loader = new GLTFLoader();
-  buildingsLoading = loadIndex('buildings').then((ids) => Promise.all(ids.map((id) => loader.loadAsync(`/models/buildings/${id}.glb`).then((g) => {
+  buildingsLoading = withSharedFetches(() => loadIndex('buildings').then((ids) => Promise.all(ids.map((id) => loader.loadAsync(`/models/buildings/${id}.glb`).then((g) => {
     prepare(g.scene);
     buildingAssets.set(id, parseBuilding(id, g.scene));
-  }).catch((e) => console.warn('building model failed', id, e))))).then(() => undefined);
+  }).catch((e) => console.warn('building model failed', id, e)))))).then(() => undefined);
   return buildingsLoading;
 }
 

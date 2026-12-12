@@ -58,6 +58,12 @@ export interface WeaponSpec {
   backblastM?: number;
   /** Single-shot disposable launcher (Panzerfaust): each spare round is a whole new launcher. */
   disposable?: boolean;
+  /**
+   * How a launcher throws its round (default 'rocket': a rocket or a Panzerfaust bomb, whoosh and smoke trail).
+   * 'mortar': a shell thrown from a tube by a propellant charge (the Type 89 knee mortar): a short hollow thunk,
+   * and the shell is not seen in flight.
+   */
+  launch?: 'rocket' | 'mortar';
 }
 
 const PL = Faction.Poland;
@@ -171,7 +177,7 @@ function WEAPONS_PACIFIC(): WeaponSpec[] {
     // Type 89 grenade discharger ("knee mortar"; it was fired with the curved base plate on the ground, never off
     // the thigh): 50 mm Type 89 shell, about 670 m, 4.7 kg, 610 mm. Range marks 50-150 m here (the trigger housing's
     // range scale set the firing pin travel; the game elevates the bore).
-    jp(W('type89', 'Type 89 grenade discharger', DE, 'launcher', 'single', '50_type89_he', 85, 12, 1, 7, 3.0, 1.4, 0.5, 3.0, 0.3, 55, 4.7, 0.61, 0), { short: 'Type 89', sightRanges: [50, 100, 150] }),
+    jp(W('type89', 'Type 89 grenade discharger', DE, 'launcher', 'single', '50_type89_he', 85, 12, 1, 7, 3.0, 1.4, 0.5, 3.0, 0.3, 55, 4.7, 0.61, 0), { short: 'Type 89', sightRanges: [50, 100, 150], launch: 'mortar' }),
     // M1 carbine: .30 Carbine, 15-round magazine, semi-automatic, 2.36 kg, 904 mm. Carried by Marine officers, NCOs,
     // BAR assistants and corpsmen on Tarawa.
     us(W('m1carbine', 'M1 Carbine', US, 'rifle', 'semi', '30_carbine', 600, 300, 15, 75, 2.4, 1.8, 0.5, 2.0, 0.07, 57, 2.36, 0.904, 0), { short: 'M1 Carbine' }),

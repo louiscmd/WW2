@@ -808,14 +808,17 @@ export class Soldier implements Combatant {
     dir.addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r + w.zero).normalize();
     const origin = this.eye().addScaledVector(this.lookDir(), 0.4);
     const launcher = w.spec.category === 'launcher';
-    // a rocket or a Panzerfaust bomb is always seen in flight (its smoke trail and the glint of its body)
-    const tracer = launcher || (w.spec.tracerEvery > 0 && w.ammo % w.spec.tracerEvery === 0);
+    const mortar = launcher && w.spec.launch === 'mortar';
+    // a rocket or a Panzerfaust bomb is always seen in flight (its smoke trail and the glint of its body); a knee
+    // mortar's shell is not (no motor, no trail)
+    const tracer = (launcher && !mortar) || (w.spec.tracerEvery > 0 && w.ammo % w.spec.tracerEvery === 0);
     ctx.fire({ origin, velocity: dir.multiplyScalar(w.spec.muzzleVelocity), munition: w.munition, source: this, tracer, ignore: this.mount ? [this, this.mount] : undefined });
     const muzzle = this.eye().addScaledVector(this.lookDir(), 1.0).add(right.multiplyScalar(0.12));
     ctx.effects.muzzleFlash(muzzle, this.lookDir(), w.spec.category === 'pistol' ? 0.6 : launcher ? 1.6 : 1, this.isPlayer);
     if (launcher) {
       this.lastBlastWeapon = w.spec.name;
-      audio.rocketLaunch(this.eye(), w.spec.disposable === true);
+      if (mortar) audio.mortarLaunch(this.eye());
+      else audio.rocketLaunch(this.eye(), w.spec.disposable === true);
       this.backblast(ctx);
     } else audio.shot(SHOT_KIND[w.spec.category] ?? 'rifle', this.eye(), { own: this.isPlayer });
     if (this.isPlayer && w.spec.mode === 'bolt' && w.ammo > 0) audio.boltCycle();
