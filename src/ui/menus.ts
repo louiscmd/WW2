@@ -174,6 +174,7 @@ export class Ui {
       if ((e.target as HTMLElement).closest('[data-a="collect"]')) {
         audio.click();
         profile.rewards = (profile.rewards ?? []).filter((x) => x.id !== r.id);
+        profile.collectedRewards = [...(profile.collectedRewards ?? []), r.id].slice(-50);
         saveProfile();
         el.remove();
         this.posterEl = null;

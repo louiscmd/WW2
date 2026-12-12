@@ -19,6 +19,13 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-coin-sync',
+    date: '2026-12-12',
+    title: 'Coins never get lost when you sign in',
+    text: 'Coins and rewards you receive on your account are now always kept, even if this device had a newer save. Coins earned on another device are added too.',
+    art: { word: 'COINS', tone: 'paper' },
+  },
+  {
     id: '2026-12-12-warbound', date: '2026-12-12', title: 'The game is now Warbound',
     text: 'World War II: Poland 1939 has a new name: Warbound. The game has grown from September 1939 to Omaha Beach, so the name grows with it. Battles also load on a new screen: a picture of the map you are about to fight on, in black and white, that a line of light sweeps into colour as the battle loads.',
     art: { word: 'WARBOUND', tone: 'red' },

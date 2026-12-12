@@ -115,6 +115,8 @@ export interface Profile {
    * shown once as a pop-up in the main menu, then removed.
    */
   rewards?: Reward[];
+  /** Ids of rewards already collected, so a cloud copy never shows them again. */
+  collectedRewards?: string[];
 }
 
 export interface Reward {

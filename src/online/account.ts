@@ -103,6 +103,23 @@ async function pushStats(): Promise<void> {
   await client.from('profiles').update(base).eq('id', account.user.id);
 }
 
+/**
+ * When the local profile is newer it wins, but coins and rewards granted in the cloud (by the
+ * game's admin, or earned on another device) must survive: lifetimeCoins only ever grows, so any
+ * extra in the cloud copy is added on top, and cloud rewards not yet collected are kept.
+ */
+export function mergeCloudGrants(c: Partial<typeof profile>): void {
+  const extra = (c.lifetimeCoins ?? 0) - (profile.lifetimeCoins ?? 0);
+  if (extra > 0) {
+    profile.coins = (profile.coins ?? 0) + extra;
+    profile.lifetimeCoins = (profile.lifetimeCoins ?? 0) + extra;
+  }
+  const have = new Set([...(profile.rewards ?? []).map((r) => r.id), ...(profile.collectedRewards ?? [])]);
+  const fresh = (c.rewards ?? []).filter((r) => r && !have.has(r.id));
+  if (fresh.length) profile.rewards = [...(profile.rewards ?? []), ...fresh];
+  if (extra > 0 || fresh.length) saveProfile();
+}
+
 /** Two-way sync after login: the newer of local and cloud wins for each kind of save. */
 export async function syncNow(): Promise<void> {
   if (!client || !account.user) return;
@@ -125,6 +142,7 @@ export async function syncNow(): Promise<void> {
         applyingCloud = false;
         stamps[kind] = cloudT;
       } else if (!c || localT > cloudT) {
+        if (c && kind === 'profile') mergeCloudGrants(c.data as Partial<typeof profile>);
         dirty.add(kind);
       }
     }
