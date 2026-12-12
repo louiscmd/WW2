@@ -112,7 +112,7 @@ export class Ui {
     const el = this.mount(`
       <div class="menu-wrap ${landing ? 'landing' : ''}">
         <div class="menu-side">
-          <div class="brand"><h1>WORLD WAR II<span>POLAND 1939</span></h1><p>Wrzesień 1939 · Infantry · Air · Armour</p></div>
+          <div class="brand"><h1>WARBOUND</h1><div class="brand-tag">World War II</div><p>Infantry · Air · Armour</p></div>
           <nav class="main">${items.map(([k, l]) => `<button data-s="${k}" class="${k === section ? 'active' : ''}">${l}</button>`).join('')}</nav>
           <div class="menu-foot">${landing ? '' : `<button class="news-btn ${section === 'news' ? 'active' : ''}" data-s="news">What's new</button>`}
             <div class="build-stamp">${esc(buildStamp())}</div></div>

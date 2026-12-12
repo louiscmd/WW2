@@ -28,7 +28,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0e0f0c; col
 .menu-wrap { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 32px; padding: 48px 56px; min-height: 100%; }
 .brand { margin-bottom: 36px; }
 .brand h1 { font-family: var(--stencil); font-weight: 400; letter-spacing: 0.08em; font-size: 44px; line-height: 0.95; margin: 0; color: var(--ink); text-shadow: 0 2px 0 rgba(0,0,0,0.6); }
-.brand h1 span { display: block; color: var(--red); font-size: 56px; }
+.brand h1 { font-size: 58px; letter-spacing: 0.1em; }
+.brand-tag { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-family: var(--stencil); letter-spacing: 0.42em; font-size: 13px; color: var(--red); text-transform: uppercase; }
+.brand-tag::before { content: ''; width: 30px; height: 2px; background: var(--red); }
 .brand p { margin: 10px 0 0; color: var(--ink-dim); letter-spacing: 0.25em; font-size: 12px; text-transform: uppercase; }
 nav.main { display: flex; flex-direction: column; gap: 4px; }
 nav.main button {
@@ -118,8 +120,7 @@ kbd { border: 1px solid var(--line); padding: 0 5px; font-family: var(--type); f
 @media (max-width: 860px) {
   .menu-wrap, .briefing, .loadout { grid-template-columns: 1fr; padding: 24px 16px; }
   .deploy { padding: 24px 16px; }
-  .brand h1 { font-size: 34px; }
-  .brand h1 span { font-size: 42px; }
+  .brand h1 { font-size: 42px; }
   .keys { grid-template-columns: 1fr; }
 }
 
