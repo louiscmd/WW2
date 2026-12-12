@@ -208,12 +208,13 @@ export class Ui {
     return n.art ? `<div class="poster-art tone-${n.art.tone}"><span>${esc(n.art.word)}</span></div>` : '';
   }
 
-  private newsAction(n: NewsItem): void {
+  /** `from`: the menu section the news card was opened from (none: the landing page). */
+  private newsAction(n: NewsItem, from?: Section): void {
     const a = n.action;
     if (!a) return;
     if ('play' in a) {
       const sc = allScenarios().find((x) => x.id === a.play);
-      if (sc) this.briefing(sc);
+      if (sc) this.briefing(sc, from);
     } else this.mainMenu(a.open);
   }
 
@@ -264,7 +265,7 @@ export class Ui {
         ${n.action ? `<button class="btn secondary" data-n="${i}">${'play' in n.action ? 'Play' : 'Open'}</button>` : ''}</div></article>`).join('')}</div>`;
     panel.querySelectorAll<HTMLButtonElement>('[data-n]').forEach((b) => b.addEventListener('click', () => {
       audio.click();
-      this.newsAction(NEWS[Number(b.dataset.n)]);
+      this.newsAction(NEWS[Number(b.dataset.n)], 'news');
     }));
   }
 
@@ -439,13 +440,14 @@ export class Ui {
       saveCountryTab(this.infantryTab);
       this.infantryPanel(panel);
     }));
-    this.bindMissionCards(panel);
+    this.bindMissionCards(panel, 'infantry');
   }
 
-  private bindMissionCards(panel: HTMLElement): void {
+  /** `from`: the section the cards are in, where the briefing's Back button returns. */
+  private bindMissionCards(panel: HTMLElement, from: Section): void {
     panel.querySelectorAll<HTMLButtonElement>('[data-m]').forEach((b) => b.addEventListener('click', () => {
       const sc = allScenarios().find((s) => s.id === b.dataset.m)!;
-      this.briefing(sc);
+      this.briefing(sc, from);
     }));
   }
 
@@ -453,8 +455,8 @@ export class Ui {
     if (s === 'story') {
       this.storyPanel(panel);
     } else if (s === 'play') {
-      panel.innerHTML = `<h2>Campaign: September 1939</h2><p class="muted">Choose an operation. Each one can be played from the Polish or the German side against AI.</p>${this.missionCards(allScenarios().filter((x) => !x.test))}`;
-      this.bindMissionCards(panel);
+      panel.innerHTML = `<h2>All battles</h2><p class="muted">Choose a battle. Each one can be played from either side against AI.</p>${this.missionCards(allScenarios().filter((x) => !x.test))}`;
+      this.bindMissionCards(panel, 'play');
     } else if (s === 'infantry') {
       this.infantryPanel(panel);
     } else if (s === 'tanks' || s === 'aircraft') {
@@ -464,14 +466,14 @@ export class Ui {
         aircraft: 'Flight with a six-degree-of-freedom model calibrated from each aircraft’s real performance, cockpit and external cameras.',
       }[mode];
       panel.innerHTML = `<h2>${s.toUpperCase()}</h2><p class="muted">${text}</p>${this.missionCards(allScenarios().filter((x) => x.mode === mode))}`;
-      this.bindMissionCards(panel);
+      this.bindMissionCards(panel, s);
     } else if (s === 'missions') {
       panel.innerHTML = `<h2>Missions</h2>${SCENARIOS.map((sc) => `
         <h3>${esc(sc.title)} — ${esc(sc.subtitle)}</h3>
         <p><span class="tag">${esc(sc.date)}</span><span class="tag">${sc.mode}</span><span class="tag">Attacker: ${esc(sideName(sc.attacker, scenarioNations(sc)))}</span></p>
         <p class="muted">${esc(sc.historical)}</p>
         <button class="btn secondary" data-m="${sc.id}">Briefing</button>`).join('')}`;
-      this.bindMissionCards(panel);
+      this.bindMissionCards(panel, 'missions');
     } else if (s === 'multiplayer') {
       this.multiplayerPanel(panel);
     } else if (s === 'vehicles') {
@@ -610,6 +612,21 @@ export class Ui {
   }
 
   /** Opens the Multiplayer page with a message (e.g. after the host left a battle). */
+  /** Re-renders the main menu only if its landing page is showing (other sections keep what the player was doing). */
+  refreshLanding(): void {
+    if (this.root.querySelector('.menu-wrap.landing')) this.mainMenu();
+  }
+
+  /** A dismissible message over the current menu screen. */
+  notice(msg: string): void {
+    const el = document.createElement('div');
+    el.className = 'menu-notice';
+    el.setAttribute('role', 'alert');
+    el.innerHTML = `<span>${esc(msg)}</span><button class="btn secondary" aria-label="Dismiss">OK</button>`;
+    el.querySelector('button')!.addEventListener('click', () => el.remove());
+    (this.screen ?? this.root).appendChild(el);
+  }
+
   multiplayerNotice(msg: string): void {
     this.mpError = msg;
     this.mainMenu('multiplayer');
@@ -933,7 +950,7 @@ export class Ui {
     }));
     panel.querySelectorAll<HTMLButtonElement>('[data-bt]').forEach((b) => b.addEventListener('click', () => {
       const sc = allScenarios().find((x) => x.id === b.dataset.bt);
-      if (sc) this.briefing(sc);
+      if (sc) this.briefing(sc, 'story');
     }));
     panel.querySelectorAll<HTMLButtonElement>('[data-bm]').forEach((b) => b.addEventListener('click', () => this.storyBriefing(findMission(b.dataset.bm!)!)));
   }
@@ -1018,7 +1035,8 @@ export class Ui {
   }
 
   // ------------------------------------------------------------------------------------------
-  briefing(sc: ScenarioDef): void {
+  /** `from`: the menu section Back returns to (none: the landing page). */
+  briefing(sc: ScenarioDef, from?: Section): void {
     let faction = sc.playable[0];
     const render = (): void => {
       const objectives = sc.mode === 'aircraft'
@@ -1055,7 +1073,7 @@ export class Ui {
         audio.init();
         this.act.startMission(sc, faction);
       });
-      el.querySelector('#back')!.addEventListener('click', () => this.mainMenu('play'));
+      el.querySelector('#back')!.addEventListener('click', () => this.mainMenu(from));
       this.drawMap(el.querySelector<HTMLCanvasElement>('#map')!, sc, faction);
     };
     render();
