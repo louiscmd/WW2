@@ -94,7 +94,7 @@ export class WeaponState {
   }
 
   get reloadProgress(): number {
-    return this.reloading ? 1 - this.reloadTimer / this.spec.reloadS : 1;
+    return this.reloading && this.reloadTotal > 0 ? 1 - this.reloadTimer / this.reloadTotal : 1;
   }
 
   canFire(): boolean {

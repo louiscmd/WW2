@@ -173,6 +173,15 @@ export function aimAngles(eye: Vector3, aimPoint: Vector3, body: Vector3, half: 
 /** Scratch list for perceive (one man thinks at a time). */
 const _cands: { c: Combatant; score: number }[] = [];
 
+/**
+ * Whether an AI soldier should press the trigger now. A bolt, semi or single-shot weapon only fires on a fresh
+ * press, so the finger stays off it while the bolt cycles or the gun is reloaded: the press after that is a new
+ * one. An empty gun not yet reloading is pressed (that press starts the reload). Automatic weapons are held.
+ */
+export function readyToPress(w: WeaponState): boolean {
+  return w.spec.mode === 'auto' || w.canFire() || (w.ammo <= 0 && !w.reloading);
+}
+
 export class SoldierAI {
   readonly s: Soldier;
   order: AIOrder | null = null;
@@ -495,7 +504,7 @@ export class SoldierAI {
       if (w.spec.mode === 'auto') {
         if (this.burst <= 0) this.burst = 5 + Math.floor(aiRand() * 6);
         fire = true;
-      } else fire = aiRand() < 0.5;
+      } else fire = readyToPress(w) && aiRand() < 0.5;
     }
     s.aiming = !moving && dist > 40;
     if (s.trigger(fire, ctx, 1.2)) {
@@ -846,6 +855,8 @@ export class SoldierAI {
       const lf = this.leader.forwardFlat();
       const slot = (s.id % 6) - 2.5;
       moveTo = { x: this.leader.pos.x - lf.x * 4 + lf.z * slot * 2.5, z: this.leader.pos.z - lf.z * 4 - lf.x * slot * 2.5 };
+      // a slot beside the leader that falls in a wall or a minefield is moved to the nearest place a man can stand
+      moveTo = ctx.world.nav?.nearestFree(moveTo.x, moveTo.z, 4) ?? moveTo;
     } else if (order && this.holdPosition && order.mode === 'attack') {
       // Covering team: stay put (in cover if there is any close by).
       if (!this.cover) {
@@ -1003,7 +1014,7 @@ export class SoldierAI {
       // the sight is only set for a target he may fire at (a range far beyond the weapon's reach has no sight mark)
       if (launcher && dist <= reach) w.setSightRange(dist * (0.9 + aiRand() * 0.2));
       const launcherOk = !launcher || (dist <= reach && (this.target.kind !== 'soldier' || (dist > 15 && dist < reach * 0.7)));
-      if (this.reaction <= 0 && err < 3 * DEG && canHurt && clear && launcherOk && this.shotWait <= 0 && s.busy <= 0) {
+      if (this.reaction <= 0 && err < 3 * DEG && canHurt && clear && launcherOk && this.shotWait <= 0 && s.busy <= 0 && readyToPress(w)) {
         if (w.spec.mode === 'auto') {
           if (this.burst <= 0) {
             this.burst = 4 + Math.floor(aiRand() * 8);
