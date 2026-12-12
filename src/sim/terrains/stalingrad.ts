@@ -67,7 +67,9 @@ export const STALINGRAD = {
     de_fob: { x: 0, z: -86 },
     de_fob2: { x: 104, z: -58 },
     su_square: { x: 20, z: 54 },
-    su_pavlov: { x: 116, z: 2 },
+    // well back from the house (the zone is 26 m round its centre; men scatter 6 m round a spawn), across the yard
+    // south of the communication trench
+    su_pavlov: { x: 148, z: 2 },
     su_mill: { x: 196, z: 98 },
   },
   zones: {

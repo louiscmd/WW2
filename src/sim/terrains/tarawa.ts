@@ -91,7 +91,8 @@ export const TARAWA = {
   spawns: {
     us_seawall: { x: -112, z: seawallZ(-112) - 5 },
     us_airfield: { x: -170, z: RUNWAY.z - 52 },
-    jp_seawall: { x: -36, z: seawallZ(-36) + 48 },
+    // inland of the sea-wall zone (38 m round its centre) by more than the 6 m men scatter round a spawn
+    jp_seawall: { x: -36, z: seawallZ(-36) + 64 },
     jp_pocket: { x: -330, z: seawallZ(-330) + 40 },
     jp_airfield: { x: -120, z: RUNWAY.z + 52 },
     jp_bunker: { x: 270, z: 176 },

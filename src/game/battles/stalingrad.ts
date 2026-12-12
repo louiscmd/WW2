@@ -42,7 +42,7 @@ export function stalingradBattle(): ScenarioDef {
     spawns: [
       { id: 'su_base', name: 'Volga bank (13th Guards Rifle Division)', kind: 'base', faction: SU, x: S.sovietBase.x, z: S.sovietBase.z, crate: true },
       { id: 'su_square', name: 'Forward trench on the square', kind: 'position', faction: SU, zone: 'square', x: sp.su_square.x, z: sp.su_square.z, crate: false, classes: [0, 1, 2, 4, 6] },
-      { id: 'su_pavlov', name: "Pavlov's House, the yard", kind: 'position', faction: SU, zone: 'pavlov', x: sp.su_pavlov.x, z: sp.su_pavlov.z, crate: true },
+      { id: 'su_pavlov', name: "Behind Pavlov's House", kind: 'position', faction: SU, zone: 'pavlov', x: sp.su_pavlov.x, z: sp.su_pavlov.z, crate: true },
       { id: 'su_mill', name: 'Behind the mill', kind: 'position', faction: SU, zone: 'mill', x: sp.su_mill.x, z: sp.su_mill.z, crate: true },
       { id: 'de_base', name: 'Ruins west of the square (71st Infantry Division)', kind: 'base', faction: DE, x: S.germanBase.x, z: S.germanBase.z, crate: true },
       { id: 'de_fob', name: 'North corner of the square (captured)', kind: 'fob', faction: DE, zone: 'square', x: sp.de_fob.x, z: sp.de_fob.z, crate: true },

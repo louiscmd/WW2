@@ -5,7 +5,52 @@
 // building, cover points inside solid objects, and they report the distances that decide how a map plays
 // (from each main base to the first objective, along the route a soldier would walk).
 import type { Battle } from './battle';
+import type { ScenarioDef } from './scenarios';
+import { opponent } from '../sim/ballistics';
 import { walkFloor } from '../sim/terrain';
+
+/** How far soldiers scatter round a spawn point (m, each way: Battle.spawnPoint). */
+export const SPAWN_SCATTER = 6;
+
+/**
+ * Defenders' forward spawns ('position' spawns tied to an objective) that lie so close to their objective that men
+ * scattered round them land in or at the edge of the zone: they would reinforce straight into it and keep it
+ * contested. Such a spawn should sit back from the zone by more than the scatter (plus `margin`).
+ */
+export function crowdedDefenderSpawns(sc: ScenarioDef, margin = 2): { spawn: string; zone: string; d: number; min: number }[] {
+  const out: { spawn: string; zone: string; d: number; min: number }[] = [];
+  const defender = opponent(sc.attacker);
+  for (const s of sc.spawns) {
+    if (s.kind !== 'position' || s.faction !== defender || !s.zone) continue;
+    const zn = sc.zones.find((z) => z.id === s.zone);
+    if (!zn) continue;
+    const d = Math.hypot(s.x - zn.x, s.z - zn.z), min = zn.radius + SPAWN_SCATTER + margin;
+    if (d < min) out.push({ spawn: s.id, zone: zn.id, d, min });
+  }
+  return out;
+}
+
+/**
+ * For each objective after the first: the attackers' nearest spawn once the objective before it has fallen (the
+ * spawns tied to that objective, else their bases), and its straight-line distance. A long last leg (a forward
+ * spawn on the wrong side of the objective it opens with) makes the battle run out of time.
+ */
+export function objectiveLegs(sc: ScenarioDef): { zone: string; spawn: string; d: number }[] {
+  const out: { zone: string; spawn: string; d: number }[] = [];
+  for (let i = 1; i < sc.zones.length; i++) {
+    const zn = sc.zones[i];
+    const taken = new Set(sc.zones.slice(0, i).map((z) => z.id));
+    const open = sc.spawns.filter((s) => s.faction === sc.attacker && s.kind !== 'boat' && s.kind !== 'airfield'
+      && (s.kind === 'base' || (s.zone !== undefined && taken.has(s.zone))));
+    let best: { zone: string; spawn: string; d: number } | null = null;
+    for (const s of open) {
+      const d = Math.hypot(s.x - zn.x, s.z - zn.z);
+      if (!best || d < best.d) best = { zone: zn.id, spawn: s.id, d };
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
 
 export interface CheckResult {
   battle: string;
@@ -56,6 +101,10 @@ export function checkBattle(b: Battle): CheckResult {
   for (const zn of sc.zones) {
     if (wet(zn.x, zn.z)) issues.push(`objective ${zn.id} centre is in the water`);
   }
+  for (const c of crowdedDefenderSpawns(sc)) {
+    issues.push(`defenders' spawn ${c.spawn} is ${c.d.toFixed(0)} m from the centre of ${c.zone} (under ${c.min.toFixed(0)} m: men scatter into the zone)`);
+  }
+  for (const l of objectiveLegs(sc)) out.stats[`${l.zone} from nearest open spawn ${l.spawn} (m)`] = Math.round(l.d);
   // Walking routes: every spawn to every objective (attackers must reach them, defenders must man them)
   let routes = 0;
   if (w.nav && sc.mode === 'infantry') {
@@ -114,6 +163,15 @@ export function checkBattle(b: Battle): CheckResult {
     if (field < (g.spec.antiAircraft ? 0.75 : 0.45)) issues.push(`gun ${name}: field of fire only ${Math.round(field * 100)} % clear`);
   }
   if (b.emplaced.length) out.stats.guns = b.emplaced.length;
+  // two guns on one spot: overlapping nests, crews and rifle pits (a nest placed blind to the guns already there)
+  for (let i = 0; i < b.emplaced.length; i++) {
+    for (let j = i + 1; j < b.emplaced.length; j++) {
+      const p = b.emplaced[i].pos, q = b.emplaced[j].pos;
+      if (Math.hypot(p.x - q.x, p.z - q.z) < 6) {
+        issues.push(`guns ${b.emplaced[i].spec.id} at ${p.x.toFixed(0)}, ${p.z.toFixed(0)} and ${b.emplaced[j].spec.id} at ${q.x.toFixed(0)}, ${q.z.toFixed(0)} are under 6 m apart`);
+      }
+    }
+  }
 
   Object.assign(out.stats, {
     spawns: b.spawns.length, objectives: sc.zones.length, routes, cover: w.cover.length, coverInside: badCover,

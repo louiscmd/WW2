@@ -665,14 +665,20 @@ function fieldClear(b: Builder, x: number, z: number, aim: Vec2): number {
   return clear / n;
 }
 
+/** Least distance between two gun nests of the bluffs (m): closer, their Tobruks, crews and rifle pits overlap. */
+export const NEST_SPACING = 10;
+
 /**
  * The machine guns of WN 70-73 sweeping the beach (MG 42s on the Lafette 42): along the lower slopes and the military
  * crest of the bluffs, in Tobruks, trench bays and sandbagged nests, and in the villas' ruins on the promenade, each
  * laid to fire obliquely across the flat and the shingle (grazing fire, interlocking with its neighbours). Returns the
- * emplacements; `posts` gets the riflemen's pits beside them.
+ * emplacements; `posts` gets the riflemen's pits beside them. `taken`: guns and Tobruks already built (WN 70-73's own
+ * MG 34s, the turret Tobruks): no nest goes within NEST_SPACING of one of them or of another nest of the line.
  */
-function mgLine(b: Builder, posts: NonNullable<MapLayout['posts']>): EmplacementDef[] {
+function mgLine(b: Builder, posts: NonNullable<MapLayout['posts']>, taken: readonly Vec2[]): EmplacementDef[] {
   const out: EmplacementDef[] = [];
+  const crowded = (x: number, z: number): boolean =>
+    [...taken, ...out].some((g) => Math.hypot(g.x - x, g.z - z) < NEST_SPACING);
   let k = 0;
   for (let x = -560; x <= 300; x += b.rng.range(28, 42)) {
     // alternate: low on the slope (grazing over the shingle), high on the crest (plunging onto the flat)
@@ -688,7 +694,7 @@ function mgLine(b: Builder, posts: NonNullable<MapLayout['posts']>): Emplacement
       if (fieldClear(b, up.x, up.z, aim) < 0.65) continue;
       p = up;
     }
-    if (!freeSpot(b, p.x, p.z, 4, 3)) continue;
+    if (!freeSpot(b, p.x, p.z, 4, 3) || crowded(p.x, p.z)) continue;
     if (b.rng.next() < 0.5) {
       tobruk(b, p.x, p.z);
       out.push(gunNest(b, 'mg42_lafette', p.x, p.z, aim, `MG 42 in a Tobruk on the ${low ? 'lower slope' : 'crest'}, grazing fire across the beach`, 'none'));
@@ -706,7 +712,7 @@ function mgLine(b: Builder, posts: NonNullable<MapLayout['posts']>): Emplacement
   // in the ruins of the villas on the promenade at Vierville and Hamel-au-Prêtre, firing along the sea wall
   for (const x of [-505, -420, -215, -125, -35, 90]) {
     const z = promenadeZ(x) + 9;
-    if (!freeSpot(b, x, z, 4, 3)) continue;
+    if (!freeSpot(b, x, z, 4, 3) || crowded(x, z)) continue;
     // obliquely across the shingle and out over the flat (along the wall itself the next villa is in the way)
     const aim = { x: x + (x < -300 ? 110 : -110), z: shingleZ(x) - 90 };
     if (fieldClear(b, x, z, aim) < 0.55) continue;
@@ -831,9 +837,12 @@ export function buildOmaha(w: World): MapLayout {
     guns.push(gunNest(b, 'mg34_lafette', s.x, s.z, aim, note, 'none'));
   }
   // Tobruks with tank turrets
-  tobruk(b, -250, bluffTopZ(-250) + 3, true, { x: -260, z: -300 });
-  tobruk(b, -140, bluffTopZ(-140) + 3, true, { x: -160, z: -300 });
-  tobruk(b, -425, bluffTopZ(-425) + 4, true, { x: -330, z: -260 });
+  const turrets: [Vec2, Vec2][] = [
+    [{ x: -250, z: bluffTopZ(-250) + 3 }, { x: -260, z: -300 }],
+    [{ x: -140, z: bluffTopZ(-140) + 3 }, { x: -160, z: -300 }],
+    [{ x: -425, z: bluffTopZ(-425) + 4 }, { x: -330, z: -260 }],
+  ];
+  for (const [p, aim] of turrets) tobruk(b, p.x, p.z, true, aim);
   // trenches along the crests, rifle pits, mortar pits behind
   crestTrench(b, -515, -430, 7, posts);
   crestTrench(b, -262, -180, 7, posts);
@@ -841,7 +850,7 @@ export function buildOmaha(w: World): MapLayout {
   crestTrench(b, 60, 200, 7, posts);
   crestTrench(b, 600, 690, 7, posts);
   // the MG 42s all along the bluffs and the villas
-  guns.push(...mgLine(b, posts));
+  guns.push(...mgLine(b, posts, [...guns, ...turrets.map(([p]) => p)]));
   // the garrisons of the objectives: riflemen in the ruins on the promenade behind the wall, in the trenches and
   // casemate entrances of WN 72 at the draw, and round WN 70 (they hold there: the Americans must clear them out)
   garrison(b, O.zones.seawall, 34, 10, posts);

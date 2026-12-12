@@ -71,7 +71,8 @@ export const ALAMEIN = {
   /** Spawn points and zone centres (src/game/battles/alamein.ts): flat pads, kept clear by the map. */
   spawns: {
     uk_outposts: { x: 192, z: 100 },
-    uk_strongpoint: { x: -6, z: 120 },
+    // west of the strongpoint, beside the Bottle lane short of the ridge belt: some 220 m from the ridge
+    uk_strongpoint: { x: -172, z: 44 },
     ax_outposts: { x: 190, z: -40 },
     ax_strongpoint: { x: -132, z: -24 },
     ax_ridge: { x: -452, z: 86 },

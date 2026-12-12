@@ -675,8 +675,9 @@ export function buildStalingrad(w: World): MapLayout {
   // the Maxim at the north-west corner, behind sandbags, along the square and the street
   // (the house's own guns fired from the windows; the emplaced Maxim of its group is in the forward trench, below)
   // mines and wire in front of the house: the wire in short lengths along the street edge (gaps where the
-  // defenders' paths ran), mine warning stakes
-  for (let z = -46; z < 10; z += 9) b.barbedWire(64, z, 64, z + 5.5);
+  // defenders' paths ran), mine warning stakes. The 5.5 m gaps sit on the 2 m navigation grid (cell centres on odd z):
+  // after the wire is widened by a man's radius two cells stay open in each, so the AI can still get through.
+  for (let z = -45; z < 10; z += 10) b.barbedWire(64, z, 64, z + 4.5);
   for (let i = 0; i < 10; i++) {
     const x = b.rng.range(60, 70), z = b.rng.range(-44, 8), g = b.ground(x, z);
     b.add(new BoxGeometry(0.05, 0.6, 0.05), mat(PALETTE.woodDark), x, g + 0.3, z);
