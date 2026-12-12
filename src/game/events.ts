@@ -151,6 +151,8 @@ function lineOfFire(b: Battle, firing: Faction | null, target: XZ, from: Vector3
 export interface FireOptions {
   /** The side firing; its troops are never targeted. Guessed from who holds the area when omitted. */
   firing?: Faction;
+  /** The player gets no wide berth (Omaha: the beach is registered, nobody is spared): shells may land a few metres off. */
+  dangerClose?: boolean;
 }
 
 /**
@@ -164,7 +166,8 @@ export function barrage(b: Battle, center: { x: number; z: number }, radius: num
   const firing = opts.firing ?? guessFiringSide(b, center, radius);
   const friendlies = firing !== null ? positionsOf(b, firing) : [];
   const pp = b.playerPosition();
-  const avoid = pp ? [{ x: pp.x, z: pp.z, r: 60 }] : [];
+  const pr = opts.dangerClose ? 6 : 60;
+  const avoid = pp ? [{ x: pp.x, z: pp.z, r: pr }] : [];
   const enemies = firing !== null ? contactsOf(b, opponent(firing)) : [];
   const safe = Math.max(35, radius * 0.6);
   let target = pickTarget(rng, enemies, friendlies, {
@@ -176,7 +179,7 @@ export function barrage(b: Battle, center: { x: number; z: number }, radius: num
     target = { x: center.x + Math.cos(a) * r, z: center.z + Math.sin(a) * r };
   }
   const dir = lineOfFire(b, firing, target, from);
-  const keepOut = [...friendlies.map((p) => ({ x: p.x, z: p.z, r: Math.min(safe, 30) })), ...(pp ? [{ x: pp.x, z: pp.z, r: 45 }] : [])];
+  const keepOut = [...friendlies.map((p) => ({ x: p.x, z: p.z, r: Math.min(safe, 30) })), ...(pp ? [{ x: pp.x, z: pp.z, r: opts.dangerClose ? 5 : 45 }] : [])];
   const plan = planBarrage(rng, { target, dir, shells, seconds, radius: radius * rand(rng, 0.8, 1.2), keepOut });
   const flight = from ? rand(rng, 1.3, 2.0) : 0;
   for (const s of plan) {
@@ -184,7 +187,7 @@ export function barrage(b: Battle, center: { x: number; z: number }, radius: num
       if (b.mission.result) return;
       // The player may have walked in since the plan was made.
       const now = b.playerPosition();
-      if (now && Math.hypot(now.x - s.x, now.z - s.z) < 40) return;
+      if (now && Math.hypot(now.x - s.x, now.z - s.z) < (opts.dangerClose ? 4 : 40)) return;
       if (from) {
         b.effects.muzzleFlash(from, new Vector3(s.x - from.x, 0, s.z - from.z).normalize(), 12);
         audio.shot('tankGun', from);

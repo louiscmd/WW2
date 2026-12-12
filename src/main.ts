@@ -397,6 +397,8 @@ class Game {
       this.camera.position.set(z.x + Math.cos(t) * r, y + (b.scenario.mode === 'aircraft' ? 2600 : 35), z.z + Math.sin(t) * r);
       const ap = b.aircraft.find((a) => a.alive && a.tag === 'bombers');
       this.camera.lookAt(b.scenario.mode === 'aircraft' && ap ? ap.pos : new Vector3(z.x, y, z.z));
+      // the overview camera is the listener (and the reference for the soldiers' level of detail)
+      audio.setListener(this.camera.position, this.camera.getWorldDirection(new Vector3()));
     }
     if (this.debugView) {
       this.camera.position.set(this.debugView[0], this.debugView[1], this.debugView[2]);

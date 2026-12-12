@@ -254,11 +254,23 @@ export class World {
   };
 
   /**
+   * A shell crater: the collision height grid is dug out in a bowl `depth` deep and `radius` across with a low rim of
+   * thrown-up sand, and the terrain chunks already built follow (TerrainRenderer.deform). Inside the play area only.
+   */
+  crater(x: number, z: number, radius: number, depth: number): void {
+    const t = this.terrain;
+    if (x < t.minX + radius || x > t.maxX - radius || z < t.minZ + radius || z > t.maxZ - radius) return;
+    const rim = this.col.crater(x, z, radius, depth);
+    this.terrainRenderer?.deform(x, z, rim);
+  }
+
+  /**
    * Call after the map's buildings and pads are placed. Builds the render terrain, water, roads and
    * vegetation. trees = explicit trees (with colliders) or null for procedurally streamed forest.
    */
   finalize(trees: TreeData[] | null, camera: Vector3, viewDistance = Infinity, extraTrees: TreeData[] = []): void {
     const t = this.terrain;
+    this.col.measureSlope();
     this.weights = new WeightField(this.col);
     this.bareUnderBuildings();
     this.lodInstances = this.scene.children.filter((o) => o.userData.lodInstances).map((o) => o.userData.lodInstances as InstancedBuildings);

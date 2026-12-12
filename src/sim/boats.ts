@@ -85,6 +85,8 @@ export interface BoatRun {
   ramp: number;
   /** Loading: how long to wait for men before setting off. */
   wait: number;
+  /** Seconds of the leaving phase before the boat is gone (default LEAVE_S; longer for a boat going back to a ship). */
+  leaveS?: number;
 }
 
 export const newBoatRun = (wait = LOAD_WAIT_S): BoatRun => ({ phase: 'loading', t: 0, ramp: 0, wait });
@@ -146,7 +148,7 @@ export function stepBoatRun(r: BoatRun, inp: BoatInputs, dt: number): BoatPhase 
       break;
     case 'leaving':
       r.ramp = Math.max(0, r.ramp - dt / RAMP_CLOSE_S);
-      if (r.t > LEAVE_S) enter(r, 'gone');
+      if (r.t > (r.leaveS ?? LEAVE_S)) enter(r, 'gone');
       break;
     case 'sunk':
       if (r.t > SINK_S) enter(r, 'gone');

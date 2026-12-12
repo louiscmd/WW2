@@ -24,6 +24,11 @@ export const NEWS: NewsItem[] = [
     art: { word: 'WARBOUND', tone: 'red' },
   },
   {
+    id: '2026-12-12-omaha-chaos', date: '2026-12-12', title: 'The longest day',
+    text: 'Omaha opens offshore: the transports lower their LCVPs from the davits and the first wave runs in abreast, with more boats coming all battle and no respawn on the sand. Hundreds of men on the beach, dozens of German MG 42s and mortars sweeping it (run upright across the open and you will be cut down), Texas and Arkansas firing on the bluffs, and shells that dig real craters in the sand you can shelter in.',
+    art: { word: 'H-HOUR', tone: 'red' }, action: { play: 'battle-omaha' },
+  },
+  {
     id: '2026-12-12-menu-coins', date: '2026-12-12', title: 'A new main menu',
     text: 'Your coins now sit in a big banner on the right of the main menu, with the Shop and What\'s new below it, and your soldier stands in the middle of the barracks.',
     art: { word: 'MENU', tone: 'olive' }, action: { open: 'shop' },

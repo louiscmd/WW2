@@ -1,6 +1,6 @@
 // A battle session: loads the map, spawns forces, runs AI, projectiles, objectives, respawns and
 // reports events to the HUD. Implements BattleContext for the entities.
-import { Vector3, WebGLRenderer } from 'three';
+import { Object3D, Vector3, WebGLRenderer } from 'three';
 import { audio, EngineHandle } from '../core/audio';
 import { Rng } from '../core/math';
 import { customization, profile, saveProfile, settings, SoldierLook } from '../core/settings';
@@ -56,7 +56,12 @@ import { Cavalry } from './cavalry';
 import type { Horse } from '../entities/horse';
 import { LandingCraft } from '../entities/boat';
 import { LandingDirector, loadingBoat } from './landing';
+import { Fleet } from './fleet';
+import { Crowd, IMPOSTOR_OFF, IMPOSTOR_ON } from '../entities/crowd';
 import { awardBattleEnd, awardKill } from './coins';
+
+/** Most craters a battle digs (ScenarioDef.craters). */
+const CRATER_MAX = 450;
 
 /** Men waiting in boats offshore who do not count against the landing side's force size (one wave). */
 const WAVE_EXTRA = 12;
@@ -141,6 +146,12 @@ export class Battle implements BattleContext {
   boats: LandingCraft[] = [];
   /** The boat waves of an assault landing (host only; ScenarioDef.landing). */
   landing: LandingDirector | null = null;
+  /** The ships off an assault beach (ScenarioDef.landing.fleet; every machine). */
+  fleet: Fleet | null = null;
+  /** Defenders at the map's posts (MapLayout.posts) by post, for the battle scripts (the mortar crews). */
+  readonly posts: { x: number; z: number; kind: 'rifle' | 'mortar'; men: Soldier[] }[] = [];
+  /** Craters dug so far (ScenarioDef.craters), capped. */
+  private readonly craters: { x: number; z: number; r: number }[] = [];
   readonly convoyAI = new Map<WheeledVehicle, ConvoyAI>();
   /** Polish riding horses at the spawns, their AI riders (cavalry.ts). */
   readonly cavalry: Cavalry;
@@ -150,7 +161,11 @@ export class Battle implements BattleContext {
   private lodTimer = 0;
   /** The fallen at rest, baked and drawn by 48 m tiles (see bodyBatch.ts). */
   readonly bodies: BodyBatches;
+  /** Distant living soldiers drawn as instanced impostors (crowd.ts). */
+  readonly crowd: Crowd;
   private readonly nearBodies: { s: Soldier; d: number }[] = [];
+  /** Bodies taken out of the scene graph while they are not drawn, and where they go back. */
+  private readonly bodyParents = new Map<Soldier, Object3D>();
   private squadTimer = 0;
   readonly tankAI = new Map<Tank, TankAI>();
   readonly planeAI = new Map<Aircraft, AircraftAI>();
@@ -247,6 +262,7 @@ export class Battle implements BattleContext {
     this.debris.rubble.col = this.world.col;
     this.breach = new BreachSystem(this.world.scene, this.world.col, this.debris.rubble, this.effects);
     this.bodies = new BodyBatches(this.world.scene);
+    this.crowd = new Crowd(this.world.scene);
     this.layout = scenario.map === 'westerplatte' ? buildWesterplatte(this.world) : scenario.map === 'bzura' ? buildBzura(this.world)
       : scenario.map === 'warsaw' ? buildWarsaw(this.world) : scenario.map === 'kock' ? buildKock(this.world)
       : scenario.map === 'mokra' ? buildMokra(this.world)
@@ -273,10 +289,11 @@ export class Battle implements BattleContext {
     this.cavalry = new Cavalry(this);
     this.cavalry.init();
     this.net = room ? new NetSync(this, room) : null;
+    if (scenario.landing?.fleet && scenario.mode === 'infantry') this.fleet = new Fleet(this, scenario.landing.fleet);
     // Online clients get soldiers, vehicles and events from the host.
     if (!this.netClient) {
       if (scenario.landing && scenario.mode === 'infantry') {
-        this.landing = new LandingDirector(this, scenario.landing);
+        this.landing = new LandingDirector(this, scenario.landing, this.fleet);
         this.landing.start();
       }
       this.populate();
@@ -292,16 +309,34 @@ export class Battle implements BattleContext {
   // ------------------------------------------------------------------------------------------
   // BattleContext
   // ------------------------------------------------------------------------------------------
-  *combatants(): Iterable<Combatant> {
+  /**
+   * Everything that can be shot at. Gathered once a simulation step (hundreds of men scan it many times a step: a
+   * generator walked every time cost more than the scans themselves); users still check `alive`.
+   */
+  combatants(): Iterable<Combatant> {
+    // (rebuilt as well when a man, a vehicle or a boat came or went within the step)
+    const n = this.soldiers.length + 1e3 * (this.boats.length + this.vehicles.length + this.tanks.length) + 1e6 * this.aircraft.length;
+    if (this.combAt === this.time && this.combN === n) return this.combList;
+    this.combAt = this.time;
+    this.combN = n;
+    const out = this.combList;
+    out.length = 0;
     // the long dead are bodies, not combatants (every user skips them; this keeps the scans short)
-    for (const s of this.soldiers) if (!s.inVehicle && (s.alive || s.deathTime < 2)) yield s;
-    for (const t of this.tanks) yield t;
-    for (const a of this.aircraft) yield a;
-    for (const g of this.aaGuns) yield g;
-    for (const v of this.vehicles) yield v;
-    for (const bt of this.boats) if (bt.alive) yield bt;
-    for (const h of this.cavalry.horses) if (h.alive) yield h;
+    for (const s of this.soldiers) if (!s.inVehicle && (s.alive || s.deathTime < 2)) out.push(s);
+    for (const t of this.tanks) out.push(t);
+    for (const a of this.aircraft) out.push(a);
+    for (const g of this.aaGuns) out.push(g);
+    for (const v of this.vehicles) out.push(v);
+    for (const bt of this.boats) if (bt.alive) out.push(bt);
+    for (const h of this.cavalry.horses) if (h.alive) out.push(h);
+    return out;
   }
+
+  private readonly combList: Combatant[] = [];
+  private combAt = -1;
+  /** Simulation steps so far (the AI of distant men alternates by it). */
+  private aiStep = 0;
+  private combN = -1;
 
   fire(p: ProjectileSpawn): void {
     this.projectiles.fire(p);
@@ -329,6 +364,7 @@ export class Battle implements BattleContext {
     // an artillery shell or a bomb by a house blows holes in the walls it reaches (a tank shell breaches the
     // wall it strikes on the way in: shellOnWall)
     if (opts?.walls) this.breach.blastWalls(point, explosiveKg);
+    if (this.scenario.craters && explosiveKg >= 0.3) this.dig(point, explosiveKg);
     // roof tiles, bricks and plaster knocked off nearby houses
     knockBuildingDebris(this.world, this.debris.rubble, this.effects, point, explosiveKg);
     // windows within reach shatter; a burst in a room is confined by it (far deadlier to the men in it)
@@ -348,6 +384,29 @@ export class Battle implements BattleContext {
       if (closure > 0 && c.kind === 'soldier' && this.world.col.lineOfSight(seen, c.center)) kg = equivalentKg(explosiveKg, d, roomBlastDamage(explosiveKg, d, closure));
       c.onBlast(point, kg, source, this);
     }
+  }
+
+  /**
+   * A shell crater where a burst struck the ground (ScenarioDef.craters): a bowl dug in the height grid (the terrain
+   * follows), a dark scorched pit and a cover point in it. At most CRATER_MAX; a burst in a crater already there only
+   * blackens it. Runs on every machine (explosions are replayed on the clients), so the ground matches.
+   */
+  private dig(p: Vector3, kg: number): void {
+    const w = this.world, g = w.col.heightAt(p.x, p.z);
+    if (p.y - g > 1.8 || g < w.terrain.waterLevel - 1.2 || w.insideBuilding(p.x, p.z, 1.5)) return;
+    // (the height grid is a few metres a cell: a smaller bowl would hardly show and give no cover)
+    const r = Math.min(8, Math.max(4.8, 2.6 * Math.cbrt(kg)));
+    const depth = Math.min(1.6, Math.max(0.75, 0.8 * Math.cbrt(kg)));
+    const old = this.craters.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < c.r * 0.6);
+    if (!old && this.craters.length < CRATER_MAX) {
+      w.crater(p.x, p.z, r, depth);
+      this.craters.push({ x: p.x, z: p.z, r });
+      // a man lying in it on the side of the bluffs has the rim in front of him
+      const cz = p.z - r * 0.25;
+      w.cover.push({ x: p.x, y: w.col.heightAt(p.x, cz), z: cz, nx: 0, nz: 1, claimedBy: -1 });
+    }
+    const y = w.col.heightAt(p.x, p.z);
+    this.effects.decals.scorch(new Vector3(p.x, y, p.z), new Vector3(0, 1, 0), r * 0.75, null, true);
   }
 
   breakGlass(c: Collider, point: Vector3, dir: Vector3): void {
@@ -668,7 +727,8 @@ export class Battle implements BattleContext {
     return s;
   }
 
-  private spawnAISoldier(f: Faction, near?: Vector3, into?: LandingCraft): Soldier {
+  /** An AI soldier: at `near`, into a boat's place, at his side's spawn; `post`: holding a defender's post. */
+  spawnAISoldier(f: Faction, near?: Vector3, into?: LandingCraft, post?: { x: number; z: number }): Soldier {
     const count = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length;
     const cls = SQUAD_CLASSES[count % SQUAD_CLASSES.length];
     // an assault landing: most of the landing side's men come in by boat
@@ -681,6 +741,11 @@ export class Battle implements BattleContext {
     if (place) place.boat.board(s, place.seat);
     const ai = new SoldierAI(s, this.rng.range(0.35, 0.75));
     this.soldierAI.set(s, ai);
+    if (post) {
+      ai.post = { x: post.x, z: post.z };
+      this.assignOrder(ai);
+      return s;
+    }
     const sq = this.squadFor(f, s.pos);
     sq.add(ai);
     s.squad = sq.id;
@@ -709,6 +774,10 @@ export class Battle implements BattleContext {
   }
 
   private assignOrder(ai: SoldierAI): void {
+    if (ai.post) {
+      ai.order = { x: ai.post.x, z: ai.post.z, radius: 6, mode: 'defend' };
+      return;
+    }
     const zone = this.mission.activeCapture?.zone?.def;
     const attacking = ai.s.faction === this.scenario.attacker;
     const order = zone ? { x: zone.x, z: zone.z, radius: zone.radius, mode: attacking ? 'attack' as const : 'defend' as const } : null;
@@ -764,11 +833,19 @@ export class Battle implements BattleContext {
       const L = audio.listenerPos;
       const up = this.world.col.raycast(L, new Vector3(0, 1, 0), 8, { opaqueOnly: true });
       audio.setSpace(up ? 'interior' : this.scenario.map === 'warsaw' ? 'urban' : this.world.terrain.forest(L.x, L.z) > 0.35 ? 'forest' : 'field');
-      const pp = this.playerPosition() ?? (this.mission.activeCapture?.zone ? new Vector3(this.mission.activeCapture.zone.def.x, 0, this.mission.activeCapture.zone.def.z) : null);
+      // detail by distance from the player, or from the camera while he is not deployed (the overview, a spectator)
+      const pp = this.playerPosition() ?? audio.listenerPos;
+      // the camera's facing: men behind it animate (and think) one step coarser
+      const lf = audio.listenerFwd;
       for (const [s, ai] of this.soldierAI) {
-        const d = pp ? Math.hypot(s.pos.x - pp.x, s.pos.z - pp.z) : 0;
-        ai.lod = d < 150 ? 0 : d < 400 ? 1 : 2;
-        s.lod = ai.lod;
+        const dx = s.pos.x - pp.x, dz = s.pos.z - pp.z;
+        const d = Math.hypot(dx, dz);
+        // detail by distance: full within 60 m, then every 2nd, 4th and 8th frame of animation; a crowded beach
+        // (Omaha: hundreds of men) stays cheap where they are a few pixels tall
+        let lod = d < 60 ? 0 : d < 160 ? 1 : d < 350 ? 2 : 3;
+        if (lod < 3 && d > 25 && dx * lf.x + dz * lf.z < 0) lod++;
+        ai.lod = Math.min(2, d < 150 ? 0 : d < 400 ? 1 : 2);
+        s.lod = lod;
         // Only soldiers close to the player cast shadows (beyond ~60 m they are a few pixels).
         if (s.alive) s.castShadows(d < 60);
       }
@@ -804,18 +881,35 @@ export class Battle implements BattleContext {
             }
           } else if (this.bodies.has(s)) this.bodies.remove(s);
           s.showFigure(!batched);
-          s.model.root.visible = d < (batched ? BODY_WEAPON_DISTANCE : BODY_DRAW_DISTANCE);
+          const root = s.model.root, shown = d < (batched ? BODY_WEAPON_DISTANCE : BODY_DRAW_DISTANCE);
+          root.visible = shown;
+          // a body at rest that is not drawn leaves the scene graph meanwhile: its hundred bones would otherwise
+          // still have their matrices updated every frame (five hundred dead on Omaha: sixty thousand objects)
+          if (s.bodyFrozen && !shown && root.parent) {
+            this.bodyParents.set(s, root.parent);
+            root.parent.remove(root);
+          } else if (shown && !root.parent) {
+            const parent = this.bodyParents.get(s);
+            if (parent) parent.add(root);
+            this.bodyParents.delete(s);
+          }
           s.castShadows(!batched && d < BODY_FIGURE_DISTANCE * 1.5);
-        } else if (this.bodies.has(s)) {
+        } else if (this.bodies.has(s) || this.bodyParents.has(s)) {
+          const parent = this.bodyParents.get(s);
+          if (parent && !s.model.root.parent) parent.add(s.model.root);
+          this.bodyParents.delete(s);
           // back on his feet (an online puppet that respawned) or the player's own body
           this.bodies.remove(s);
           s.showFigure(true);
           s.model.root.visible = true;
         }
         if (s.model instanceof RiggedSoldier && !s.isPlayer) s.model.setDetail(d < 25 ? 0 : d < 80 ? 1 : d < 150 ? 2 : 3);
+        // far off: an instance of his side's impostor in his stance (one draw call for all of them)
+        if (s.alive) this.crowd.set(s, this.crowd.has(s) ? d > IMPOSTOR_OFF : d > IMPOSTOR_ON);
       }
       for (const v of this.vehicles) v.setViewDistance(Math.hypot(v.pos.x - cam.x, v.pos.z - cam.z));
       for (const bt of this.boats) bt.setViewDistance(Math.hypot(bt.pos.x - cam.x, bt.pos.z - cam.z));
+      for (const g of this.emplaced) g.setViewDistance(Math.hypot(g.pos.x - cam.x, g.pos.z - cam.z));
       // an aircraft whose span is under a pixel (a Ju 87 beyond ~11 km, in the haze) is not drawn: ~50 calls each
       for (const a of this.aircraft) if (a !== this.playerAircraft) a.model.visible = a.pos.distanceTo(cam) * 0.0012 < a.spec.wingSpan;
       this.bodies.update(cam, BODY_DRAW_DISTANCE);
@@ -879,23 +973,35 @@ export class Battle implements BattleContext {
       // Gun crews are posted at their guns from the start (gunner and assistant), out of their side's numbers:
       // a gun far from the spawns (an AA gun at the junction) would otherwise stand idle for minutes.
       const posted = { [Faction.Poland]: 0, [Faction.Germany]: 0 } as Record<Faction, number>;
+      if (sc.registeredFire) for (const g of this.emplaced) if (g.spec.side !== sc.attacker) g.layError = sc.registeredFire;
+      let gi = 0;
       for (const g of this.emplaced) {
         const f = g.spec.side;
-        for (const role of ['gunner', 'loader'] as const) {
+        // a long MG line (Omaha): the first guns get both men, the rest a gunner alone (the force goes round)
+        for (const role of (gi++ < 14 ? ['gunner', 'loader'] : ['gunner']) as ('gunner' | 'loader')[]) {
           if (posted[f] >= this.forceSize(f) - 4) break;
           const s = this.spawnAISoldier(f, role === 'gunner' ? g.seatWorld() : g.loaderWorld());
           posted[f]++;
           if (g.man(s, role) && role === 'gunner') this.crews.adopt(g);
         }
       }
-      // Defenders start in their positions, attackers at the assembly area.
+      // Defenders start in their positions (the map's posts first: trenches, pits), attackers at the assembly area.
       const def = opponent(sc.attacker);
+      const posts = this.layout.posts ?? [];
+      for (let k = 0; k < posts.length && posted[def] < this.forceSize(def) - 6; k++) {
+        const pt = posts[k];
+        const p = this.world.nav?.nearestFree(pt.x, pt.z, 4) ?? pt;
+        const s = this.spawnAISoldier(def, new Vector3(p.x, this.world.col.heightAt(p.x, p.z), p.z), undefined, pt);
+        this.posts.push({ ...pt, men: [s] });
+        posted[def]++;
+      }
       for (let i = posted[def]; i < this.forceSize(def); i++) {
         const z = sc.zones[i % sc.zones.length];
         const p = this.world.nav?.nearestFree(z.x + this.rng.range(-12, 12), z.z + this.rng.range(-12, 12), 12);
         this.spawnAISoldier(def, p ? new Vector3(p.x, this.world.col.heightAt(p.x, p.z), p.z) : undefined);
       }
-      for (let i = posted[sc.attacker]; i < this.forceSize(sc.attacker); i++) this.spawnAISoldier(sc.attacker);
+      // (an attacker coming from the ships is all in the first wave's boats already: LandingDirector.start)
+      if (!this.landing?.fromShips || this.landing.faction !== sc.attacker) for (let i = posted[sc.attacker]; i < this.forceSize(sc.attacker); i++) this.spawnAISoldier(sc.attacker);
       // Armour supporting an infantry mission
       for (const [f, ids] of Object.entries(sc.extraTanks ?? {})) {
         const fac = Number(f) as Faction;
@@ -1657,7 +1763,19 @@ export class Battle implements BattleContext {
 
     // AI
     this.updateSquads(dt);
-    for (const [s, ai] of this.soldierAI) if (s.alive && !s.mount && !s.boat && !this.crews.busy(s) && !this.cavalry.busy(s)) ai.update(dt, this);
+    // (a man far off, drawn as an impostor, acts every other step with the time of both, every third beyond
+    // 400 m: a fraction of the AI cost of a crowded beach, invisible at that distance)
+    this.aiStep++;
+    for (const [s, ai] of this.soldierAI) {
+      if (!s.alive || s.mount || s.boat || this.crews.busy(s) || this.cavalry.busy(s)) continue;
+      const every = s.impostor && ai.lod > 0 ? (ai.lod >= 2 ? 3 : 2) : 1;
+      if (every > 1 && ai.lagDt < 0.15 && (this.aiStep + s.id) % every !== 0) {
+        ai.lagDt += dt;
+        continue;
+      }
+      ai.update(dt + ai.lagDt, this);
+      ai.lagDt = 0;
+    }
     // crews of the emplaced weapons (their men are left alone by the infantry AI meanwhile)
     if (this.playerGun && (this.playerGun.gunner !== this.playerSoldier || !this.playerSoldier?.alive)) this.playerGun = null;
     this.crews.update(dt, this, (s) => this.soldierAI.has(s));
@@ -1671,10 +1789,12 @@ export class Battle implements BattleContext {
 
     // Entities (the horses and the boats first: their riders sit where they are this frame)
     this.landing?.update(dt);
+    this.fleet?.update(dt);
     for (const bt of this.boats) bt.update(dt, this);
     this.world.water?.setHoles(this.boats.map((bt) => bt.wellHole()).filter((h): h is NonNullable<typeof h> => !!h));
     this.cavalry.update(dt);
     for (const s of this.soldiers) s.update(dt, this);
+    this.crowd.update(audio.listenerPos);
     this.separateSoldiers();
     for (const t of this.tanks) t.update(dt, this);
     for (const a of this.aircraft) a.update(dt, this);
@@ -1746,13 +1866,15 @@ export class Battle implements BattleContext {
     // Reinforcements
     if (sc.mode !== 'aircraft' && !this.netClient) {
       for (const f of [Faction.Poland, Faction.Germany]) {
+        // the side landing from the ships has no reinforcement on the beach: its men come by boat (LandingDirector)
+        if (this.landing?.fromShips && f === this.landing.faction) continue;
         this.spawnTimer[f] -= dt;
         // men waiting offshore in a loading landing craft are not in the field yet: the next wave fills up while the
         // last one fights (at most a boatload over the force size)
         const waiting = Math.min(WAVE_EXTRA, this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer && s.boat instanceof LandingCraft && s.boat.run.phase === 'loading').length);
         const alive = this.soldiers.filter((s) => s.faction === f && s.alive && !s.isPlayer).length - waiting;
         if (alive < this.forceSize(f) && this.spawnTimer[f] <= 0 && this.mission.tickets[f] > 0 && !this.mission.result) {
-          this.spawnTimer[f] = f === sc.attacker ? 2.5 : 4;
+          this.spawnTimer[f] = sc.reinforceS?.[f] ?? (f === sc.attacker ? 2.5 : 4);
           this.spawnAISoldier(f);
         }
       }
@@ -2058,7 +2180,8 @@ export class Battle implements BattleContext {
     gunOf(s)?.unman(s);
     this.crews.forget(s);
     this.cavalry.forget(s);
-    this.world.scene.remove(s.model.root);
+    this.bodyParents.delete(s);
+    s.model.root.parent?.remove(s.model.root);
     this.soldiers.splice(i, 1);
     this.bodies.remove(s);
     s.dropBaked();
@@ -2191,6 +2314,7 @@ export class Battle implements BattleContext {
     this.stopEngine();
     audio.setOccluder(null);
     audio.setInterior(0);
+    this.crowd.dispose();
     this.bodies.dispose();
     this.world.dispose();
   }

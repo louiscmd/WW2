@@ -43,14 +43,20 @@ const GREY = {
   swap: { bld_plaster_white: 'bld_stone_plinth', bld_roof_tiles: 'bld_roof_shingle', bld_roof_tin: 'bld_roof_shingle', bld_brick_red: 'bld_stone_plinth', bld_brick_dark: 'bld_stone_plinth' },
 };
 
-/** Live mines on the bluffs (src/game/battles/omaha.ts sets them off when a man treads on one). */
-export const omahaMines: { x: number; z: number; live: boolean }[] = [];
+/**
+ * Live mines (src/game/battles/omaha.ts sets them off when a man treads on one): those on the bluffs, and the Teller
+ * mines on the hedgehogs a man can brush against (r: how close sets it off, default 1 m).
+ */
+export const omahaMines: { x: number; z: number; live: boolean; r?: number }[] = [];
 
 /**
  * The Shermans knocked out at the waterline before the battle (the battle script puts burning M4A1 wrecks here):
  * x, z, yaw (three.js yaw of the hull's long axis, tank yaw = yaw + PI faces inland) and the turret's traverse.
  */
 export const omahaWrecks: { x: number; z: number; yaw: number; turret: number; dd: boolean }[] = [];
+
+/** Wrecked boats and dozers on the flat (the battle script lights them: fire where `fire`, smoke from all). */
+export const omahaFires: { x: number; z: number; fire: boolean }[] = [];
 
 /**
  * The middle stretch of the anti-tank wall across the D-1 draw, over the road, that the engineers blow once the
@@ -174,54 +180,104 @@ function stake(b: Builder, x: number, z: number): void {
   tellerMine(b, x, g + Math.cos(lean) * len - 0.35, z - Math.sin(lean) * len);
 }
 
-/** A Czech hedgehog: three steel angle girders crossed and riveted, about 1.8 m high. */
-function hedgehog(b: Builder, x: number, z: number, yaw: number): void {
+/** A Czech hedgehog: three steel angle girders crossed and riveted, about 1.8 m high; some with a Teller mine wired on. */
+function hedgehog(b: Builder, x: number, z: number, yaw: number, mined = false, cover = true): void {
   const g = b.ground(x, z);
   const len = 2.3;
   for (const [p, r] of [[0.95, 0], [-0.95, 0], [0, 0.95]] as const) {
     b.add(new BoxGeometry(0.22, len, 0.22), RUST, x, g + 0.85, z, yaw + (p === 0 ? 0 : Math.PI / 4), p, r);
   }
   b.col.addBox(x, g + 0.7, z, 0.55, 0.7, 0.55, yaw, 'steel', true, true);
-  seaCover(b, x, z, 1.1);
+  if (mined) {
+    tellerMine(b, x, g + 1.55, z);
+    omahaMines.push({ x, z, live: true, r: 0.7 });
+  }
+  if (cover) seaCover(b, x, z, 1.1);
 }
 
-/** The three belts across the whole front, not in rows: gaps, stagger, some knocked askew. */
+/**
+ * The belts across the whole front, dense (the Germans had been planting them for months; at Omaha some 3,700
+ * obstacles stood on the tidal flat), not in rows: each belt is two or three ragged lines with gaps, stagger, some knocked
+ * askew. Element C furthest out, log ramps and stakes with Teller mines, hedgehogs nearest the shingle, a quarter of
+ * them mined. Only every other obstacle gives the AI a cover point (they stand close enough to share them).
+ */
 function obstacles(b: Builder): void {
   const B = O.belts;
-  for (let x = -790; x < 790;) {
-    x += b.rng.range(12, 24);
-    if (b.rng.next() < 0.12) continue; // a gap blown or never filled
-    const z = B.elementC + 10 * Math.sin(x / 210) + b.rng.range(-5, 5);
-    if (clearOf(x, z, 6)) elementC(b, x, z, b.rng.range(-0.12, 0.12) + (b.rng.next() < 0.1 ? b.rng.range(-0.6, 0.6) : 0));
+  let n = 0;
+  for (const dz of [0, -15]) {
+    for (let x = -790; x < 790;) {
+      x += b.rng.range(7, 14);
+      if (b.rng.next() < 0.1) continue; // a gap blown or never filled
+      const z = B.elementC + dz + 10 * Math.sin(x / 210 + dz) + b.rng.range(-5, 5);
+      if (clearOf(x, z, 6)) elementC(b, x, z, b.rng.range(-0.12, 0.12) + (b.rng.next() < 0.1 ? b.rng.range(-0.6, 0.6) : 0));
+    }
   }
-  for (let x = -790; x < 790;) {
-    x += b.rng.range(6, 11);
-    const z = B.ramps + 8 * Math.sin(x / 170 + 1) + b.rng.range(-4, 4);
-    if (!clearOf(x, z, 5)) continue;
-    if (b.rng.next() < 0.45) logRamp(b, x, z, b.rng.range(-0.15, 0.15));
-    else stake(b, x, z + b.rng.range(-6, 6));
+  for (const dz of [-18, 0, 16]) {
+    for (let x = -790; x < 790;) {
+      x += b.rng.range(4, 8.5);
+      const z = B.ramps + dz + 8 * Math.sin(x / 170 + 1 + dz) + b.rng.range(-4, 4);
+      if (!clearOf(x, z, 5)) continue;
+      if (b.rng.next() < 0.45) logRamp(b, x, z, b.rng.range(-0.15, 0.15));
+      else stake(b, x, z + b.rng.range(-5, 5));
+    }
   }
-  for (let x = -790; x < 790;) {
-    x += b.rng.range(7, 14);
-    const z = B.hedgehogs + 6 * Math.sin(x / 130 + 2) + b.rng.range(-5, 5);
-    if (clearOf(x, z, 5)) hedgehog(b, x, z, b.rng.range(0, Math.PI));
+  for (const dz of [-12, 0, 11]) {
+    for (let x = -790; x < 790;) {
+      x += b.rng.range(4.5, 9);
+      const z = B.hedgehogs + dz + 6 * Math.sin(x / 130 + 2 + dz) + b.rng.range(-4, 4);
+      if (clearOf(x, z, 5)) hedgehog(b, x, z, b.rng.range(0, Math.PI), b.rng.next() < 0.25, n++ % 2 === 0);
+    }
   }
 }
 
-/** A shell hole in the sand: a dark wet pit, the sand thrown up into a rim (cover for a man lying in it). */
-function beachCrater(b: Builder, x: number, z: number, r: number): void {
-  const g = b.ground(x, z);
-  const rim = z > shingleZ(x) + 12 ? 0x6a5a40 : 0x9a8a6a; // earth on the bluffs, sand on the beach
-  b.add(new CylinderGeometry(r * 0.8, r * 0.6, 0.06, 12), mat(0x5d5546, { roughness: 1 }), x, g + 0.02, z);
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2 + b.rng.range(-0.2, 0.2);
-    const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
-    b.add(new BoxGeometry(r * 0.9, 0.3, 0.7), mat(rim, { roughness: 1 }), px, b.ground(px, pz) + 0.1, pz, -a + Math.PI / 2);
+/**
+ * A landing craft wrecked on the flat: broached to the surf, holed by a shell or a mine, half full of water; its ramp
+ * down or torn off. Steel and plywood as a collider (cover from the bluffs on its landward side).
+ */
+function wreckedBoat(b: Builder, x: number, z: number, yaw: number, list: number): void {
+  const g = b.ground(x, z) - 0.35;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
+  const paint = mat(0x3b4038, { roughness: 0.9 }), burnt = mat(0x1d1b19, { roughness: 1 });
+  b.add(new BoxGeometry(3.2, 0.45, 10.6), burnt, x, g + 0.2, z, yaw, 0, list);
+  for (const sd of [-1, 1]) {
+    const [px, pz] = at(sd * 1.55, 0);
+    b.add(new BoxGeometry(0.12, 1.3, 10.4), b.rng.next() < 0.5 ? paint : burnt, px, g + 0.85 + sd * list * 1.5, pz, yaw, 0, list);
   }
-  // the rim on the side of the bluffs stops bullets for a man lying behind it
-  const rz = z + r * 0.9;
-  b.box(x, b.ground(x, rz) - 0.2, rz, r * 1.5, 0.75, 0.8, 0, rim, rim === 0x9a8a6a ? 'sand' : 'earth', { params: { roughness: 1 } });
-  b.cover.push({ x, y: g, z: z - 0.1, nx: 0, nz: 1, claimedBy: -1 });
+  const [sx, sz] = at(0, 3.6);
+  b.add(new BoxGeometry(3.2, 1.3, 3.2), paint, sx, g + 0.9, sz, yaw, 0, list);
+  if (b.rng.next() < 0.6) {
+    // the ramp down on the sand
+    const [rx, rz] = at(0, -6.4);
+    b.add(new BoxGeometry(3.0, 0.1, 2.1), paint, rx, b.ground(rx, rz) + 0.08, rz, yaw, 0.08, 0);
+  }
+  b.col.addBox(x, g + 0.8, z, 1.65, 0.8, 5.3, yaw, 'steel', true, true);
+  b.cover.push({ x: x, y: b.ground(x, z + 2.4), z: z + 2.4, nx: 0, nz: 1, claimedBy: -1 });
+  omahaFires.push({ x, z, fire: b.rng.next() < 0.4 });
+}
+
+/** A D7 bulldozer of the engineers (the gap-clearing teams lost most of theirs): blade and tracks, burnt out. */
+function wreckedDozer(b: Builder, x: number, z: number, yaw: number): void {
+  const g = b.ground(x, z);
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const at = (lx: number, lz: number): [number, number] => [x + lx * c + lz * s, z - lx * s + lz * c];
+  const burnt = mat(0x2a2622, { roughness: 1, metalness: 0.3 }), rust = mat(0x4a3424, { roughness: 1 });
+  for (const sd of [-1, 1]) b.add(new BoxGeometry(0.6, 0.9, 3.9), burnt, ...at(sd * 1.1, 0), g + 0.45, yaw);
+  b.add(new BoxGeometry(1.7, 1.2, 2.6), rust, x, g + 1.4, z, yaw);
+  b.add(new BoxGeometry(1.6, 1.3, 1.2), burnt, ...at(0, 1.2), g + 2.4, yaw);
+  b.add(new BoxGeometry(3.6, 1.2, 0.2), rust, ...at(0, -2.4), g + 0.6, yaw, 0.15, 0);
+  b.col.addBox(x, g + 1.1, z, 1.4, 1.1, 2.2, yaw, 'steel', true, true);
+  b.cover.push({ x, y: b.ground(x, z - 2.8), z: z - 2.8, nx: 0, nz: 1, claimedBy: -1 });
+  omahaFires.push({ x, z, fire: true });
+}
+
+/**
+ * A shell hole in the sand from the bombing and the rockets before H-Hour: a bowl dug in the ground itself, the sand
+ * thrown up into a rim (cover for a man lying in it), the same as the craters the shells dig during the battle.
+ */
+function beachCrater(b: Builder, x: number, z: number, r: number): void {
+  b.col.crater(x, z, Math.max(4.2, r * 1.8), 0.7 + 0.15 * r);
+  b.cover.push({ x, y: b.ground(x, z), z: z - 0.1, nx: 0, nz: 1, claimedBy: -1 });
 }
 
 /**
@@ -497,8 +553,8 @@ function minefields(b: Builder): void {
   }
 }
 
-/** A trench along the crest, zig-zagging, facing the sea, from x0 to x1. */
-function crestTrench(b: Builder, x0: number, x1: number, back = 7): void {
+/** A trench along the crest, zig-zagging, facing the sea, from x0 to x1 (a rifleman's post every other bay). */
+function crestTrench(b: Builder, x0: number, x1: number, back = 7, posts?: NonNullable<MapLayout['posts']>): void {
   const pts: Vec2[] = [];
   let k = 0;
   for (let x = x0; x <= x1; x += 9) pts.push({ x, z: bluffTopZ(x) + back + (k++ % 2 ? 3 : 0) });
@@ -508,9 +564,13 @@ function crestTrench(b: Builder, x0: number, x1: number, back = 7): void {
     if (run.length > 1) b.trench(run, SEA);
     run = [];
   };
+  let n = 0;
   for (const p of pts) {
     if (roadDist(p.x, p.z) < 6 || !clearOf(p.x, p.z, 4)) flush();
-    else run.push(p);
+    else {
+      run.push(p);
+      if (posts && n++ % 2 === 0) posts.push({ x: p.x, z: p.z, kind: 'rifle' });
+    }
   }
   flush();
 }
@@ -579,16 +639,112 @@ function orchards(b: Builder, skip: (x: number, z: number) => boolean): void {
   }
 }
 
+// ------------------------------------------------------------------------------------------- the MG line
+
+/**
+ * Share of a gun's field of fire (its 35 degrees either side of `aim`, out to 150 m, at the bore) clear of the
+ * colliders already built; ground rising beyond 80 m counts as clear (the measure of the map checks, acceptance.ts).
+ */
+function fieldClear(b: Builder, x: number, z: number, aim: Vec2): number {
+  const from = new Vector3(x, b.ground(x, z) + 0.9, z);
+  const base = Math.atan2(aim.x - x, aim.z - z);
+  const dir = new Vector3();
+  let clear = 0, n = 0;
+  for (let i = 0; i <= 10; i++) {
+    const a = base + ((i - 5) / 5) * (35 * Math.PI / 180);
+    const tx = x + Math.sin(a) * 150, tz = z + Math.cos(a) * 150;
+    dir.set(tx - x, b.ground(tx, tz) + 1.0 - from.y, tz - z);
+    const len = dir.length();
+    dir.normalize();
+    const start = from.clone().addScaledVector(dir, 2.6);
+    const hit = b.col.raycast(start, dir, len - 2.6);
+    const d = hit ? hit.distance + 2.6 : 150;
+    clear += hit && hit.terrain && d > 80 ? 1 : Math.min(d, 150) / 150;
+    n++;
+  }
+  return clear / n;
+}
+
+/**
+ * The machine guns of WN 70-73 sweeping the beach (MG 42s on the Lafette 42): along the lower slopes and the military
+ * crest of the bluffs, in Tobruks, trench bays and sandbagged nests, and in the villas' ruins on the promenade, each
+ * laid to fire obliquely across the flat and the shingle (grazing fire, interlocking with its neighbours). Returns the
+ * emplacements; `posts` gets the riflemen's pits beside them.
+ */
+function mgLine(b: Builder, posts: NonNullable<MapLayout['posts']>): EmplacementDef[] {
+  const out: EmplacementDef[] = [];
+  let k = 0;
+  for (let x = -560; x <= 300; x += b.rng.range(28, 42)) {
+    // alternate: low on the slope (grazing over the shingle), high on the crest (plunging onto the flat)
+    const low = k++ % 2 === 0;
+    const z0 = low ? bluffFootZ(x) + b.rng.range(14, 26) : bluffTopZ(x) - b.rng.range(2, 8);
+    // oblique: across the front toward the next stretch of beach (east or west), short of the shingle
+    const sd = k % 4 < 2 ? 1 : -1;
+    const aim = { x: x + sd * b.rng.range(90, 180), z: shingleZ(x) - b.rng.range(25, 90) };
+    let p = siteMg(b, x, z0, aim);
+    // the terrain alone said it was clear; the villas, the wall and the trenches already built may not agree
+    if (fieldClear(b, p.x, p.z, aim) < 0.65) {
+      const up = siteMg(b, x, z0 + (low ? 10 : -6), aim);
+      if (fieldClear(b, up.x, up.z, aim) < 0.65) continue;
+      p = up;
+    }
+    if (!freeSpot(b, p.x, p.z, 4, 3)) continue;
+    if (b.rng.next() < 0.5) {
+      tobruk(b, p.x, p.z);
+      out.push(gunNest(b, 'mg42_lafette', p.x, p.z, aim, `MG 42 in a Tobruk on the ${low ? 'lower slope' : 'crest'}, grazing fire across the beach`, 'none'));
+    } else out.push(gunNest(b, 'mg42_lafette', p.x, p.z, aim, `MG 42 in a sandbagged nest on the ${low ? 'lower slope' : 'crest'}, across the beach`));
+    // a rifle pit either side of the gun
+    for (const o of [-9, 9]) {
+      const px = p.x + o, pz = p.z + b.rng.range(-2, 3);
+      if (freeSpot(b, px, pz, 3, 2)) {
+        b.sandbags(px - 1.2, pz - 1.1, px + 1.2, pz - 1.1, SEA, 0.8);
+        b.cover.push({ x: px, y: b.ground(px, pz), z: pz, nx: 0, nz: -1, claimedBy: -1 });
+        posts.push({ x: px, z: pz, kind: 'rifle' });
+      }
+    }
+  }
+  // in the ruins of the villas on the promenade at Vierville and Hamel-au-Prêtre, firing along the sea wall
+  for (const x of [-505, -420, -215, -125, -35, 90]) {
+    const z = promenadeZ(x) + 9;
+    if (!freeSpot(b, x, z, 4, 3)) continue;
+    // obliquely across the shingle and out over the flat (along the wall itself the next villa is in the way)
+    const aim = { x: x + (x < -300 ? 110 : -110), z: shingleZ(x) - 90 };
+    if (fieldClear(b, x, z, aim) < 0.55) continue;
+    out.push(gunNest(b, 'mg42_lafette', x, z, aim, 'MG 42 among the villas behind the sea wall, along the shingle'));
+  }
+  return out;
+}
+
+/**
+ * `n` rifle posts in the landward half of a zone (`r` m round it), each behind a short sandbag wall facing the sea,
+ * spread out, not on a grid (a few tries each; posts that find no free ground are left out).
+ */
+function garrison(b: Builder, c: Vec2, r: number, n: number, posts: NonNullable<MapLayout['posts']>): void {
+  let made = 0;
+  for (let i = 0; i < n * 6 && made < n; i++) {
+    const a = b.rng.range(-Math.PI * 0.45, Math.PI * 0.45);
+    const d = b.rng.range(6, r);
+    const x = c.x + Math.sin(a) * d, z = c.z + Math.cos(a) * d * 0.7 + b.rng.range(-4, 4);
+    if (!freeSpot(b, x, z, 3, 1.5) || posts.some((p) => Math.hypot(p.x - x, p.z - z) < 5)) continue;
+    if (b.rng.next() < 0.6) b.sandbags(x - 1.1, z - 1.0, x + 1.1, z - 1.0, SEA, 0.8);
+    b.cover.push({ x, y: b.ground(x, z), z, nx: 0, nz: -1, claimedBy: -1 });
+    // (first in the list: they are manned before the trenches when the garrison is short)
+    posts.unshift({ x, z, kind: 'rifle' });
+    made++;
+  }
+}
+
 // ------------------------------------------------------------------------------------------- the map
 
 export function buildOmaha(w: World): MapLayout {
   const b = new Builder(w.scene, w.col, 1944_06_06);
   const guns: EmplacementDef[] = [];
+  const posts: NonNullable<MapLayout['posts']> = [];
 
   // ======================== The tidal flat, the obstacles and the shingle ========================
   obstacles(b);
   // shell holes: a few on the flat (the bombers missed; the rockets fell short), more on the shingle and the promenade
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 120; i++) {
     const x = b.rng.range(-760, 760);
     const z = b.rng.next() < 0.55 ? b.rng.range(O.lowWaterZ + 40, shingleZ(x) - 18) : b.rng.range(shingleZ(x) - 30, shingleZ(x) - 16);
     if (clearOf(x, z, 4) && !inFootprint(b, x, z, 2)) beachCrater(b, x, z, b.rng.range(1.5, 2.6));
@@ -600,6 +756,20 @@ export function buildOmaha(w: World): MapLayout {
   wreck(b, -128, shingleZ(-128) - 34, 0.3, 0.6);
   wreck(b, -212, shingleZ(-212) - 52, -0.5, -0.4, true);
   wreck(b, 18, shingleZ(18) - 26, 0.15, 1.2);
+  wreck(b, -330, shingleZ(-330) - 70, 0.6, -1.0, true);
+  wreck(b, -455, shingleZ(-455) - 40, -0.2, 0.3);
+  wreck(b, 95, shingleZ(95) - 58, -0.35, 2.0, true);
+  wreck(b, -60, shingleZ(-60) - 95, 0.1, -0.6);
+  // landing craft wrecked on the flat (mined obstacles, the 88, mortars) and the engineers' burnt-out dozers
+  omahaFires.length = 0;
+  for (let i = 0; i < 12; i++) {
+    const x = b.rng.range(-560, 160), z = O.lowWaterZ + b.rng.range(15, 170);
+    if (clearOf(x, z, 8)) wreckedBoat(b, x, z, Math.PI + b.rng.range(-0.9, 0.9), b.rng.range(-0.25, 0.25));
+  }
+  for (const x of [-410, -190, -20]) {
+    const z = shingleZ(x) - b.rng.range(30, 60);
+    if (clearOf(x, z, 6)) wreckedDozer(b, x, z, b.rng.range(-0.6, 0.6));
+  }
 
   // ======================== The sea wall, the promenade, the villas ========================
   seaWall(b);
@@ -665,13 +835,25 @@ export function buildOmaha(w: World): MapLayout {
   tobruk(b, -140, bluffTopZ(-140) + 3, true, { x: -160, z: -300 });
   tobruk(b, -425, bluffTopZ(-425) + 4, true, { x: -330, z: -260 });
   // trenches along the crests, rifle pits, mortar pits behind
-  crestTrench(b, -515, -430);
-  crestTrench(b, -262, -180);
-  crestTrench(b, -135, -20);
-  crestTrench(b, 600, 690);
-  for (const [mx, back] of [[-410, 42], [-205, 40], [-118, 46], [-60, 52], [630, 40]] as const) {
+  crestTrench(b, -515, -430, 7, posts);
+  crestTrench(b, -262, -180, 7, posts);
+  crestTrench(b, -135, -20, 7, posts);
+  crestTrench(b, 60, 200, 7, posts);
+  crestTrench(b, 600, 690, 7, posts);
+  // the MG 42s all along the bluffs and the villas
+  guns.push(...mgLine(b, posts));
+  // the garrisons of the objectives: riflemen in the ruins on the promenade behind the wall, in the trenches and
+  // casemate entrances of WN 72 at the draw, and round WN 70 (they hold there: the Americans must clear them out)
+  garrison(b, O.zones.seawall, 34, 10, posts);
+  garrison(b, O.zones.draw, 32, 10, posts);
+  garrison(b, O.zones.bluff, 30, 6, posts);
+  // mortar pits behind the crest (8 cm Granatwerfer 34 teams), each registered on the beach
+  for (const [mx, back] of [[-520, 38], [-410, 42], [-300, 60], [-205, 40], [-118, 46], [-60, 52], [20, 45], [110, 40], [240, 50], [630, 40]] as const) {
     const z = bluffTopZ(mx) + back;
-    if (freeSpot(b, mx, z, 5, 3)) mortarPit(b, mx, z);
+    if (freeSpot(b, mx, z, 5, 3)) {
+      mortarPit(b, mx, z);
+      posts.unshift({ x: mx + 1.2, z: z + 0.8, kind: 'mortar' });
+    }
   }
   // wire round the strongpoints on the plateau side (the Germans expected attack from inland too)
   for (const [x0, x1] of [[-265, -170], [-140, -15]] as const) wireLine(b, x0, x1, (x) => bluffTopZ(x) + 30, 30, 6);
@@ -758,8 +940,18 @@ export function buildOmaha(w: World): MapLayout {
   w.finalize(b.trees, new Vector3(-170, 20, -300));
   w.buildNav(2, 0.45);
   w.buildVehicleNav(4, 2.2);
+  // an MG of the line whose crew could not get in behind it (the nest backed against a bank or a wall) is left out
+  // (the crew comes up from behind: seatBack + 0.4 m behind the pivot, against the bearing)
+  for (let i = guns.length - 1; i >= 0; i--) {
+    const gd = guns[i];
+    if (gd.spec !== 'mg42_lafette' || !w.nav) continue;
+    const r = (gd.bearing * Math.PI) / 180;
+    const ax = gd.x - Math.sin(r) * 1.65, az = gd.z + Math.cos(r) * 1.65;
+    if (!w.nav.isFree(ax, az) && !w.nav.nearestFree(ax, az, 1.5)) guns.splice(i, 1);
+  }
   return {
     emplacements: guns,
+    posts,
     spawns: {
       [Faction.Poland]: [O.usBeach, O.usBeachWest, O.usBeachEast],
       [Faction.Germany]: [O.germanBase, { x: SP.de_wn70.x, z: SP.de_wn70.z }, { x: SP.de_vierville.x, z: SP.de_vierville.z }],

@@ -243,6 +243,11 @@ export class EmplacedGun {
   destroyed = false;
   /** AI crews keep away until this battle time (they abandoned it under close fire). */
   abandonedUntil = 0;
+  /**
+   * Laying error of its AI crew, times this: below 1 for a gun laid on registered fire lines (the Omaha MGs had every
+   * yard of the beach ranged in for weeks: ScenarioDef.registeredFire).
+   */
+  layError = 1;
   readonly root = new Group();
   private model: Group;
   private authored = false;
@@ -476,6 +481,27 @@ export class EmplacedGun {
   /** Barrel change (air-cooled) or water for the jacket (water-cooled). */
   service(): boolean {
     return this.mech.startService(!!this.loader?.alive);
+  }
+
+  private viewFar = false;
+  private viewShadow = true;
+
+  /**
+   * Drawn by camera distance: beyond 240 m a tripod gun is a pixel or two (its nest, the map's sandbags or the Tobruk,
+   * is still drawn), and only guns within 80 m cast shadows. A line of thirty MGs on the bluffs costs nothing far off.
+   */
+  setViewDistance(d: number): void {
+    const far = d > 240, shadow = d < 80;
+    if (far !== this.viewFar) {
+      this.viewFar = far;
+      this.root.visible = !far;
+    }
+    if (shadow !== this.viewShadow) {
+      this.viewShadow = shadow;
+      this.root.traverse((o) => {
+        if ((o as Mesh).isMesh) o.castShadow = shadow;
+      });
+    }
   }
 
   update(dt: number, ctx: BattleContext): void {

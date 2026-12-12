@@ -31,6 +31,17 @@ export interface TargetOptions {
   los: (a: Vector3, b: Vector3) => boolean;
   /** The target held now (kept unless another is clearly better). */
   current?: Combatant | null;
+  /**
+   * Score factor (< 1 favours) for a man on his feet and on the move: the one running upright across open ground
+   * is the target every gunner sees first. Default 0.75; lower on a beach ranged in for weeks (registeredFire).
+   */
+  movers?: number;
+}
+
+/** A man standing and moving faster than a walk (a player or AI running across the open). */
+function onTheMove(c: Combatant): boolean {
+  const s = c as unknown as { stance?: string; vel?: Vector3 };
+  return s.stance === 'stand' && !!s.vel && Math.hypot(s.vel.x, s.vel.z) > 1.6;
 }
 
 /**
@@ -77,11 +88,13 @@ export function aimPointOf(c: Combatant, out = new Vector3()): Vector3 {
  */
 export function chooseTarget(gun: GunView, eye: Vector3, faction: number, candidates: Iterable<Combatant>, opts: TargetOptions): Combatant | null {
   const spec = gun.spec;
-  const list: Combatant[] = [];
-  for (const c of candidates) if (c.alive && c.faction !== faction && isThreat(c)) list.push(c);
-  let best: Combatant | null = null;
-  let bestScore = Infinity;
-  for (const c of list) {
+  // candidates in reach and in the arc, scored without the sight check (it does not change the score), then the
+  // best that can actually be seen: the sight picture (rays) is only taken for the first few, not for every man of a
+  // crowded beach
+  const scored: { c: Combatant; score: number }[] = [];
+  const men: Combatant[] = [];
+  for (const c of candidates) {
+    if (!c.alive || c.faction === faction || !isThreat(c)) continue;
     if (c.kind === 'aircraft' && (!spec.antiAircraft || !airborne(c))) continue;
     // rifle-calibre guns hold fire on tanks; so do the anti-aircraft guns' HE shells
     if (c.kind === 'tank' && (spec.munition.startsWith('792') || spec.antiAircraft)) continue;
@@ -94,22 +107,44 @@ export function chooseTarget(gun: GunView, eye: Vector3, faction: number, candid
     const range = Math.min(reach, seen);
     if (d > range) continue;
     if (!inArc(spec, wrapRad(yawTo(eye, c.center) - gun.facing))) continue;
-    if (!sightPicture(c, eye, opts.los)) continue;
-    let score = d;
+    scored.push({ c, score: d });
+    if (c.kind === 'soldier') men.push(c);
+  }
+  // men bunched together are the better target: neighbours within 8 m, counted on a coarse grid
+  const grid = new Map<number, Combatant[]>();
+  const key = (x: number, z: number): number => Math.floor(x / 8) * 4096 + Math.floor(z / 8);
+  for (const m of men) {
+    const k = key(m.center.x, m.center.z);
+    const cell = grid.get(k);
+    if (cell) cell.push(m);
+    else grid.set(k, [m]);
+  }
+  for (const e of scored) {
+    const c = e.c;
     if (c.kind === 'soldier') {
       let near = 0;
-      for (const o of list) if (o !== c && o.kind === 'soldier' && o.center.distanceTo(c.center) < 8) near++;
-      score *= Math.max(0.45, 1 - 0.15 * near);
-    } else if (c.kind === 'vehicle') score *= 0.8;
+      const cx = Math.floor(c.center.x / 8), cz = Math.floor(c.center.z / 8);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+        const cell = grid.get((cx + i) * 4096 + cz + j);
+        if (cell) for (const o of cell) if (o !== c && o.center.distanceTo(c.center) < 8) near++;
+      }
+      e.score *= Math.max(0.45, 1 - 0.15 * near);
+      // (on a beach ranged in, the player running across the open draws the guns most of all: crossing it upright
+      // is the deadly thing it was, not a matter of luck among two hundred men)
+      const movers = opts.movers ?? 0.75;
+      if (onTheMove(c)) e.score *= movers * ((c as unknown as { isPlayer?: boolean }).isPlayer && movers < 0.75 ? movers : 1);
+    } else if (c.kind === 'vehicle') e.score *= 0.8;
     // an anti-aircraft crew's business is the aircraft: ground targets only when the sky is empty
-    if (c.kind === 'aircraft') score *= spec.antiAircraft ? 0.15 : 4;
-    if (c === opts.current) score *= 0.7;
-    if (score < bestScore) {
-      bestScore = score;
-      best = c;
-    }
+    if (c.kind === 'aircraft') e.score *= spec.antiAircraft ? 0.15 : 4;
+    if (c === opts.current) e.score *= 0.7;
   }
-  return best;
+  scored.sort((a, b) => a.score - b.score);
+  let tries = 0;
+  for (const e of scored) {
+    if (sightPicture(e.c, eye, opts.los)) return e.c;
+    if (++tries >= 12) break;
+  }
+  return null;
 }
 
 /**
@@ -186,7 +221,8 @@ export class GunnerAI {
     }
     if (this.think <= 0) {
       this.think = 0.35 + aiRand() * 0.2;
-      const t = chooseTarget(g, eye, f, ctx.combatants(), { visibility: ctx.world.visibility(), los, current: this.target });
+      const ranged = g.layError < 1;
+      const t = chooseTarget(g, eye, f, ctx.combatants(), { visibility: ctx.world.visibility(), los, current: this.target, movers: ranged ? 0.4 : 0.75 });
       const pic = t && t.kind !== 'aircraft' ? sightPicture(t, eye, los) : null;
       this.exposure = pic?.exposure ?? 'full';
       if (t && t !== this.target) {
@@ -196,7 +232,8 @@ export class GunnerAI {
         // a man far off has to be made out first (a crew behind sandbags longer, one firing much sooner);
         // not one he has been watching, or the next man of the group he is firing at
         const known = ctx.time - (this.spotted.get(t) ?? -99) < 12;
-        if (t.kind === 'soldier' && !known && !sameGroup) this.reaction += spotTime(d, this.exposure, conspicuous(t), this.skill) * (0.6 + aiRand() * 0.9);
+        // (on a beach ranged in and watched for weeks a man on the open sand is picked out in a moment)
+        if (t.kind === 'soldier' && !known && !sameGroup) this.reaction += spotTime(d, this.exposure, conspicuous(t), this.skill) * (0.6 + aiRand() * 0.9) * (ranged ? 0.5 : 1);
         this.trackT = 0;
         this.solution = null;
         if (t.kind === 'aircraft') this.newAirErrors(t);
@@ -273,8 +310,8 @@ export class GunnerAI {
       // himself is under fire
       const shaken = 1 + s.injury.suppression * 2;
       if (this.targetVisible) {
-        a.yaw += clamp(this.errYaw * shaken, -3, 3) * DEG;
-        a.pitch += clamp(this.errPitch * shaken, -2, 2) * DEG;
+        a.yaw += clamp(this.errYaw * shaken * g.layError, -3, 3) * DEG;
+        a.pitch += clamp(this.errPitch * shaken * g.layError, -2, 2) * DEG;
       }
       const want = clampAim(g.spec, wrapRad(a.yaw - g.facing), a.pitch);
       g.setAim(want.yaw, want.pitch);
@@ -282,8 +319,8 @@ export class GunnerAI {
       g.sightRange = clamp(Math.round(dist / 100) * 100, 100, g.spec.sightMaxRange);
       g.aimError = (1 - this.skill) * 0.25 * shaken;
       const aligned = Math.abs(wrapRad(want.yaw - g.aimYaw)) < 1.2 * DEG && Math.abs(want.pitch - g.aimPitch) < 1 * DEG;
-      const clear = this.lineOfFireClear(ctx, eye, aim, dist, f);
-      if (aligned && clear && this.reaction <= 0 && this.pause <= 0 && !m.working && m.ammo > 0) {
+      // (own men in the line of fire: looked for last, only when the gun is otherwise ready to fire)
+      if (aligned && this.reaction <= 0 && this.pause <= 0 && !m.working && m.ammo > 0 && this.lineOfFireClear(ctx, eye, aim, dist, f)) {
         if (this.burst <= 0) {
           const close = dist < 150;
           this.burst = this.targetVisible ? (close ? 14 + Math.floor(aiRand() * 12) : 8 + Math.floor(aiRand() * 8)) : 5 + Math.floor(aiRand() * 6);

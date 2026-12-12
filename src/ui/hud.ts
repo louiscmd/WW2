@@ -756,6 +756,11 @@ export class Hud {
     this.text(`${Math.floor(t / 60)}:${(t % 60).toString().padStart(2, '0')}`, W / 2, 66, 15, INK, 'center', true);
     this.text(`${sideLabel(Faction.Poland)} ${m.tickets[Faction.Poland]}`, W / 2 - 70, 66, 13, PL_COL, 'right', true);
     this.text(`${m.tickets[Faction.Germany]} ${sideLabel(Faction.Germany)}`, W / 2 + 70, 66, 13, DE_COL, 'left', true);
+    // an assault from the ships: the men still aboard the transports, waiting for the boats
+    if (b.landing?.fromShips) {
+      const right = b.landing.faction === Faction.Germany;
+      this.text(`Afloat: ${b.landing.afloat()}`, W / 2 + (right ? 70 : -70), 46, 12, right ? DE_COL : PL_COL, right ? 'left' : 'right', true);
+    }
     let x = W / 2 - (m.captures.length * 70) / 2 + 35;
     for (const o of m.captures) {
       const z = o.zone!;

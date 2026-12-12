@@ -48,6 +48,11 @@ export class CollisionWorld {
   readonly heights: Float32Array;
   readonly colliders: Collider[] = [];
   private readonly hash = new Map<number, number[]>();
+  /**
+   * Steepest rise of the height grid (m per m, over its triangles), for the terrain march of raycast: a ray this
+   * far above the ground can skip ahead. Infinite (no skipping) until measureSlope() runs once the map is built.
+   */
+  private maxSlope = Infinity;
 
   constructor(terrain: TerrainDef) {
     this.terrain = terrain;
@@ -60,6 +65,46 @@ export class CollisionWorld {
         this.heights[j * this.cols + i] = terrain.height(terrain.minX + i * this.cell, terrain.minZ + j * this.cell);
       }
     }
+  }
+
+  /** Measures the steepest slope of the height grid (call when the ground is built; craters keep it up to date). */
+  measureSlope(): void {
+    this.maxSlope = 0;
+    this.slopeIn(0, this.cols - 1, 0, this.rows - 1);
+  }
+
+  /** Raises maxSlope to the steepest triangle of the cells i0..i1, j0..j1. */
+  private slopeIn(i0: number, i1: number, j0: number, j1: number): void {
+    const H = this.heights, C = this.cols;
+    let m = this.maxSlope;
+    for (let j = Math.max(0, j0); j < Math.min(this.rows - 1, j1 + 1); j++) {
+      for (let i = Math.max(0, i0); i < Math.min(C - 1, i1 + 1); i++) {
+        const h00 = H[j * C + i], h10 = H[j * C + i + 1], h01 = H[(j + 1) * C + i], h11 = H[(j + 1) * C + i + 1];
+        // the two triangles of the cell (split 00-11, as heightAt): their gradients
+        const a = Math.hypot(h10 - h00, h11 - h10), b = Math.hypot(h11 - h01, h01 - h00);
+        if (a > m) m = a;
+        if (b > m) m = b;
+      }
+    }
+    this.maxSlope = Math.max(this.maxSlope, m / this.cell);
+  }
+
+  /**
+   * A shell crater in the height grid: a bowl `depth` deep and `radius` across with a low rim of thrown-up earth.
+   * Ground above the sea stays above it (a bowl dug below the water plane would show the flat sea through the sand),
+   * so on the low wet flat the crater is only as deep as the ground allows. Returns the radius it changed.
+   */
+  crater(x: number, z: number, radius: number, depth: number): number {
+    const rim = radius * 1.5;
+    const floor = this.terrain.waterLevel + 0.12;
+    this.modifyHeight(x, z, rim, (h, d) => {
+      if (d < radius) {
+        const dug = h - depth * (1 - (d / radius) ** 2);
+        return h > floor ? Math.max(dug, floor) : h;
+      }
+      return h + depth * 0.25 * (1 - (d - radius) / (rim - radius));
+    });
+    return rim;
   }
 
   /** Lowers or raises the heightfield in a disc (craters, flattened building pads). */
@@ -75,6 +120,7 @@ export class CollisionWorld {
         if (d <= radius) this.heights[j * this.cols + i] = fn(this.heights[j * this.cols + i], d);
       }
     }
+    if (Number.isFinite(this.maxSlope)) this.slopeIn(i0 - 1, i1, j0 - 1, j1);
   }
 
   heightAt(x: number, z: number): number {
@@ -240,12 +286,16 @@ export class CollisionWorld {
     const stamp = ++this.stamp;
     const step = HASH * 0.5;
     const n = Math.ceil(maxDist / step) + 1;
-    let lastKey = NaN;
+    let lastKey = NaN, lastI = NaN, lastJ = NaN;
     for (let s = 0; s <= n; s++) {
       const t = Math.min(s * step, maxDist);
       if (t > bestT + HASH) break;
       const px = origin.x + dir.x * t, pz = origin.z + dir.z * t;
       const ci = Math.floor(px / HASH), cj = Math.floor(pz / HASH);
+      // the samples are half a cell apart: a sample in the same cell as the last has the same neighbourhood
+      if (ci === lastI && cj === lastJ) continue;
+      lastI = ci;
+      lastJ = cj;
       for (let dj = -1; dj <= 1; dj++) {
         for (let di = -1; di <= 1; di++) {
           const k = this.key(ci + di, cj + dj);
@@ -284,7 +334,11 @@ export class CollisionWorld {
     let prevAbove = origin.y - this.heightAt(origin.x, origin.z);
     const water = opts.water ?? false;
     const wl = this.terrain.waterLevel;
-    for (let t = tStep; t <= bestT + tStep; t += tStep) {
+    // (steps grow with the height above the ground: the ground cannot rise faster than maxSlope, so a ray well
+    // clear of it skips ahead; a ray skimming the ground still goes in steps of half a cell)
+    const climb = (this.maxSlope * 1.05 + 0.05) * Math.hypot(dir.x, dir.z) + Math.max(0, -dir.y);
+    let skip = 0;
+    for (let t = tStep; t <= bestT + tStep; t += Math.max(tStep, skip)) {
       const tt = Math.min(t, bestT);
       const x = origin.x + dir.x * tt, y = origin.y + dir.y * tt, z = origin.z + dir.z * tt;
       const ground = this.heightAt(x, z);
@@ -311,6 +365,7 @@ export class CollisionWorld {
       }
       prevAbove = above;
       prevT = tt;
+      skip = climb > 1e-3 && above > 0 ? (above * 0.9) / climb : 0;
       if (tt >= bestT) break;
     }
     void prevAbove;

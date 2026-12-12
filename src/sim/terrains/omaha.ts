@@ -220,12 +220,12 @@ function omahaRaw(x: number, z: number): number {
   const sz = shingleZ(x);
   let h: number;
   if (z < LOW) {
-    h = Math.max(-7, -0.45 - (LOW - z) * 0.014);
+    h = Math.max(-7, -0.3 - (LOW - z) * 0.022);
   } else if (z < sz - 14) {
     // the tidal flat: wet sand rising gently, a runnel (a trough the tide fills first) behind the outer sandbar
     const t = (z - LOW) / (sz - 14 - LOW);
-    h = -0.45 + 2.35 * Math.pow(t, 1.25) + 0.06 * fbm(x / 20, z / 20, 615, 2);
-    const rz = LOW + 70 + 10 * Math.sin(x / 150);
+    h = -0.3 + 2.2 * Math.pow(t, 1.25) + 0.06 * fbm(x / 20, z / 20, 615, 2);
+    const rz = LOW + 38 + 8 * Math.sin(x / 150);
     h -= 0.55 * Math.exp(-(((z - rz) / 8) ** 2));
   } else if (z < sz) {
     h = lerp(1.9, 3.7, smoothstep(sz - 14, sz, z)); // the shingle bank
@@ -276,7 +276,7 @@ export const omahaTerrain: TerrainDef = {
     return z < seaWallZ(x) + 1;
   },
   footing(x, z, h) {
-    if (h < 0) return 1 - 0.55 * smoothstep(0, 0.9, -h); // wading
+    if (h < 0) return 1 - 0.45 * smoothstep(0, 1, -h); // wading
     const sz = shingleZ(x);
     if (z > sz - 14 && z < sz + 9) return 0.72; // round shingle stones roll underfoot
     return 1;

@@ -332,6 +332,40 @@ export class TerrainRenderer {
     }
   }
 
+  /**
+   * The ground changed in a disc (a shell crater in the collision height grid): moves the vertices of the chunks
+   * already built that lie in it, and their neighbours' normals, without rebuilding the chunks. Cheap: a few dozen
+   * vertices, one buffer upload per LOD level held.
+   */
+  deform(x: number, z: number, radius: number): void {
+    const L = this.chunkSize, e = this.t.cell;
+    const v = new Vector3();
+    for (const c of this.chunks.values()) {
+      const ox = this.x0 + c.ix * L, oz = this.z0 + c.iz * L;
+      if (x + radius < ox || x - radius > ox + L || z + radius < oz || z - radius > oz + L) continue;
+      c.lods.forEach((g, lod) => {
+        if (!g) return;
+        const step = LOD_STEPS[lod], cell = e * step, n = this.cells / step, vRow = n + 1;
+        const pos = g.getAttribute('position') as BufferAttribute, nrm = g.getAttribute('normal') as BufferAttribute;
+        const r = radius + cell;
+        const i0 = Math.max(0, Math.floor((x - r - ox) / cell)), i1 = Math.min(n, Math.ceil((x + r - ox) / cell));
+        const j0 = Math.max(0, Math.floor((z - r - oz) / cell)), j1 = Math.min(n, Math.ceil((z + r - oz) / cell));
+        if (i0 > i1 || j0 > j1) return;
+        for (let j = j0; j <= j1; j++) {
+          for (let i = i0; i <= i1; i++) {
+            const k = j * vRow + i, px = ox + i * cell, pz = oz + j * cell;
+            pos.setY(k, this.height(px, pz));
+            const hl = this.height(px - e, pz), hr = this.height(px + e, pz), hd = this.height(px, pz - e), hu = this.height(px, pz + e);
+            v.set(hl - hr, 2 * e, hd - hu).normalize();
+            nrm.setXYZ(k, v.x, v.y, v.z);
+          }
+        }
+        pos.needsUpdate = true;
+        nrm.needsUpdate = true;
+      });
+    }
+  }
+
   /** Low-detail polar ring from the edge of the chunk area out to the horizon. */
   private buildHorizon(): void {
     const t = this.t;

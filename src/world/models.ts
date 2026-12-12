@@ -283,7 +283,7 @@ export function tankScene(id: string): Group | null {
 // Landing craft (tools/blender/boats.py, contract in docs/ASSET_PIPELINE.md): hull_* meshes, the RAMP_PIVOT empty with
 // the ramp_* meshes under it, _lod1 copies, SEAT_n / COXSWAIN / DOOR / MG_* / PROP empties and COL_<surface>_* boxes.
 // ---------------------------------------------------------------------------------------------
-const BOAT_IDS = ['lcvp'];
+const BOAT_IDS = ['lcvp', 'apa', 'battleship', 'destroyer'];
 const boatScenes = new Map<string, Group>();
 let boatsLoading: Promise<void> | null = null;
 

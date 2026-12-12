@@ -29,6 +29,8 @@ export class AudioSystem {
   private sfx!: GainNode;
   private noise!: AudioBuffer;
   private readonly listener = new Vector3();
+  /** Where the listener (the camera) faces, flat or not (the soldiers' level of detail reads it). */
+  readonly listenerFwd = new Vector3(0, 0, -1);
   private volume = 0.8;
   /** Time of the last loud nearby sound (birds fall silent). */
   private lastLoud = -1e9;
@@ -206,6 +208,7 @@ export class AudioSystem {
   setListener(pos: Vector3, forward: Vector3): void {
     if (!Number.isFinite(pos.x + pos.y + pos.z + forward.x + forward.y + forward.z)) return;
     this.listener.copy(pos);
+    this.listenerFwd.copy(forward);
     if (!this.ctx) return;
     const l = this.ctx.listener;
     if (l.positionX) {

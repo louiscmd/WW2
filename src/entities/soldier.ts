@@ -19,10 +19,14 @@ import { mat, PALETTE } from '../world/assets';
 import type { BattleContext, BoatRide, Combatant, EntityHit, HitResponse } from './types';
 import { soldierAsset, weaponModel } from '../world/models';
 import { RiggedSoldier } from './riggedSoldier';
+import { simplify } from './crowd';
 import type { DeathHit } from './ragdoll';
 import type { Horse } from './horse';
 import { canFireMounted, MOUNTED_SPREAD } from '../sim/horses';
 import { WeaponState } from './weapon';
+
+/** Vertex clustering cell of a baked body (m). */
+const BODY_CLUSTER_M = 0.035;
 
 let nextId = 1;
 const FORGIVING = { ...DEFAULT_INJURY, bleedFactor: 0.015 };
@@ -383,6 +387,10 @@ export class Soldier implements Combatant {
   /** Recent hits taken (newest last, at most 8): when, from which direction, how much health it cost. The HUD reads it. */
   readonly hitLog: { time: number; dir: Vector3; dmg: number; zone: string; blast: boolean }[] = [];
   inVehicle = false;
+  /** Drawn as a distant impostor (crowd.ts): his figure is hidden and not animated. */
+  impostor = false;
+  /** Puts the figure back (set by the crowd while he is an impostor): called when he dies. */
+  unimpostor: (() => void) | null = null;
   /** The horse he rides (horse.ts pins him to the saddle; he stays a combatant and can be shot off). */
   mount: Horse | null = null;
   /** In a landing craft's well (src/entities/boat.ts): the boat carries him, he does not walk. */
@@ -902,6 +910,7 @@ export class Soldier implements Combatant {
     } else if (!this.alive) {
       this.deathTime += dt;
     }
+    if (this.impostor && !this.alive) this.unimpostor?.();
     if (!this.inVehicle && !this.alive && this.model instanceof RiggedSoldier) {
       // Dead: the ragdoll moves the body in world space; the model root stays where he fell.
       const m = this.model;
@@ -937,7 +946,7 @@ export class Soldier implements Combatant {
         } else this.model.ride = null;
       }
       this.animAcc += dt;
-      const every = this.lod === 0 || this.isPlayer ? 1 : this.lod === 1 ? 2 : 4;
+      const every = this.lod === 0 || this.isPlayer ? 1 : this.lod === 1 ? 2 : this.lod === 2 ? 4 : 8;
       if (this.model instanceof RiggedSoldier) {
         this.model.ik = this.lod < 2 || this.isPlayer;
         // what the hands are doing besides holding the weapon: reloading, working the bolt, throwing
@@ -947,7 +956,7 @@ export class Soldier implements Combatant {
         else if (w.spec.mode === 'bolt' && w.cooldown > 0 && w.cycleTotal > 0.5) this.model.setAction('bolt', w.cyclePhase, true);
         else this.model.setAction('none', 0, false);
       }
-      if (++this.animFrame % every === 0) {
+      if (++this.animFrame % every === 0 && !this.impostor) {
         this.model.animate(this.animAcc, this.mount ? 0 : this.vault ? 1.2 : Math.hypot(this.vel.x, this.vel.z), this.vault ? 'crouch' : this.stance, this.pitch, this.alive, this.deathTime, this.sprinting);
         this.animAcc = 0;
       }
@@ -1139,7 +1148,13 @@ export class Soldier implements Combatant {
    */
   bakedBody(): BufferGeometry | null {
     if (!this.frozen || !(this.model instanceof RiggedSoldier)) return null;
-    if (this.baked === undefined) this.baked = this.model.bakeFar();
+    if (this.baked === undefined) {
+      // (merged a few centimetres a cell: the baked body is drawn only beyond the nearest bodies, 14 m and more
+      // off, and five hundred of them at full detail were three million triangles on Omaha)
+      const full = this.model.bakeFar();
+      this.baked = full ? simplify(full, BODY_CLUSTER_M) : null;
+      full?.dispose();
+    }
     return this.baked;
   }
 

@@ -26,6 +26,27 @@ export interface LandingLane {
   spread: number;
 }
 
+/**
+ * The ships off an assault beach (Omaha, src/game/fleet.ts): the transports that lower the landing craft from their
+ * davits, the warships that fire on the bluffs. With a fleet the landing side's AI comes ashore only by boat, from the
+ * transports (a pool sized from its tickets): a first wave already formed up and running in at the start, then a boat
+ * whenever the force ashore has room, each `boatLoad` men.
+ */
+export interface FleetDef {
+  transports: { name: string; x: number; z: number; yaw: number }[];
+  warships: { kind: 'battleship' | 'destroyer'; name: string; x: number; z: number; yaw: number; target: 'bluffs' | 'draw' }[];
+  /** The first wave: `boats` boats of `men` each, line abreast from xFrom to xTo, `startOut` m out from where they land. */
+  firstWave: { boats: number; men: number; xFrom: number; xTo: number; startOut: number };
+  /** Where the later boats land: anywhere along this stretch (x), at the lanes' z. */
+  landFrom: number;
+  landTo: number;
+  boatLoad: number;
+  /** Men in boats (loading and under way) may exceed the force ashore by this share of it. */
+  afloatShare: number;
+  /** Seconds between two boats lowered. */
+  launchGap: number;
+}
+
 export interface SpawnDef {
   id: string;
   name: string;
@@ -79,7 +100,13 @@ export interface ScenarioDef {
    * An assault landing: the side's soldiers (players who choose a boat spawn, and `aiShare` of the AI reinforcements)
    * come in by landing craft along the lanes.
    */
-  landing?: { faction: Faction; lanes: LandingLane[]; aiShare: number; cap?: number };
+  landing?: { faction: Faction; lanes: LandingLane[]; aiShare: number; cap?: number; fleet?: FleetDef };
+  /** Shells, mortar bombs and bombs dig craters in the ground (the height grid and the terrain follow; Omaha). */
+  craters?: boolean;
+  /** The defender's emplaced guns fire on registered lines: their crews' laying error times this (Omaha 0.5). */
+  registeredFire?: number;
+  /** Seconds between two AI reinforcements of each side (default 2.5 for the attacker, 4 for the defender). */
+  reinforceS?: Partial<Record<number, number>>;
   /** Infantry missions: AI tanks per side, starting at the side's main base. */
   extraTanks?: Record<number, string[]>;
   /** Replaces the map's default AI convoys (empty = none). */

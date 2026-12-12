@@ -70,6 +70,8 @@ function markEntity(c: Combatant, point: Vector3, dir: Vector3, m: Munition, ctx
   decals.attachMark(root, _from, dir, 3, Math.random() < 0.6 ? DecalCell.steelA : DecalCell.steelB, (big ? 0.18 : 0.085) * (0.85 + Math.random() * 0.35), { byPart: true });
 }
 
+const _end = new Vector3();
+
 export class ProjectileSystem {
   private readonly list: Projectile[] = [];
   private readonly segs: TracerSegment[] = [];
@@ -140,9 +142,17 @@ export class ProjectileSystem {
       const stat = ctx.world.col.raycast(origin, dir, remaining, { water: true });
       let best: { c: Combatant; t: number } | null = null;
       let bestT = stat ? stat.distance : remaining;
+      // the segment's box (a cheap test before the distance to the segment: hundreds of men, hundreds of bullets)
+      const ex = origin.x + dir.x * bestT, ey = origin.y + dir.y * bestT, ez = origin.z + dir.z * bestT;
+      const x0 = Math.min(origin.x, ex), x1 = Math.max(origin.x, ex), y0 = Math.min(origin.y, ey), y1 = Math.max(origin.y, ey);
+      const z0 = Math.min(origin.z, ez), z1 = Math.max(origin.z, ez);
       for (const c of combatants) {
-        if (!c.alive || p.ignore.has(c)) continue;
-        if (pointSegmentDistance(c.center, origin, origin.clone().addScaledVector(dir, bestT)) > c.boundRadius) continue;
+        if (!c.alive) continue;
+        const r = c.boundRadius, cc = c.center;
+        if (cc.x < x0 - r || cc.x > x1 + r || cc.z < z0 - r || cc.z > z1 + r || cc.y < y0 - r || cc.y > y1 + r) continue;
+        if (p.ignore.has(c)) continue;
+        _end.copy(origin).addScaledVector(dir, bestT);
+        if (pointSegmentDistance(cc, origin, _end) > r) continue;
         const hit = c.raycast(origin, dir, bestT);
         if (hit && hit.t < bestT) {
           bestT = hit.t;
@@ -290,8 +300,11 @@ export class ProjectileSystem {
         }
       }
     }
+    const x0 = Math.min(a.x, p.pos.x) - 3, x1 = Math.max(a.x, p.pos.x) + 3, z0 = Math.min(a.z, p.pos.z) - 3, z1 = Math.max(a.z, p.pos.z) + 3;
     for (const s of this.suppressible) {
       if (s.faction === p.faction) continue;
+      const c = s.center;
+      if (c.x < x0 || c.x > x1 || c.z < z0 || c.z > z1) continue;
       const d = pointSegmentDistance(s.center, a, p.pos);
       if (d < 3) {
         s.suppress(p.m.diameterMm >= 20 ? 0.35 : 0.12);

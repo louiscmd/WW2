@@ -21,6 +21,12 @@ export interface MapLayout {
   spawns: Record<number, Vec2[]>;
   /** Heavy machine-gun nests and anti-aircraft guns, in placing order (the network ids follow it). */
   emplacements?: EmplacementDef[];
+  /**
+   * Defenders' posts (trenches, rifle pits, mortar pits): the defending side's starting men are placed at them and
+   * hold them (out of the squads) instead of gathering at the objectives. kind 'mortar': a mortar crew (the battle
+   * script fires the mortar while a man is at it).
+   */
+  posts?: { x: number; z: number; kind: 'rifle' | 'mortar' }[];
   /** Optional ambient bombardment source (e.g. the battleship). */
   bombardFrom?: Vector3;
   bombardArea?: { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -72,7 +78,7 @@ export function bearingTo(from: Vec2, to: Vec2): number {
 }
 
 /** Bore height of the mounts, for the parapets (src/sim/emplaced.ts boreHeight). */
-const BORE: Record<string, number> = { ckm_wz30: 0.55, ckm_wz08: 0.6, mg34_lafette: 0.42, bofors_wz36: 1.55, flak30: 0.95 };
+const BORE: Record<string, number> = { ckm_wz30: 0.55, ckm_wz08: 0.6, mg34_lafette: 0.42, mg42_lafette: 0.42, bofors_wz36: 1.55, flak30: 0.95 };
 
 /**
  * A sandbagged position for an emplaced weapon, built the way the field manuals drew them, and its entry

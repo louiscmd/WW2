@@ -50,6 +50,11 @@ interface Exit {
   len: number;
 }
 
+/** Metres a second a boat comes down in the davit falls. */
+const LOWER_MS = 1.4;
+/** The compressed run across the transport area (see LandingCraft.transitBeyond). */
+const TRANSIT_X = 3.2;
+
 export class LandingCraft implements Combatant, BoatRide {
   readonly id = nextId++;
   readonly kind = 'boat' as const;
@@ -88,6 +93,13 @@ export class LandingCraft implements Combatant, BoatRide {
   openRequested = false;
   /** Men to wait for before setting off (a later wave; LandingDirector), see BoatInputs.minLoad. */
   minLoad = 1;
+  /** Lowered from a transport's davits: the keel this far above the water still (it comes down at LOWER_MS). */
+  lower = 0;
+  /**
+   * Out in the transport area: the boat covers open water further than `transitBeyond` m from its landing point at
+   * TRANSIT_X times its speed (the run-in of hours, compressed), and goes back to `home` (its transport) at it.
+   */
+  transitBeyond = 0;
   /** Places kept empty round the local player's (so his first-person view is not inside the next man's helmet). */
   private readonly reserved = new Set<number>();
   private rampPivot: Object3D;
@@ -129,7 +141,7 @@ export class LandingCraft implements Combatant, BoatRide {
           const i = Number(o.name.slice(5)) - 1;
           if (i >= 0 && i < this.seatPos.length) this.seatPos[i].copy(o.position);
         }
-        if ((o as Mesh).isMesh) (o.name.endsWith('_lod1') ? this.lod1 : this.lod0).push(o);
+        if ((o as Mesh).isMesh) (/_lod1(_\d+)?$/.test(o.name) ? this.lod1 : this.lod0).push(o);
       });
       if (pivot) this.rampPivot = pivot;
       for (const o of this.lod1) o.visible = false;
@@ -342,8 +354,10 @@ export class LandingCraft implements Combatant, BoatRide {
   private simulate(dt: number, ctx: BoatWorld, wl: number): void {
     const aboard = this.occupants + this.exiting.length + (this.run.phase === 'open' ? this.standingInWell(ctx) : 0);
     const was = this.run.phase;
+    if (this.lower > 0) this.lower = Math.max(0, this.lower - LOWER_MS * dt);
     const entered = stepBoatRun(this.run, {
-      aboard, capacity: this.seats.length, grounded: this.touchesBottom(ctx), openNow: this.openRequested, destroyed: !this.alive,
+      // still in the falls: she does not set off before she is in the water
+      aboard: this.lower > 0 ? 0 : aboard, capacity: this.seats.length, grounded: this.touchesBottom(ctx), openNow: this.openRequested, destroyed: !this.alive,
       minLoad: this.minLoad,
     }, dt);
     if (entered) this.onPhase(entered, was, ctx);
@@ -353,11 +367,15 @@ export class LandingCraft implements Combatant, BoatRide {
     if (p === 'underway') {
       const dx = this.target.x - this.pos.x, dz = this.target.z - this.pos.z;
       this.steerTo(Math.atan2(-dx, -dz), dt);
-      want = LCVP.speed * (this.boatAhead(ctx) ? 0.25 : 1);
+      const far = this.transitBeyond > 0 && Math.hypot(dx, dz) > this.transitBeyond;
+      want = LCVP.speed * (this.boatAhead(ctx) ? 0.25 : far ? TRANSIT_X : 1);
     } else if (p === 'retracting') want = -LCVP.reverseSpeed;
     else if (p === 'leaving') {
       this.steerTo(Math.atan2(-(this.home.x - this.pos.x), -(this.home.z - this.pos.z)), dt * 1.4);
-      want = LCVP.speed;
+      const out = this.transitBeyond > 0 && Math.hypot(this.target.x - this.pos.x, this.target.z - this.pos.z) > this.transitBeyond;
+      want = LCVP.speed * (out ? TRANSIT_X : 1);
+      // back alongside her transport: hoisted in (gone)
+      if (this.transitBeyond > 0 && Math.hypot(this.home.x - this.pos.x, this.home.z - this.pos.z) < 40) this.run.t = Math.max(this.run.t, 1e3);
     }
     const acc = p === 'sunk' ? 0.8 : 0.55;
     this.speed += clamp(want - this.speed, -acc * dt * 1.6, acc * dt);
@@ -378,8 +396,8 @@ export class LandingCraft implements Combatant, BoatRide {
       this.pitch *= Math.max(0, 1 - dt * 4);
       this.roll *= Math.max(0, 1 - dt * 4);
     } else {
-      const heave = 0.06 * Math.sin(1.4 * t + ph[0]) + 0.035 * Math.sin(2.3 * t + ph[1]);
-      this.pos.y = wl - LCVP.draft + heave;
+      const heave = this.lower > 0 ? 0 : 0.06 * Math.sin(1.4 * t + ph[0]) + 0.035 * Math.sin(2.3 * t + ph[1]);
+      this.pos.y = wl - LCVP.draft + heave + this.lower;
       const trim = 0.026 * clamp(this.speed / LCVP.speed, 0, 1);
       this.pitch = trim + 0.022 * Math.sin(1.1 * t + ph[2]) + 0.012 * Math.sin(2.7 * t + ph[3]);
       this.roll = 0.028 * Math.sin(0.83 * t + ph[3]) + 0.01 * Math.sin(1.9 * t + ph[0]);

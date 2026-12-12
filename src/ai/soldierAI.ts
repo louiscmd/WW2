@@ -170,6 +170,9 @@ export function aimAngles(eye: Vector3, aimPoint: Vector3, body: Vector3, half: 
   return { yaw, pitch: clamp(pitch, lo, hi) };
 }
 
+/** Scratch list for perceive (one man thinks at a time). */
+const _cands: { c: Combatant; score: number }[] = [];
+
 export class SoldierAI {
   readonly s: Soldier;
   order: AIOrder | null = null;
@@ -218,6 +221,10 @@ export class SoldierAI {
   playerLed = false;
   /** Level of detail: 0 near the player, 1 middle distance, 2 far (thinks less often). */
   lod = 0;
+  /** Time not yet simulated (a distant man's AI skipped a step: Battle.update). */
+  lagDt = 0;
+  /** A defender posted in a trench or pit (MapLayout.posts): he holds it, out of the squads. */
+  post: { x: number; z: number } | null = null;
   private suppressWait = 0;
   // ---- stuck recovery (escalates while no progress is made) ----
   /** 0 = fine; 1 re-plan, 2 detour, 3 another position, 4 ask the squad, 5 hold where he stands. */
@@ -339,29 +346,40 @@ export class SoldierAI {
     const eye = s.eye();
     const fwd = s.forwardFlat();
     let best: Combatant | null = null;
-    let bestScore = Infinity;
     let bestExposure: Exposure = 'full';
     const recentlyHit = ctx.time - s.lastHitTime < 3;
+    // in range and in view, scored by distance and kind; then the sight picture (rays) for the best few only: on a
+    // crowded beach a man would otherwise test the sight to every one of two hundred enemies
+    const vis = ctx.world.visibility();
+    const cos75 = Math.cos(75 * DEG);
+    const cands = _cands;
+    cands.length = 0;
     for (const c of ctx.combatants()) {
       if (!c.alive || c.faction === s.faction || !isThreat(c)) continue;
+      const dx = c.center.x - eye.x, dz = c.center.z - eye.z;
+      const range = Math.min(c.kind === 'aircraft' ? 500 : c.kind === 'tank' ? 450 : 260, vis * (c.kind === 'soldier' ? 1 : 1.3));
+      if (Math.abs(dx) > range || Math.abs(dz) > range) continue;
       const d = c.center.distanceTo(eye);
-      const range = Math.min(c.kind === 'aircraft' ? 500 : c.kind === 'tank' ? 450 : 260, ctx.world.visibility() * (c.kind === 'soldier' ? 1 : 1.3));
       if (d > range) continue;
-      const to = c.center.clone().sub(eye).setY(0).normalize();
-      const inFov = to.dot(fwd) > Math.cos(75 * DEG) || recentlyHit || d < 25;
+      const fl = Math.hypot(dx, dz) || 1;
+      const inFov = (dx * fwd.x + dz * fwd.z) / fl > cos75 || recentlyHit || d < 25;
       if (!inFov) continue;
-      const pic = sightPicture(c, eye, (a, b) => ctx.world.col.lineOfSight(a, b));
-      if (!pic) continue;
       let score = d;
       if (c.kind === 'tank') score *= s.cls === InfantryClass.AntiTank ? 0.3 : 3;
       if (c.kind === 'aircraft') score *= 4;
       if (c === this.target) score *= 0.7;
-      if (score < bestScore) {
-        bestScore = score;
-        best = c;
-        bestExposure = pic.exposure;
-      }
+      cands.push({ c, score });
     }
+    cands.sort((a, b) => a.score - b.score);
+    const tries = Math.min(cands.length, this.lod === 0 ? 8 : 5);
+    for (let i = 0; i < tries; i++) {
+      const pic = sightPicture(cands[i].c, eye, (a, b) => ctx.world.col.lineOfSight(a, b));
+      if (!pic) continue;
+      best = cands[i].c;
+      bestExposure = pic.exposure;
+      break;
+    }
+    cands.length = 0;
     this.exposure = bestExposure;
     if (best && best !== this.target) {
       // reaction, plus the time to make out a man far off (less if he gives himself away by firing)
@@ -391,6 +409,8 @@ export class SoldierAI {
     const good: { c: CoverPoint; score: number }[] = [];
     let bestScore = Infinity;
     for (const c of ctx.world.cover) {
+      // (the cheap box test first: a beach has a thousand cover points, obstacles and shell holes)
+      if (Math.abs(c.x - near.x) > maxDist || Math.abs(c.z - near.z) > maxDist) continue;
       if (c.claimedBy !== -1 && c.claimedBy !== this.s.id) continue;
       const avoid = this.avoidCover.get(c);
       if (avoid !== undefined && avoid > this.now) continue;
@@ -434,8 +454,11 @@ export class SoldierAI {
 
   /** False if a friendly soldier stands near the line between the shooter and the target. */
   private lineOfFireClear(ctx: BattleContext, eye: Vector3, target: Vector3, dist: number): boolean {
+    const x0 = Math.min(eye.x, target.x) - 1.2, x1 = Math.max(eye.x, target.x) + 1.2;
+    const z0 = Math.min(eye.z, target.z) - 1.2, z1 = Math.max(eye.z, target.z) + 1.2;
     for (const c of ctx.combatants()) {
       if (c === this.s || !c.alive || c.faction !== this.s.faction || c.kind !== 'soldier') continue;
+      if (c.center.x < x0 || c.center.x > x1 || c.center.z < z0 || c.center.z > z1) continue;
       const d = c.center.distanceTo(eye);
       if (d > dist || d < 0.5) continue;
       if (pointSegmentDistance(c.center, eye, target) < 1.1) return false;

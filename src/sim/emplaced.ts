@@ -135,6 +135,17 @@ export const EMPLACED: readonly EmplacedSpec[] = [
     tracerEvery: 5, shot: 'mg', antiAircraft: false, shield: false, aiRange: 800, crew: 2, weightKg: 12.1 + 23.6,
   },
   {
+    // MG 42 on the Lafette 42 (the MG 34's tripod adapted): 7.92x57, roller-locked, open bolt, about 1,200 rounds a
+    // minute, quick barrel change, 50-round belts joined to 250/300 in the box; the gun of the Atlantic Wall's Tobruks
+    // and trenches at Omaha. The model is the MG 34 on its Lafette (stand-in until an MG 42 model exists).
+    id: 'mg42_lafette', name: 'MG 42 (Lafette 42)', side: DE, model: 'mg34_lafette', mount: 'Lafette 42 tripod, MGZ 34 sight',
+    munition: '792_ss', muzzleVelocity: 755, rpm: 1200, beltRounds: 300, spareBelts: 8, feedName: '300-round linked belt (6 x 50)', beltChangeS: 5,
+    traverseDeg: 35, elevMinDeg: -18, elevMaxDeg: 18, slewDegS: 95, dispersionDeg: 0.14, sightFov: 22, sightMaxRange: 3500,
+    boreHeight: 0.42, muzzleForward: 0.75, seatBack: 1.25, gunnerStance: 'prone', feedSide: -1,
+    cooling: 'air', waterL: 0, waterCans: 0, spareBarrels: 3, serviceS: 5, closedBolt: false,
+    tracerEvery: 5, shot: 'mg', antiAircraft: false, shield: false, aiRange: 900, crew: 2, weightKg: 11.6 + 20.5,
+  },
+  {
     id: 'bofors_wz36', name: '40 mm Bofors wz. 36', side: PL, model: 'bofors_wz36', mount: 'carriage on jacks, ring sight',
     munition: '40_bofors_he', muzzleVelocity: 850, rpm: 120, beltRounds: 4, spareBelts: 60, feedName: '4-round clip', beltChangeS: 2.0,
     traverseDeg: 180, elevMinDeg: -5, elevMaxDeg: 90, slewDegS: 32, dispersionDeg: 0.12, sightFov: 50, sightMaxRange: 3000,
