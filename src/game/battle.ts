@@ -2318,6 +2318,10 @@ export class Battle implements BattleContext {
   }
 
   dispose(): void {
+    // Frozen bodies detached from the scene graph: put them back so World.dispose frees their skeletons
+    // (bone textures) and materials too.
+    for (const [s, parent] of this.bodyParents) if (!s.model.root.parent) parent.add(s.model.root);
+    this.bodyParents.clear();
     setActiveNations();
     setBattleTanks();
     this.net?.dispose();

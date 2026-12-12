@@ -389,5 +389,8 @@ export class World {
     });
     this.scene.environment?.dispose();
     this.sun.shadow.map?.dispose();
+    // Detach everything, so a stray reference to one object (a cached model, a closure) cannot keep the whole
+    // battle's scene graph alive in memory.
+    this.scene.clear();
   }
 }
