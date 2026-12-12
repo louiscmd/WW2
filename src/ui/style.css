@@ -416,3 +416,20 @@ table.binds td, table.binds th { padding: 3px 8px; }
 /* Reward pop-up (server-granted rewards such as "Number 1 player") */
 .poster.reward { border-color: #c9a646; }
 .reward-coins { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 18px 0 6px; font-family: var(--stencil); font-size: 40px; letter-spacing: 0.04em; color: #8a6510; }
+
+/* Several new updates at once: every card side by side, one OK button for all */
+.poster.multi { width: min(1180px, 100%); }
+.poster-head { font-family: var(--stencil); letter-spacing: 0.14em; font-size: 20px; text-transform: uppercase; color: #6b2a1e; margin-bottom: 12px; }
+.poster-cards { display: grid; gap: 16px; }
+.poster.multi .poster-cards { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.poster.multi .poster-card { background: rgba(255,255,255,0.18); border: 1px solid rgba(35,31,22,0.25); padding: 12px 14px 14px; display: flex; flex-direction: column; }
+.poster.multi .poster-card h2 { font-size: 22px; }
+.poster.multi .poster-card p { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.poster.multi .poster-card .row { margin-top: auto; padding-top: 12px; }
+.poster.multi .poster-art { height: 64px; }
+.poster.multi .poster-art span { font-size: 26px; border-width: 2px; padding: 0 8px; white-space: nowrap; }
+.poster.multi .poster-card h2 { margin: 10px 0 4px; }
+.poster-more { margin-top: 10px; color: #4a4232; }
+.poster-ok { justify-content: center; }
+.poster.multi .poster-ok { position: sticky; bottom: -20px; margin: 14px -22px -20px; padding: 12px 0 16px; background: linear-gradient(180deg, rgba(207,194,158,0), #cfc29e 35%); }
+.poster-ok .btn { min-width: 160px; text-align: center; justify-content: center; }

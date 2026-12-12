@@ -19,6 +19,13 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-news-cards',
+    date: '2026-12-12',
+    title: 'Every new update at once',
+    text: 'When a big update brings several new things, all their cards now show together when you open the game. Press OK to close them all.',
+    art: { word: 'NEW', tone: 'olive' },
+  },
+  {
     id: '2026-12-12-omaha-crackle', date: '2026-12-12', title: 'Omaha sound: no more crackling',
     text: 'The crackle and choking on a busy beach are gone. The whole battle was mixed too hot and pushed through the safety limiter and clipper all the time, which bent every gunshot into a crunchy, breaking-up sound. It now sits at a proper level with room to spare, so close shots stay clean and only the very loudest blasts are held back. A machine-gun round cut short to make room for a louder one now fades out instead of popping, bursts stay on their rhythm even when a frame comes late, and the sound engine does about a third less work on Omaha, with a slightly larger buffer so it never runs dry while the beach is at its busiest. Distant gunfire still on its way to you (sound takes a few seconds to cross the beach) no longer sits ready in the sound engine the whole time, which halves what it carries at once, the loudest peaks now stay below the point where the clipper bends them, and every sound ends in a tiny fade instead of a click.',
     art: { word: 'CLEAN', tone: 'steel' },

@@ -36,7 +36,16 @@ import { Battle, DeployChoice, SpawnState } from '../game/battle';
 import { ScenarioDef, SCENARIOS } from '../game/scenarios';
 import { buildStamp } from './buildInfo';
 import { coinTally, formatCoins, tallySummary } from '../game/coins';
-import { loadSeen, markSeen, NEWS, type NewsItem, newestUnseen, newsDate } from './news';
+import { loadSeen, markSeen, NEWS, type NewsItem, newsDate } from './news';
+
+/** Most update cards shown at once in the pop-up; the rest wait in the What's new page. */
+const POSTER_MAX = 6;
+/** Updates not seen yet, newest first. A first visit (nothing seen) shows only the newest day's updates. */
+export function unseenNews(news: readonly NewsItem[] = NEWS, seen: ReadonlySet<string> = loadSeen()): NewsItem[] {
+  const list = news.filter((n) => !seen.has(n.id)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  if (!seen.size && list.length) return list.filter((n) => n.date === list[0].date);
+  return list;
+}
 
 let battleList: ScenarioDef[] | null = null;
 /** Built-in battles plus the story maps in Battle Mode. */
@@ -134,8 +143,8 @@ export class Ui {
     else this.section(el.querySelector<HTMLElement>('#panel')!, section);
     if (landing) void checkGrants();
     if (landing && !this.showReward()) {
-      const n = newestUnseen(NEWS, loadSeen());
-      if (n) this.poster(n);
+      const n = unseenNews();
+      if (n.length) this.poster(n);
     }
   }
 
@@ -180,8 +189,8 @@ export class Ui {
         el.remove();
         this.posterEl = null;
         if (!this.showReward()) {
-          const n = newestUnseen(NEWS, loadSeen());
-          if (n) this.poster(n);
+          const n = unseenNews();
+          if (n.length) this.poster(n);
         }
       }
     });
@@ -208,15 +217,26 @@ export class Ui {
     } else this.mainMenu(a.open);
   }
 
-  /** Pop-up poster for an update the player has not seen; stays across menu re-renders. */
-  private poster(n: NewsItem): void {
-    if (this.posterEl) return;
+  /**
+   * Pop-up for the updates the player has not seen: one card, or every new card side by side when a big
+   * update brings several. One OK button dismisses them all; each card keeps its own Play/Open button.
+   */
+  private poster(list: NewsItem[]): void {
+    if (this.posterEl || !list.length) return;
     const el = document.createElement('div');
     el.className = 'poster-back';
-    el.innerHTML = `<div class="poster" role="dialog" aria-label="What's new">
+    const shown = list.slice(0, POSTER_MAX);
+    const more = list.length - shown.length;
+    const card = (n: NewsItem, i: number): string => `<article class="poster-card">
         <div class="poster-kicker">What's new · ${esc(newsDate(n.date))}</div>${this.posterArt(n)}
         <h2>${esc(n.title)}</h2><p>${esc(n.text)}</p>
-        <div class="row">${n.action ? `<button class="btn" data-a="go">${'play' in n.action ? 'Play' : 'Open'}</button>` : ''}<button class="btn secondary" data-a="close">Close</button></div>
+        ${n.action ? `<div class="row"><button class="btn secondary" data-go="${i}">${'play' in n.action ? 'Play' : 'Open'}</button></div>` : ''}
+      </article>`;
+    el.innerHTML = `<div class="poster${shown.length > 1 ? ' multi' : ''}" role="dialog" aria-label="What's new">
+        ${shown.length > 1 ? `<div class="poster-head">${shown.length} new updates</div>` : ''}
+        <div class="poster-cards">${shown.map(card).join('')}</div>
+        ${more > 0 ? `<p class="muted small poster-more">+${more} more in What's new</p>` : ''}
+        <div class="row poster-ok"><button class="btn" data-a="ok">OK</button></div>
       </div>`;
     const close = (): void => {
       markSeen(NEWS.map((x) => x.id));
@@ -224,13 +244,14 @@ export class Ui {
       this.posterEl = null;
     };
     el.addEventListener('click', (e) => {
-      const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
-      if (e.target === el || a === 'close') close();
-      else if (a === 'go') {
+      const t = e.target as HTMLElement;
+      const go = t.closest<HTMLElement>('[data-go]')?.dataset.go;
+      const a = t.closest<HTMLElement>('[data-a]')?.dataset.a;
+      if (go !== undefined) {
         close();
-        this.newsAction(n);
-      }
-      if (a) audio.click();
+        this.newsAction(shown[Number(go)]);
+      } else if (e.target === el || a === 'ok') close();
+      if (go !== undefined || a) audio.click();
     });
     this.root.appendChild(el);
     this.posterEl = el;
