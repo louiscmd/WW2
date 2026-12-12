@@ -168,9 +168,15 @@ export function simulateToRange(m: Munition, muzzleVelocity: number, elevationRa
     distance: 0,
   };
   let guard = 0;
+  // A round that can not carry to the range (a slow rocket aimed low at a long range) falls forever while drag eats
+  // its forward speed: stop once it is far below the line or has almost no way on (it is short; that is all a
+  // caller needs). Without this the loop ran its full two million steps, thirty times per sight setting: a
+  // multi-second freeze whenever a Panzerfaust man laid his sight on a target out of reach.
+  const floor = -Math.max(200, rangeM * 2);
   while (-p.pos.z < rangeM && guard < 2_000_000) {
     stepProjectile(p, m, dt);
     guard++;
+    if (p.pos.y < floor || (p.vel.z > -0.5 && p.pos.y < 0)) break;
   }
   return p;
 }

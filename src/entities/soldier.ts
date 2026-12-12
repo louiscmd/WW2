@@ -817,7 +817,7 @@ export class Soldier implements Combatant {
       this.lastBlastWeapon = w.spec.name;
       audio.rocketLaunch(this.eye(), w.spec.disposable === true);
       this.backblast(ctx);
-    } else audio.shot(SHOT_KIND[w.spec.category] ?? 'rifle', this.eye());
+    } else audio.shot(SHOT_KIND[w.spec.category] ?? 'rifle', this.eye(), { own: this.isPlayer });
     if (this.isPlayer && w.spec.mode === 'bolt' && w.ammo > 0) audio.boltCycle();
     if (w.clipEjected) {
       w.clipEjected = false;

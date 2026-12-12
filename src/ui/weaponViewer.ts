@@ -1,7 +1,7 @@
 // Large 3D view of a weapon for the crate screen: the authored model (same mesh as in first person)
 // under studio lighting with a reflection environment, turning slowly; drag to rotate.
 import {
-  ACESFilmicToneMapping, Box3, DirectionalLight, Group, HemisphereLight, Mesh, PCFSoftShadowMap, PerspectiveCamera, PlaneGeometry,
+  ACESFilmicToneMapping, Box3, DirectionalLight, Group, HemisphereLight, Mesh, PCFShadowMap, PerspectiveCamera, PlaneGeometry,
   PMREMGenerator, Scene, ShadowMaterial, SRGBColorSpace, Vector3, WebGLRenderer,
 } from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -53,7 +53,7 @@ export class WeaponViewer {
       this.renderer.toneMapping = ACESFilmicToneMapping;
       this.renderer.toneMappingExposure = 1.0;
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = PCFSoftShadowMap;
+      this.renderer.shadowMap.type = PCFShadowMap;
       this.renderer.setClearColor(0x000000, 0);
       const pm = new PMREMGenerator(this.renderer);
       this.scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;

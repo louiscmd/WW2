@@ -13,6 +13,96 @@ export interface EngineHandle {
 
 const SPEED_OF_SOUND = 343;
 
+/**
+ * Voice classes of the pre-rendered one-shots, each with its own cap on voices playing at once (a crowded beach
+ * fires hundreds of rounds a second: past these caps the quietest voice gives way to a louder newcomer, or the
+ * newcomer is dropped and only feeds the distant-battle bed).
+ */
+type VoiceCat = 'gun' | 'far' | 'farMg' | 'impact' | 'crack' | 'blast' | 'blastFar' | 'naval';
+/**
+ * 'farMg' is the distant report of the machine guns that define a battle (emplaced MG 34s and 42s, the scripted
+ * nest bursts at Omaha): a class of their own, so their fast tearing bursts are not crowded out by distant rifles.
+ */
+const VOICE_CAPS: Record<VoiceCat, number> = { gun: 14, far: 6, farMg: 16, impact: 8, crack: 6, blast: 8, blastFar: 4, naval: 8 };
+/** Most one-shot voices at once, all classes together. */
+export const MAX_VOICES = 48;
+/** A voice quieter than this at the listener (after distance) is not worth its nodes. */
+const INAUDIBLE = 0.003;
+
+interface Voice {
+  /** Context time it starts (later than when it was scheduled: sound takes a second to come 340 m). */
+  start: number;
+  /** Context time it ends. */
+  end: number;
+  /** Estimated level at the listener (gain over distance), the priority. */
+  lvl: number;
+  cat: VoiceCat;
+  src: AudioBufferSourceNode;
+  g: GainNode;
+}
+
+/** One gun (or a gun position) as heard: for telling a burst from single shots, and caching its occlusion. */
+interface Emitter {
+  t: number;
+  n: number;
+  occT: number;
+  occ: boolean;
+}
+
+interface PlayOpts {
+  send?: number;
+  delay?: boolean;
+  rate?: number;
+  lp?: number;
+  hrtf?: boolean;
+  /** Voice class (default 'impact'). */
+  cat?: VoiceCat;
+  /** Cut the sample after this many seconds (a short fade): the rounds of a burst, not each with its full tail. */
+  dur?: number;
+  /** The listener's own weapon: never culled, wins every voice contest. */
+  own?: boolean;
+  /** Emitter whose occlusion result is reused for a moment (a machine gun's burst costs one ray, not twenty). */
+  em?: Emitter;
+  /** Extra start delay in seconds (a few ms of jitter so repeats never phase). */
+  jitter?: number;
+  /** Weight of the voice in the contest for a place (not its loudness): a key gun's report holds its place. */
+  prio?: number;
+}
+
+/** Who fired a shot, as far as the mix cares. */
+export interface ShotOpts {
+  /** The listener's own weapon (the player's rifle, his tank's gun, the MG he mans): ducks the battle, never culled. */
+  own?: boolean;
+  /** A gun that defines the battle (an emplaced machine gun, a scripted nest's burst): every round of a burst is
+   * heard at any range, and its voices hold their places against ordinary distant fire. */
+  key?: boolean;
+}
+
+/**
+ * Voice admission (exported for tests): may a voice of `cat` at level `lvl` play, given the voices playing? Returns
+ * 'play', 'drop', or the index of the voice it should take the place of (the quietest of its class, or of all).
+ */
+export function admitVoice(voices: readonly { lvl: number; cat: string }[], cat: VoiceCat, lvl: number, caps = VOICE_CAPS, max = MAX_VOICES): 'play' | 'drop' | number {
+  let nCat = 0, minCat = -1, minAll = -1;
+  for (let i = 0; i < voices.length; i++) {
+    const v = voices[i];
+    if (v.cat === cat) {
+      nCat++;
+      if (minCat < 0 || v.lvl < voices[minCat].lvl) minCat = i;
+    }
+    if (minAll < 0 || v.lvl < voices[minAll].lvl) minAll = i;
+  }
+  if (nCat >= caps[cat]) return minCat >= 0 && lvl > voices[minCat].lvl * 1.25 ? minCat : 'drop';
+  if (voices.length >= max) return minAll >= 0 && lvl > voices[minAll].lvl * 1.25 ? minAll : 'drop';
+  return 'play';
+}
+
+/** Gain of the distant-battle bed for an activity level (sum of recent far reports, decaying over seconds). */
+export function bedLevel(activity: number): number {
+  // a soft ceiling: a heavy battle still swells and ebbs under the guns instead of sitting pinned at the top
+  return 0.18 * Math.tanh((0.025 * Math.sqrt(Math.max(0, activity))) / 0.18);
+}
+
 let soundErrors = 0;
 /** Runs a sound call so that a Web Audio error can never stop a game frame (it is logged a few times, then dropped). */
 export function safeSound(fn: () => void): void {
@@ -47,6 +137,29 @@ export class AudioSystem {
   private space: Space | null = null;
   /** Milliseconds it took to render the bank (for profiling). */
   bankMs = 0;
+  /** Everything not the listener's own (ducked under his own weapon). */
+  private world!: GainNode;
+  /** The final output after the limiter (also where a level meter listens). */
+  out!: GainNode;
+  /** One-shot voices playing (or scheduled to). */
+  private voices: Voice[] = [];
+  private readonly emitters = new Map<string, Emitter>();
+  private emitterSweep = 0;
+  /** Distant battle: one looped bed whose level follows how much far fire there is (instead of hundreds of far one-shots). */
+  private bedGain: GainNode | null = null;
+  private activity = 0;
+  private activityT = 0;
+  private bedSet = -1;
+  private readonly lastPick = new WeakMap<object, number>();
+  /** Footsteps allowed now (token bucket: a column of men on a road is not a hundred footsteps a second). */
+  private stepTokens = 8;
+  private stepT = 0;
+  /** End times of the ramp chains running (a dozen boats grounding at once would be thousands of nodes). */
+  private ramps: number[] = [];
+  /** No sound at all (the hidden warm-up run of a battle while loading). */
+  quiet = false;
+  /** Counters for profiling: voices played, dropped (cap or inaudible), stolen. */
+  readonly stats = { played: 0, dropped: 0, stolen: 0 };
 
   get ready(): boolean {
     return this.ctx !== null;
@@ -95,15 +208,39 @@ export class AudioSystem {
       if (this.ctx && muted() && this.ctx.state === 'running') void this.ctx.suspend();
     }, 300);
     if (document.hidden || muted()) void this.ctx.suspend();
-    const comp = this.ctx.createDynamicsCompressor();
-    comp.threshold.value = -14;
-    comp.ratio.value = 5;
-    this.master.connect(comp).connect(this.ctx.destination);
+    // Master chain: a gentle glue compressor, a fast limiter, then a soft clipper as the last safety, so a
+    // beach full of guns gets louder up to a point and never hard-clips into distortion.
+    const ctx = this.ctx;
+    const glue = ctx.createDynamicsCompressor();
+    glue.threshold.value = -20;
+    glue.knee.value = 10;
+    glue.ratio.value = 3;
+    glue.attack.value = 0.004;
+    glue.release.value = 0.25;
+    const trim = ctx.createGain();
+    trim.gain.value = 0.85;
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -4;
+    lim.knee.value = 0;
+    lim.ratio.value = 20;
+    lim.attack.value = 0.001;
+    lim.release.value = 0.08;
+    const clip = ctx.createWaveShaper();
+    const curve = new Float32Array(1025);
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1;
+      curve[i] = Math.tanh(1.5 * x) / Math.tanh(1.5);
+    }
+    clip.curve = curve;
+    this.out = ctx.createGain();
+    this.master.connect(glue).connect(trim).connect(lim).connect(clip).connect(this.out).connect(ctx.destination);
     this.sfx = this.ctx.createGain();
+    this.world = this.ctx.createGain();
     this.interior = this.ctx.createBiquadFilter();
     this.interior.type = 'lowpass';
     this.interior.frequency.value = 20000;
     this.sfx.connect(this.interior).connect(this.master);
+    this.world.connect(this.sfx);
     const t0 = performance.now();
     this.bank = buildSoundBank(this.ctx);
     this.bankMs = performance.now() - t0;
@@ -117,6 +254,115 @@ export class AudioSystem {
     this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.startBed();
+  }
+
+  /**
+   * The distant battle: a 10 s stereo loop of far rifle shots, machine-gun bursts and the odd shell, mixed once from
+   * the bank (wrapping round the end so it loops without a seam), low-passed, its level following the activity.
+   */
+  private startBed(): void {
+    const ctx = this.ctx!, bank = this.bank!;
+    const sr = ctx.sampleRate, len = Math.floor(10 * sr);
+    const buf = ctx.createBuffer(2, len, sr);
+    let seed = 12345;
+    const rnd = (): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    for (let ch = 0; ch < 2; ch++) {
+      const out = buf.getChannelData(ch);
+      const mix = (b: AudioBuffer, at: number, gain: number): void => {
+        const src = b.getChannelData(0);
+        const o = Math.floor(at * sr);
+        for (let i = 0; i < src.length; i++) out[(o + i) % len] += src[i] * gain;
+      };
+      for (let k = 0; k < 34; k++) {
+        const at = rnd() * 10, r = rnd();
+        if (r < 0.5) mix(bank.gunFar.rifle[k % 2], at, 0.2 + rnd() * 0.35);
+        else if (r < 0.8) {
+          const n = 4 + Math.floor(rnd() * 9), gap = 0.05 + rnd() * 0.04, g = 0.12 + rnd() * 0.2;
+          for (let i = 0; i < n; i++) mix(bank.gunFar.mg[i % 2], at + i * gap, g);
+        } else if (r < 0.92) mix(bank.gunFar.smg[k % 2], at, 0.15 + rnd() * 0.2);
+        else mix(bank.blastFar.shell[0], at, 0.25 + rnd() * 0.3);
+      }
+      let m = 0;
+      for (let i = 0; i < len; i++) m = Math.max(m, Math.abs(out[i]));
+      if (m > 0) for (let i = 0; i < len; i++) out[i] *= 0.9 / m;
+    }
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1100;
+    this.bedGain = ctx.createGain();
+    this.bedGain.gain.value = 0;
+    lp.connect(this.bedGain).connect(this.world);
+    // two plays of the loop at slightly different speeds (and, the second, with its sides swapped and out of step):
+    // the 10 s and 12.2 s cycles only line up again after minutes, so no pattern repeats under the battle
+    for (const [rate, offset, swap] of [[1, 0, false], [0.82, 4.3, true]] as const) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      src.playbackRate.value = rate;
+      const g = ctx.createGain();
+      g.gain.value = 0.72;
+      if (swap) {
+        const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
+        src.connect(split);
+        split.connect(merge, 0, 1);
+        split.connect(merge, 1, 0);
+        merge.connect(g);
+      } else src.connect(g);
+      g.connect(lp);
+      src.start(ctx.currentTime, offset);
+    }
+  }
+
+  /** Far fire adds to the activity the bed follows (decays with a 4 s time constant). */
+  private feed(amount: number): void {
+    const now = performance.now() / 1000;
+    this.activity = this.activity * Math.exp(-(now - this.activityT) / 4) + amount;
+    this.activityT = now;
+  }
+
+  /** Brings the bed to the activity (called every frame with the listener). */
+  private updateBed(): void {
+    if (!this.ctx || !this.bedGain) return;
+    const now = performance.now() / 1000;
+    const a = this.activity * Math.exp(-(now - this.activityT) / 4);
+    // a slow, irregular swell (two unrelated periods), so even a battle at full pitch ebbs and surges
+    const g = bedLevel(a) * (0.82 + 0.18 * Math.sin(now * 0.41) * Math.sin(now * 0.157 + 1.3));
+    if (Math.abs(g - this.bedSet) > 0.004) {
+      this.bedSet = g;
+      this.bedGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.8);
+    }
+  }
+
+  /** The listener's own weapon fired: the battle around dips for a moment so his shot stays clear. */
+  private duck(depth: number): void {
+    const now = this.ctx!.currentTime;
+    const p = this.world.gain;
+    p.cancelScheduledValues(now);
+    p.setTargetAtTime(depth, now, 0.006);
+    p.setTargetAtTime(1, now + 0.09, 0.22);
+  }
+
+  /** Drops the voices that have ended. */
+  private prune(now: number): void {
+    const v = this.voices;
+    let j = 0;
+    for (let i = 0; i < v.length; i++) if (v[i].end > now) v[j++] = v[i];
+    v.length = j;
+  }
+
+  /** A gun or position heard from about here (4 m cells) firing `kind`. */
+  private emitter(kind: string, pos: Vector3): Emitter {
+    const key = `${kind}:${Math.round(pos.x / 4)}:${Math.round(pos.y / 4)}:${Math.round(pos.z / 4)}`;
+    let e = this.emitters.get(key);
+    if (!e) {
+      e = { t: -1e9, n: 0, occT: -1e9, occ: false };
+      this.emitters.set(key, e);
+    }
+    return e;
   }
 
   /** Reverberation of the surroundings (open field, forest, town, inside a building). */
@@ -140,52 +386,128 @@ export class AudioSystem {
     return this.listener;
   }
 
-  private play(buf: AudioBuffer, pos: Vector3, gain: number, ref: number, opts: { send?: number; delay?: boolean; rate?: number; lp?: number; hrtf?: boolean } = {}): void {
+  private play(buf: AudioBuffer, pos: Vector3, gain: number, ref: number, opts: PlayOpts = {}): boolean {
     const ctx = this.ctx!;
+    if (!Number.isFinite(gain) || gain <= 0) return false;
     const dist = pos.distanceTo(this.listener);
-    const t = this.at(ctx.currentTime + (opts.delay === false ? 0 : Math.min(3, dist / SPEED_OF_SOUND)) + 0.005);
+    // level at the listener (the panner's inverse law), the voice's priority; the listener's own gun always wins
+    const heard = gain * Math.min(1, ref / Math.max(ref, dist));
+    const lvl = heard * (opts.own ? 8 : opts.prio ?? 1);
+    if (heard < INAUDIBLE) {
+      this.stats.dropped++;
+      return false;
+    }
+    const now = ctx.currentTime;
+    this.prune(now);
+    const cat = opts.cat ?? 'impact';
+    const t = this.at(now + (opts.delay === false ? 0 : Math.min(3, dist / SPEED_OF_SOUND)) + 0.005 + (opts.jitter ?? 0));
+    const rate = opts.rate ?? 1;
+    const full = buf.duration / rate;
+    // the contest is with the voices sounding when this one starts (a report still on its way from a far gun does not
+    // take a near one's place, nor the other way round)
+    const rivals = this.voices.filter((v) => v.start <= t + 0.02 && v.end > t);
+    const a = admitVoice(rivals, cat, lvl);
+    if (a === 'drop') {
+      this.stats.dropped++;
+      return false;
+    }
+    if (typeof a === 'number') {
+      const v = rivals[a];
+      this.voices.splice(this.voices.indexOf(v), 1);
+      this.stats.stolen++;
+      try {
+        v.g.gain.cancelScheduledValues(now);
+        if (v.start > now) v.src.stop(now); // not started yet: it never sounds
+        else {
+          v.g.gain.setTargetAtTime(0, now, 0.008);
+          v.src.stop(now + 0.05);
+        }
+      } catch {
+        // already stopped
+      }
+    }
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = opts.rate ?? 1;
+    src.playbackRate.value = rate;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     let f = opts.lp ?? Math.max(700, 18000 / (1 + dist / 150));
     const g = ctx.createGain();
-    g.gain.value = gain;
-    if (this.occluder && dist > 3 && dist < 700 && this.occluder(this.listener, pos)) {
-      f = Math.max(300, f * 0.2);
-      g.gain.value *= 0.5;
+    let level = gain;
+    if (this.occluder && dist > 3 && dist < 700) {
+      // one ray per emitter per 0.3 s (a machine gun's burst, a mortar pit), one per sound otherwise
+      const em = opts.em;
+      let occ: boolean;
+      if (em && now - em.occT < 0.3) occ = em.occ;
+      else {
+        occ = this.occluder(this.listener, pos);
+        if (em) {
+          em.occT = now;
+          em.occ = occ;
+        }
+      }
+      if (occ) {
+        f = Math.max(300, f * 0.2);
+        level *= 0.5;
+      }
     }
     lp.frequency.value = f;
+    let end = t + full;
+    if (opts.dur && opts.dur < full) {
+      end = t + opts.dur;
+      g.gain.setValueAtTime(level, t);
+      g.gain.setValueAtTime(level, Math.max(t, end - 0.03));
+      g.gain.linearRampToValueAtTime(0.0001, end);
+    } else g.gain.value = level;
     const p = this.panner(pos, ref);
     if (opts.hrtf) p.panningModel = 'HRTF';
-    src.connect(lp).connect(g).connect(p).connect(this.sfx);
+    src.connect(lp).connect(g).connect(p).connect(opts.own ? this.sfx : this.world);
     const send = ctx.createGain();
     send.gain.value = (opts.send ?? 0.25) * Math.min(1, 0.35 + dist / 300);
     g.connect(send).connect(this.reverbIn);
     src.start(t);
+    if (opts.dur) src.stop(end + 0.01);
+    this.voices.push({ start: t, end, lvl, cat, src, g });
+    this.stats.played++;
+    return true;
   }
 
+  /** Voices playing now (profiling). */
+  get voiceCount(): number {
+    if (!this.ctx) return 0;
+    const now = this.ctx.currentTime;
+    this.prune(now);
+    let n = 0;
+    for (const v of this.voices) if (v.start <= now) n++;
+    return n;
+  }
+
+  /** A variation at random, never the one played last from this list (one sample twice in a row sounds canned). */
   private pick<T>(list: T[]): T {
-    return list[Math.floor(Math.random() * list.length)];
+    if (list.length < 2) return list[0];
+    const last = this.lastPick.get(list) ?? -1;
+    let i = Math.floor(Math.random() * (list.length - 1));
+    if (i >= last && last >= 0) i++;
+    this.lastPick.set(list, i);
+    return list[i];
   }
 
   /** A bullet passing the listener: supersonic crack (above about 343 m/s) and a whiz when very close or slow. */
   bulletPass(point: Vector3, miss: number, speed: number): void {
     if (!this.ctx || !this.bank) return;
-    if (speed > 360 && miss < 12) this.play(this.pick(this.bank.crack), point, Math.min(1.2, 1.1 / (0.6 + miss * 0.35)), 1, { delay: false, send: 0.15, rate: 0.95 + Math.random() * 0.1, lp: 20000, hrtf: true });
-    if (miss < 1.8 || speed < 360) this.play(this.pick(this.bank.whiz), point, Math.min(0.6, 0.5 / (0.4 + miss)), 1, { delay: false, send: 0.05, rate: 0.85 + Math.random() * 0.3, lp: 20000, hrtf: true });
+    if (speed > 360 && miss < 12) this.play(this.pick(this.bank.crack), point, Math.min(1.2, 1.1 / (0.6 + miss * 0.35)), 1, { delay: false, send: 0.15, rate: 0.95 + Math.random() * 0.1, lp: 20000, hrtf: true, cat: 'crack' });
+    if (miss < 1.8 || speed < 360) this.play(this.pick(this.bank.whiz), point, Math.min(0.6, 0.5 / (0.4 + miss)), 1, { delay: false, send: 0.05, rate: 0.85 + Math.random() * 0.3, lp: 20000, hrtf: true, cat: 'crack' });
   }
 
   /** Bullet striking a surface: a sound per material. */
   impactOn(pos: Vector3, material: ImpactKind): void {
     if (!this.ctx || !this.bank || pos.distanceTo(this.listener) > 120) return;
-    this.play(this.pick(this.bank.impact[material]), pos, material === 'metal' ? 0.5 : 0.7, 1.5, { send: 0.12, rate: 0.9 + Math.random() * 0.2 });
+    this.play(this.pick(this.bank.impact[material]), pos, material === 'metal' ? 0.5 : 0.7, 1.5, { send: 0.12, rate: 0.9 + Math.random() * 0.2, cat: 'impact' });
   }
 
   ricochet(pos: Vector3): void {
     if (!this.ctx || !this.bank || pos.distanceTo(this.listener) > 150) return;
-    this.play(this.pick(this.bank.ricochet), pos, 0.6, 2, { send: 0.2, rate: 0.85 + Math.random() * 0.3 });
+    this.play(this.pick(this.bank.ricochet), pos, 0.6, 2, { send: 0.2, rate: 0.85 + Math.random() * 0.3, cat: 'impact' });
   }
 
   /** Battle sets this so shots and explosions behind walls and hills sound muffled. */
@@ -210,6 +532,13 @@ export class AudioSystem {
     this.listener.copy(pos);
     this.listenerFwd.copy(forward);
     if (!this.ctx) return;
+    this.updateBed();
+    // forget guns not heard for a few seconds
+    const now = this.ctx.currentTime;
+    if (now - this.emitterSweep > 2) {
+      this.emitterSweep = now;
+      for (const [k, e] of this.emitters) if (now - e.t > 3 && now - e.occT > 3) this.emitters.delete(k);
+    }
     const l = this.ctx.listener;
     if (l.positionX) {
       l.positionX.value = pos.x;
@@ -303,15 +632,24 @@ export class AudioSystem {
       freq = Math.max(280, freq * 0.22);
       const g = ctx.createGain();
       g.gain.value = 0.55;
-      lp.connect(g).connect(p).connect(this.sfx);
-    } else lp.connect(p).connect(this.sfx);
+      lp.connect(g).connect(p).connect(this.world);
+    } else lp.connect(p).connect(dist < 2.5 ? this.sfx : this.world);
     lp.frequency.value = freq;
     return [lp, ctx.currentTime + delay + 0.005];
   }
 
   /** One footstep: the sound depends on the ground (grass, road, sand, wood, mud). */
   footstep(surface: string, pos: Vector3, gain: number): void {
-    if (!this.ctx || pos.distanceTo(this.listener) > 35) return;
+    if (!this.ctx) return;
+    const d = pos.distanceTo(this.listener);
+    if (d > 35) return;
+    if (d > 2.5) {
+      const now = this.ctx.currentTime;
+      this.stepTokens = Math.min(8, this.stepTokens + (now - this.stepT) * 24);
+      this.stepT = now;
+      if (this.stepTokens < 1) return;
+      this.stepTokens--;
+    }
     const [out, t] = this.chain(pos, 1.2);
     const g = gain * (0.85 + Math.random() * 0.3);
     if (surface === 'road' || surface === 'concrete') {
@@ -349,7 +687,7 @@ export class AudioSystem {
     o.stop(t + 0.25);
   }
 
-  shot(kind: ShotKind, pos: Vector3): void {
+  shot(kind: ShotKind, pos: Vector3, who: ShotOpts = {}): void {
     if (!this.ctx) return;
     const dist = pos.distanceTo(this.listener);
     if (dist > 4000) return;
@@ -359,10 +697,34 @@ export class AudioSystem {
       const near = Math.max(0, Math.min(1, 1 - (dist - 40) / (big ? 900 : 450)));
       const far = Math.max(0, Math.min(1, (dist - 60) / 300));
       const loud = big ? 1.6 : kind === 'pistol' || kind === 'smg' ? 0.8 : 1.1;
-      const rate = 0.94 + Math.random() * 0.12;
+      // who fired is told by the caller (not by distance: the third-person and chase cameras sit metres behind the
+      // player's own gun, and an AI rifleman packed beside him in a landing craft is not him)
+      const own = who.own === true;
+      const key = !own && who.key === true;
       if (dist < 400) this.lastLoud = performance.now();
-      if (near > 0.01) this.play(this.pick(this.bank.gun[kind]), pos, loud * near, big ? 12 : 6, { send: 0.3, rate });
-      if (far > 0.01) this.play(this.pick(this.bank.gunFar[kind]), pos, loud * far * 1.4, big ? 60 : 30, { send: 0.6, rate, lp: big ? 900 : 1400 });
+      // the rounds of one gun's burst: each report cut short (a fast tearing burst, not a smear of overlapping
+      // tails), the last of every few left to ring; far off only every third round is a voice of its own
+      const em = this.emitter(kind, pos);
+      const now = this.ctx.currentTime;
+      const gap = now - em.t;
+      const rapid = gap < 0.14;
+      em.n = rapid ? em.n + 1 : 0;
+      em.t = now;
+      if (dist > 180) this.feed(loud * far * (big ? 2 : 1));
+      if (own) this.duck(big ? 0.45 : 0.62);
+      if (rapid && !own && !key && dist > 200 && em.n % 3 !== 0) return;
+      const dur = rapid && em.n % 4 !== 0 ? Math.min(0.16, Math.max(0.045, gap * 1.5)) : undefined;
+      const rate = (rapid ? 0.97 : 0.94) + Math.random() * 0.12;
+      const jitter = own ? 0 : Math.random() * 0.006;
+      const prio = key ? 3 : 1;
+      // a key gun's cut-short rounds far off are one voice each (the distant report carries them), so a nest's whole
+      // burst fits in the voices a single smeared layer would take
+      const nearLayer = near > 0.01 && !(key && dur !== undefined && dist > 150);
+      if (nearLayer) this.play(this.pick(this.bank.gun[kind]), pos, loud * near, big ? 12 : 6, { send: 0.3, rate, cat: 'gun', own, em, dur, jitter, prio });
+      // a key gun's distant rounds stay short (each one a crack of its own, a few voices per gun, not a smear)
+      // (a little quieter each: with every round heard, a beach of nests sums several times louder than before)
+      const farDur = key ? (rapid ? Math.min(0.12, Math.max(0.05, gap * 1.3)) : 0.6) : dur && dur * 3;
+      if (far > 0.01) this.play(this.pick(this.bank.gunFar[kind]), pos, loud * far * (key ? 0.5 : 1), big ? 60 : 30, { send: 0.6, rate, lp: big ? 900 : 1400, cat: key ? 'farMg' : 'far', em, jitter: jitter + Math.random() * 0.02, dur: farDur, prio });
       return;
     }
     const [out, t] = this.chain(pos, kind === 'pistol' || kind === 'smg' ? 3 : 6);
@@ -432,11 +794,30 @@ export class AudioSystem {
   }
 
   /**
+   * A warship's gun (a battleship's 14-inch turret, a destroyer's 5-inch mount) heard from the beach kilometres off:
+   * a deep, long boom rolling in after the flash (the far tank-gun report slowed down, under a far heavy burst).
+   */
+  navalGun(pos: Vector3, big: boolean): void {
+    if (!this.ctx || !this.bank) return;
+    const dist = pos.distanceTo(this.listener);
+    this.feed(big ? 6 : 3);
+    const rate = (big ? 0.55 : 0.78) + Math.random() * 0.08;
+    const ref = big ? 420 : 220;
+    this.play(this.pick(this.bank.gunFar.tankGun), pos, big ? 2.4 : 1.6, ref, { send: 0.8, rate, lp: big ? 500 : 800, cat: 'naval', jitter: Math.random() * 0.03, prio: 2 });
+    if (big || dist < 1200) this.play(this.bank.blastFar.heavy[0], pos, big ? 1.1 : 0.6, ref, { send: 0.8, rate: rate * 1.1, lp: 400, cat: 'naval', jitter: 0.02, prio: 2 });
+  }
+
+  /**
    * A landing craft's ramp going down: the winch brake lets go and the cable and chain run out over the sheaves (a
    * rattle of steel links that speeds up as the ramp falls), then the steel ramp slams down into the surf.
    */
   rampChain(pos: Vector3, seconds: number): void {
-    if (!this.ctx || pos.distanceTo(this.listener) > 400) return;
+    if (!this.ctx || pos.distanceTo(this.listener) > 300) return;
+    // at most three ramps rattling at once (a wave of boats grounds together: each chain is dozens of bursts)
+    const now = this.ctx.currentTime;
+    this.ramps = this.ramps.filter((e) => e > now);
+    if (this.ramps.length >= 3) return;
+    this.ramps.push(now + seconds + 1);
     const [out, t] = this.chain(pos, 6);
     // the pawl and the first links, slowly, then faster and faster
     let at = 0;
@@ -463,8 +844,9 @@ export class AudioSystem {
       const loud = { grenade: 1.2, shell: 1.5, heavy: 1.8, bomb: 2.2 }[kind];
       const ref = { grenade: 10, shell: 18, heavy: 28, bomb: 45 }[kind];
       if (dist < 1500) this.lastLoud = performance.now();
-      if (near > 0.01) this.play(this.pick(this.bank.blast[kind]), pos, loud * near, ref, { send: 0.45, rate: 0.95 + Math.random() * 0.1 });
-      if (far > 0.01) this.play(this.bank.blastFar[kind][0], pos, loud * far * 1.5, ref * 4, { send: 0.7, lp: 700 });
+      if (dist > 250) this.feed(loud * 1.5);
+      if (near > 0.01) this.play(this.pick(this.bank.blast[kind]), pos, loud * near, ref, { send: 0.45, rate: 0.95 + Math.random() * 0.1, cat: 'blast' });
+      if (far > 0.01) this.play(this.bank.blastFar[kind][0], pos, loud * far * 1.2, ref * 4, { send: 0.7, lp: 700, rate: 0.9 + Math.random() * 0.2, cat: 'blastFar', jitter: Math.random() * 0.03 });
       return;
     }
     const size = Math.min(2.2, 0.6 + Math.cbrt(kg) * 0.5);
@@ -765,10 +1147,18 @@ export const audio = new AudioSystem();
 // exception (a schedule time the context rejects, a non-finite value) must cost at most that one sound, never the
 // frame: the public sound methods are wrapped so they can not throw into their callers, whichever file calls them.
 const GUARDED = ['bulletPass', 'impactOn', 'ricochet', 'setInterior', 'setListener', 'footstep', 'radio', 'shot', 'explosion',
-  'impact', 'nearMiss', 'hitMarker', 'click', 'boltCycle', 'engineStart', 'setRain', 'startAmbience'] as const;
+  'impact', 'nearMiss', 'hitMarker', 'click', 'boltCycle', 'engineStart', 'setRain', 'startAmbience', 'navalGun', 'rampChain',
+  'rocketLaunch', 'clipPing', 'armourHit'] as const;
+/** Sounds of the battle itself: silent while the battle runs hidden during loading (audio.quiet). */
+const BATTLE_SOUNDS = new Set<string>(['bulletPass', 'impactOn', 'ricochet', 'footstep', 'radio', 'shot', 'explosion', 'impact',
+  'nearMiss', 'hitMarker', 'engineStart', 'navalGun', 'rampChain', 'rocketLaunch', 'clipPing', 'armourHit']);
 for (const name of GUARDED) {
   const f = (audio[name] as (...a: unknown[]) => void).bind(audio);
-  (audio as unknown as Record<string, (...a: unknown[]) => void>)[name] = (...a: unknown[]) => safeSound(() => f(...a));
+  const battle = BATTLE_SOUNDS.has(name);
+  (audio as unknown as Record<string, (...a: unknown[]) => void>)[name] = (...a: unknown[]) => {
+    if (battle && audio.quiet) return;
+    safeSound(() => f(...a));
+  };
 }
 {
   const f = audio.engine.bind(audio);

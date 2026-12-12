@@ -594,7 +594,7 @@ export class EmplacedGun {
     const ignore = [this.gunner, this.loader].filter((s): s is Soldier => !!s);
     ctx.fire({ origin, velocity: dir.clone().multiplyScalar(this.spec.muzzleVelocity), munition: this.munition, source: src, tracer, ignore, fuseS: this.spec.selfDestructS });
     ctx.effects.muzzleFlash(origin, dir, this.munition.diameterMm >= 30 ? 2.2 : this.munition.diameterMm >= 20 ? 1.6 : 1.1, ctx.isPlayer(src));
-    audio.shot(this.spec.shot, origin);
+    audio.shot(this.spec.shot, origin, { own: ctx.isPlayer(src), key: this.spec.shot === 'mg' });
   }
 
   /** Steam from a boiling jacket, haze off a hot barrel. */

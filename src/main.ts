@@ -1,6 +1,6 @@
 // Entry point: renderer, game loop and state machine (menu -> briefing -> deploy -> playing -> end).
 import './ui/style.css';
-import { ACESFilmicToneMapping, PCFSoftShadowMap, PerspectiveCamera, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
+import { ACESFilmicToneMapping, PCFShadowMap, PerspectiveCamera, SRGBColorSpace, Vector3, WebGLRenderer } from 'three';
 import { audio } from './core/audio';
 import { Input } from './core/input';
 import { settings } from './core/settings';
@@ -19,8 +19,9 @@ import { account, configured, initAccount } from './online/account';
 import { buildingAsset, loadBoatModels, loadBuildingModels, loadModels, loadTankModels, loadVehicleModels } from './world/models';
 import { key } from './core/settings';
 import { checkBattle, CheckResult } from './game/acceptance';
+import { warmUp } from './game/warmup';
 
-type State = 'menu' | 'deploy' | 'playing' | 'paused' | 'ended' | 'crate' | 'map';
+type State = 'menu' | 'loading' | 'deploy' | 'playing' | 'paused' | 'ended' | 'crate' | 'map';
 
 class Game {
   readonly canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -49,7 +50,9 @@ class Game {
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    // PCF (three.js dropped PCFSoft and switched to PCF at the first shadow render, after the loading warm-up had
+    // compiled every shader for the old type: they were all compiled again in the first frames of the battle)
+    this.renderer.shadowMap.type = PCFShadowMap;
     this.input = new Input(this.canvas);
     this.hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
     this.player = new PlayerController(this.camera);
@@ -129,6 +132,8 @@ class Game {
     this.resize();
   }
 
+  /** Bumped by every startMission: a warm-up still running for an earlier one gives up. */
+  private loadTicket = 0;
   private sizeW = 0;
   private sizeH = 0;
 
@@ -150,6 +155,10 @@ class Game {
     this.room = room ?? null;
     loader.show(sc.title);
     this.ui.clear();
+    // nothing runs or draws behind the loading screen (the warm-up below drives the renderer itself)
+    this.state = 'loading';
+    this.input.enabled = false;
+    const ticket = ++this.loadTicket;
     window.setTimeout(async () => {
       loader.progress(0.1, 'Soldiers and weapons');
       await loadModels();
@@ -157,13 +166,16 @@ class Game {
       await loadVehicleModels();
       loader.progress(0.45, 'Tanks and buildings');
       await Promise.all([loadTankModels(), loadBuildingModels(), loadBoatModels()]);
+      if (ticket !== this.loadTicket) return; // another battle was started meanwhile
       loader.progress(0.7, 'Building the map');
       await nextPaint();
+      if (ticket !== this.loadTicket) return;
       this.battle?.dispose();
-      this.battle = new Battle(sc, this.renderer, room);
-      loader.progress(0.95, 'Deploying');
+      this.battle = null;
+      const b = new Battle(sc, this.renderer, room);
+      this.battle = b;
       this.faction = faction;
-      this.renderer.toneMappingExposure = this.battle.world.atmosphere.exposure; // weather-adjusted
+      this.renderer.toneMappingExposure = b.world.atmosphere.exposure; // weather-adjusted
       this.player.reset();
       try {
         audio.init();
@@ -171,6 +183,16 @@ class Game {
       } catch (e) {
         console.error('Audio failed to start; playing without sound.', e);
       }
+      // Longer loading, smooth battle: shaders, textures, the first seconds of the battle and the views from every
+      // spawn are done now, behind the loading picture, instead of as stutter in the first minute of play.
+      try {
+        await warmUp(b, this.renderer, this.camera, (p, step) => loader.progress(p, step), 0.72, 0.98,
+          [{ scene: this.player.viewmodel.scene, camera: this.player.viewmodel.camera }],
+          () => ticket === this.loadTicket && this.battle === b);
+      } catch (e) {
+        console.warn('Warm-up failed; the battle starts anyway.', e);
+      }
+      if (ticket !== this.loadTicket || this.battle !== b) return; // another battle was started meanwhile
       loader.hide();
       this.state = 'deploy';
       this.respawnAt = 0;
@@ -345,6 +367,7 @@ class Game {
   }
 
   private tick(dt: number): void {
+    if (this.state === 'loading') return;
     const b = this.battle;
     if (this.state === 'menu' || !b) {
       // Menus: the 3D barracks / hangar / garage with the player's soldier, aircraft or tank.

@@ -999,8 +999,9 @@ export class SoldierAI {
       // Launchers: the sight set for his estimate of the range; rockets kept for vehicles and for men within the
       // weapon's reach but not on top of him (the bazooka against a machine-gun nest, never at 5 m).
       const launcher = w.spec.category === 'launcher';
-      if (launcher) w.setSightRange(dist * (0.9 + aiRand() * 0.2));
       const reach = launcher ? (w.spec.disposable ? 45 : 160) : Infinity;
+      // the sight is only set for a target he may fire at (a range far beyond the weapon's reach has no sight mark)
+      if (launcher && dist <= reach) w.setSightRange(dist * (0.9 + aiRand() * 0.2));
       const launcherOk = !launcher || (dist <= reach && (this.target.kind !== 'soldier' || (dist > 15 && dist < reach * 0.7)));
       if (this.reaction <= 0 && err < 3 * DEG && canHurt && clear && launcherOk && this.shotWait <= 0 && s.busy <= 0) {
         if (w.spec.mode === 'auto') {

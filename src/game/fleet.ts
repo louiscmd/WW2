@@ -169,7 +169,7 @@ export class Fleet {
     const dir = new Vector3(tgt.x - from.x, 0, tgt.z - from.z).normalize();
     b.effects.muzzleFlash(from, dir, big ? 70 : 28, true);
     b.effects.muzzleFlash(from.clone().addScaledVector(dir, big ? 12 : 5), dir, big ? 40 : 16);
-    audio.shot('tankGun', from);
+    audio.navalGun(from, big);
     const spread = (big ? 28 : 14) * (b.time < EARLY_S ? 2.6 : 1);
     const a = b.rng.range(0, Math.PI * 2), r = Math.sqrt(b.rng.next()) * spread;
     const x = tgt.x + Math.cos(a) * r, z = tgt.z + Math.sin(a) * r * 1.6;

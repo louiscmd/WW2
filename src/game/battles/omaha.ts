@@ -247,9 +247,10 @@ function mgBurst(bb: Battle, bt: LandingCraft): void {
   const m = findMunition('792_ss');
   const v = 740;
   const n = 4 + Math.floor(bb.rng.next() * 6);
-  audio.shot('mg', from);
   for (let i = 0; i < n; i++) {
     bb.later(i * 0.05, () => {
+      // every round is heard: the MG 42's fast tearing burst (audio.ts cuts each report short within a burst)
+      audio.shot('mg', from, { key: true });
       if (!bt.alive) return;
       // the ramp (or over it: the heads in the well), led for the boat's way
       const aim = bt.toWorld(new Vector3(rand(bb.rng, -1.4, 1.4), rand(bb.rng, 0.8, 2.9), -5.3 - rand(bb.rng, 0, 3)));

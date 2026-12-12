@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-omaha-sound-smooth', date: '2026-12-12', title: 'Clear sound on Omaha, smooth from the first second',
+    text: 'Omaha no longer turns into a wall of distorted noise: far fire blends into a distant battle rumble, your own gun and the hits close by cut through, the MG 42 nests on the bluffs tear in fast bursts you can hear round by round all the way from the boats, and the warships boom from far offshore. Battles now take a little longer to load, because shaders, textures and the first seconds of the fight are prepared on the loading screen, so there is no stutter once you are in. A freeze of several seconds when a soldier aimed a Panzerfaust at a target out of reach is gone too.',
+    art: { word: 'SMOOTH', tone: 'steel' },
+  },
+  {
     id: '2026-12-12-coin-sync',
     date: '2026-12-12',
     title: 'Coins never get lost when you sign in',

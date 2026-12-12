@@ -1015,7 +1015,7 @@ export class PlayerController {
         const origin = new Vector3(...st.pos).applyQuaternion(s.quat).add(s.pos);
         const dir = this.camera.getWorldDirection(new Vector3());
         b.fire({ origin, velocity: dir.multiplyScalar(g.weapon.muzzleVelocity).add(s.vel), munition: g.munition, source: a, tracer: g.ammo % 3 === 0 });
-        safeSound(() => audio.shot('mg', origin));
+        safeSound(() => audio.shot('mg', origin, { own: true }));
       }
       g.timer -= dt;
     } else {

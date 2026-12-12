@@ -1004,7 +1004,7 @@ export class Tank implements Combatant {
     ctx.fire({ origin: pos, velocity: dir.clone().multiplyScalar(this.spec.muzzleVelocity), munition: m, source: this, tracer: true, ignore: [this] });
     ctx.effects.muzzleFlash(pos, dir, 2.2, true);
     ctx.effects.dust(this.pos.clone().addScaledVector(dir, 3), 0x8a7b60, 2.5);
-    safeSound(() => audio.shot(this.spec.clipSize > 1 ? 'cannon' : 'tankGun', pos));
+    safeSound(() => audio.shot(this.spec.clipSize > 1 ? 'cannon' : 'tankGun', pos, { own: ctx.isPlayer(this) }));
     this.recoilAnim = 1;
     if (this.spec.clipSize > 1) {
       this.clipLeft--;
@@ -1036,7 +1036,7 @@ export class Tank implements Combatant {
     dir.z += (this.rng.next() - 0.5) * sp;
     dir.normalize();
     ctx.fire({ origin, velocity: dir.multiplyScalar(this.mg.muzzleVelocity), munition: this.mgMunition, source: this, tracer: this.mgAmmo % 4 === 0, ignore: [this] });
-    safeSound(() => audio.shot('mg', origin));
+    safeSound(() => audio.shot('mg', origin, { own: ctx.isPlayer(this) }));
   }
 
   /** Ammunition mix chosen in the garage: 0 standard, 1 more AP, 2 more HE (30 % shifted). */

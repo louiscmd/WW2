@@ -421,3 +421,26 @@ export function buildingShadowProxy(a: BuildingAsset): BufferGeometry | null {
 export const kitMaterial = (name: string): MeshStandardMaterial | null => sharedMaterials.get(name) ?? null;
 /** Ids of all loaded buildings. */
 export const buildingIds = (): string[] => [...buildingAssets.keys()];
+
+/**
+ * Fresh copies of every loaded model template (weapons, the soldier, vehicles, tanks, boats): the loading screen's
+ * warm-up compiles their shaders and uploads their textures before the battle shows, so a tank or boat that first
+ * appears mid-battle does not stall a frame doing it then.
+ */
+/**
+ * A copy of every loaded weapon model and of the soldier (whose materials the first-person arms wear): the warm-up
+ * compiles them in the first-person view's scene too.
+ */
+export function firstPersonTemplates(): Object3D[] {
+  const out = [...loaded.values()].map(({ scene }) => scene.clone(true));
+  if (soldier) out.push(soldier.scene.clone(true));
+  return out;
+}
+
+export function warmupTemplates(): Object3D[] {
+  const out: Object3D[] = [];
+  for (const { scene } of loaded.values()) out.push(scene.clone(true));
+  if (soldier) out.push(soldier.scene.clone(true));
+  for (const m of [vehicleScenes, tankScenes, boatScenes]) for (const g of m.values()) out.push(g.clone(true));
+  return out;
+}

@@ -190,7 +190,9 @@ export function barrage(b: Battle, center: { x: number; z: number }, radius: num
       if (now && Math.hypot(now.x - s.x, now.z - s.z) < (opts.dangerClose ? 4 : 40)) return;
       if (from) {
         b.effects.muzzleFlash(from, new Vector3(s.x - from.x, 0, s.z - from.z).normalize(), 12);
-        audio.shot('tankGun', from);
+        // guns kilometres off (the warships off a beach) are the long rolling boom of heavy naval guns
+        if (Math.hypot(s.x - from.x, s.z - from.z) > 1500) audio.navalGun(from, kg > 12);
+        else audio.shot('tankGun', from);
       }
       const p = new Vector3(s.x, b.world.col.heightAt(s.x, s.z) + 0.5, s.z);
       b.later(flight, () => b.explode(p, s.ranging ? kg * 0.8 : kg * rand(rng, 0.85, 1.15), null, { walls: true }));

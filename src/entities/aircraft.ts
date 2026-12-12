@@ -660,7 +660,7 @@ export class Aircraft implements Combatant {
       dir.normalize();
       const vel = dir.clone().multiplyScalar(w.muzzleVelocity).add(s.vel);
       ctx.fire({ origin, velocity: vel, munition: this.gunMunitions[i], source: this, tracer: s.gunAmmo[i] % Math.max(1, w.tracerEvery) === 0 });
-      if (i === 0 || this.rng.next() < 0.5) audio.shot(w.munition.startsWith('20') ? 'cannon' : 'aircraftGun', origin);
+      if (i === 0 || this.rng.next() < 0.5) audio.shot(w.munition.startsWith('20') ? 'cannon' : 'aircraftGun', origin, { own: ctx.isPlayer(this) });
       if (this.rng.next() < 0.3) ctx.effects.muzzleFlash(origin, dir, 0.8);
     });
   }
