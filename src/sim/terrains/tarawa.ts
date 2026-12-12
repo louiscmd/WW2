@@ -153,7 +153,7 @@ function lagoonProfile(d: number, w: number, x: number, z: number): number {
   const u = -d - 2.5; // seaward of the drift
   if (u < BEACH_W - 2.5) return lerp(1.0, 0, u / (BEACH_W - 2.5)); // the beach
   const r = u - (BEACH_W - 2.5); // out on the reef
-  const coral = 0.12 * (fbm(x / 7, z / 7, 911, 2) - 0.5) + 0.1 * smoothstep(0.62, 0.8, fbm(x / 23, z / 23, 913, 3));
+  const coral = 0.12 * fbm(x / 7, z / 7, 911, 2) + 0.1 * smoothstep(0.2, 0.4, fbm(x / 23, z / 23, 913, 3));
   if (r < w) {
     const inner = lerp(0, -0.72, smoothstep(0, 40, r));
     const moat = -0.12 * Math.exp(-(((r - (w - 70)) / 30) ** 2));
@@ -170,7 +170,7 @@ function lagoonProfile(d: number, w: number, x: number, z: number): number {
 function oceanProfile(d: number, x: number, z: number): number {
   if (d >= 0) return Math.min(T.land, 0.4 + d * 0.16);
   const r = -d;
-  if (r < 120) return lerp(0.4, -0.6, smoothstep(0, 30, r)) + 0.1 * (fbm(x / 9, z / 9, 917, 2) - 0.5) + lerp(0, 0.25, smoothstep(90, 115, r));
+  if (r < 120) return lerp(0.4, -0.6, smoothstep(0, 30, r)) + 0.1 * fbm(x / 9, z / 9, 917, 2) + lerp(0, 0.25, smoothstep(90, 115, r));
   return Math.max(-16, -0.4 - (r - 120) * 0.1);
 }
 
@@ -181,7 +181,7 @@ function mound(m: (typeof MOUNDS)[number], x: number, z: number): number {
   const out = Math.hypot(Math.max(0, lx), Math.max(0, lz));
   if (out >= m.r) return -Infinity;
   const k = 1 - smoothstep(0, m.r, out);
-  return T.land + m.h * k + 0.25 * (fbm(x / 5, z / 5, 919, 2) - 0.5) * k;
+  return T.land + m.h * k + 0.25 * fbm(x / 5, z / 5, 919, 2) * k;
 }
 
 /** Ground height before the mounds. */
@@ -195,7 +195,7 @@ function betio(x: number, z: number): number {
   let h = Math.min(north, south, west, east);
   if (h >= T.land - 0.01) {
     // the island itself: low swells of coral sand, the airstrip rolled flat
-    const swell = 0.5 * (fbm(x / 90, z / 90, 921, 3) - 0.5) + 0.15 * (fbm(x / 18, z / 18, 923, 2) - 0.5);
+    const swell = 0.5 * fbm(x / 90, z / 90, 921, 3) + 0.15 * fbm(x / 18, z / 18, 923, 2);
     const flat = onAirfield(x, z, 6) ? 0.15 : 1;
     h = T.land + swell * flat;
   }
@@ -213,9 +213,9 @@ export const tarawaTerrain: TerrainDef = {
   sandyShore: true,
   // the reef flat: knee to chest deep (the AI wades it; spawns may stand on it)
   wadeDepth: 1.05,
-  waterColor: 0x1f5f73,
-  shallowColor: 0x4fc2b8,
-  palette: { sand: [0.86, 0.83, 0.74], sandDark: [0.78, 0.74, 0.64], urban: [0.74, 0.72, 0.66] },
+  waterColor: 0x1d5468,
+  shallowColor: 0x3c9c97,
+  palette: { sand: [0.63, 0.58, 0.47], sandDark: [0.55, 0.50, 0.40], urban: [0.58, 0.56, 0.51] },
   height(x, z) {
     let h = betio(x, z);
     for (const m of MOUNDS) h = Math.max(h, mound(m, x, z));
@@ -235,9 +235,9 @@ export const tarawaTerrain: TerrainDef = {
     if (onAirfield(x, z)) return [[6, 0.9]];
     if (coralRoadDist(x, z) < 3.5) return [[6, 0.75]];
     // the island: bare coral sand churned by the shelling, scorched where it burnt, sparse scrub and grass
-    const scorch = smoothstep(0.62, 0.78, fbm(x / 40, z / 40, 931, 3));
-    const scrub = smoothstep(0.5, 0.7, fbm(x / 60, z / 60, 933, 3)) * (1 - smoothstep(seawallZ(x) + 20, seawallZ(x) + 60, z) * 0.3);
-    return [[7, scorch * 0.7], [0, scrub * 0.55], [4, 0.2 * fbm(x / 12, z / 12, 935, 2)], [3, 1]];
+    const scorch = smoothstep(0.12, 0.32, fbm(x / 40, z / 40, 931, 3));
+    const scrub = smoothstep(-0.05, 0.2, fbm(x / 60, z / 60, 933, 3)) * (1 - smoothstep(seawallZ(x) + 20, seawallZ(x) + 60, z) * 0.4);
+    return [[7, scorch * 0.55], [0, scrub * 0.6], [4, 0.2 + 0.5 * Math.max(0, fbm(x / 14, z / 14, 935, 2))], [3, 1]];
   },
   surface(x, z, h) {
     if (h < 0.05) return 'sand';

@@ -38,7 +38,7 @@ export function tarawaBattle(): ScenarioDef {
     timeLimitS: 1800,
     // the waves of the 2nd and 8th Marines (and the men still in the transports, the US tickets) against a garrison
     // that fought almost to the last man (of some 4,800 defenders 17 Japanese and 129 Korean labourers were taken)
-    tickets: { [US]: 1100, [JP]: 620 },
+    tickets: { [US]: 560, [JP]: 600 },
     infantry: { [US]: 150, [JP]: 85 },
     craters: true,
     // the defenders had ranged the reef for months: every gun had its lane across it
@@ -47,8 +47,8 @@ export function tarawaBattle(): ScenarioDef {
     // 09:00 on the equator in November: a high sun from the east-south-east, a tropical haze thickened by the smoke of
     // the bombardment and the burning island
     atmosphere: {
-      sunAzimuth: 112, sunElevation: 44, sunColor: 0xfff1da, sunIntensity: 3.1, fogColor: 0xb5c0bd, fogDensity: 0.00085,
-      turbidity: 7, rayleigh: 1.5, exposure: 0.47, shadowRange: 95, weather: ['clear'],
+      sunAzimuth: 112, sunElevation: 44, sunColor: 0xfff1da, sunIntensity: 2.7, fogColor: 0xb5c0bd, fogDensity: 0.00085,
+      turbidity: 7, rayleigh: 1.5, exposure: 0.44, shadowRange: 95, weather: ['clear'],
     },
     zones: [
       { id: 'seawall', name: 'Red Beach 2 sea wall', x: Z.seawall.x, z: Z.seawall.z, radius: 38, captureTime: 140 },

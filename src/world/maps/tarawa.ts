@@ -162,6 +162,10 @@ function fallenPalm(b: Builder, x: number, z: number, a: number): void {
   coverLine(b, x - ux * 0.8, z - uz * 0.8, x + ux * 0.8, z + uz * 0.8, threat);
 }
 
+/** Gun positions (kept clear of palms so their fields of fire stay open). */
+const gunSpots: Vec2[] = [];
+const nearGun = (x: number, z: number): boolean => gunSpots.some((g) => Math.hypot(g.x - x, g.z - z) < 25);
+
 function palms(b: Builder): void {
   // groves, not a grid: a jittered sweep with the density of the plantations (thinner where the shelling was
   // heaviest, behind the landing beaches; none on the airstrip)
@@ -169,7 +173,7 @@ function palms(b: Builder): void {
     for (let x = -840; x < 900; x += 11) {
       const px = x + b.rng.range(-5, 5), pz = z + b.rng.range(-5, 5);
       if (!onIsland(px, pz, 3) || onAirfield(px, pz, 8) || coralRoadDist(px, pz) < 4) continue;
-      if (!clearOf(px, pz, 5) || inFootprint(b, px, pz, 3)) continue;
+      if (!clearOf(px, pz, 5) || inFootprint(b, px, pz, 3) || nearGun(px, pz)) continue;
       const behindBeach = px > -560 && px < 460 && pz < seawallZ(px) + 120;
       if (b.rng.next() > (behindBeach ? 0.32 : 0.55)) continue;
       const intact = b.rng.next() < (behindBeach ? 0.12 : 0.3);
@@ -265,7 +269,6 @@ function wallPillbox(b: Builder, x: number, aim: Vec2, guns: EmplacementDef[], h
     const [lxw, lzw] = at(lx, -1.5);
     b.add(new CylinderGeometry(0.15, 0.15, 3.6, 6, 1, true), LOG_DARK, lxw, g + 1.05, lzw, yaw + Math.PI / 2, Math.PI / 2, 0);
   }
-  b.footprint(rx, rz, 3.9, 3.4, yaw);
   guns.push(gunNest(b, hmg, x, z + 0.25, aim, 'Type 92 heavy machine gun in a log pillbox in the sea wall, across the reef', 'none'));
   tarawaNests.push({ x, z });
 }
@@ -717,7 +720,7 @@ function mortarPit(b: Builder, x: number, z: number): void {
  * built already (the measure of the map check).
  */
 function fieldClear(b: Builder, x: number, z: number, aim: Vec2): number {
-  const from = new Vector3(x, b.ground(x, z) + 0.9, z);
+  const from = new Vector3(x, b.ground(x, z) + 0.5, z);
   const base = Math.atan2(aim.x - x, aim.z - z);
   const dir = new Vector3();
   let clear = 0, n = 0;
@@ -740,7 +743,7 @@ function inlandNest(b: Builder, x: number, z: number, aim: Vec2, note: string, g
   for (let k = 0; k < 6; k++) {
     const px = x + (k % 3 - 1) * 6, pz = z + (k < 3 ? 0 : 6);
     if (!freeSpot(b, px, pz, 3, 3) || !onIsland(px, pz, 3)) continue;
-    if (fieldClear(b, px, pz, aim) < 0.6) continue;
+    if (fieldClear(b, px, pz, aim) < 0.8) continue;
     guns.push(gunNest(b, hmg, px, pz, aim, note));
     for (const o of [-7, 7]) {
       const rx = px + o, rz = pz + b.rng.range(-1, 2);
@@ -866,14 +869,6 @@ export function buildTarawa(w: World): MapLayout {
   deadPlane(b, 230, RUNWAY.z - 9, -1.9, true);
   deadType95(b, -70, RUNWAY.z - 30, 0.9);
   deadType95(b, 250, 168, -0.6);
-  // machine guns across the airstrip from its south side, and covering the bunker
-  inlandNest(b, -200, RUNWAY.z + 40, { x: -180, z: RUNWAY.z - 80 }, 'Type 92 across the airstrip from the south', guns, hmg, posts);
-  inlandNest(b, -60, RUNWAY.z + 42, { x: -110, z: RUNWAY.z - 80 }, 'Type 92 across the airstrip from the south', guns, hmg, posts);
-  inlandNest(b, -330, RUNWAY.z + 38, { x: -260, z: RUNWAY.z - 70 }, 'Type 92 along the airstrip', guns, hmg, posts);
-  inlandNest(b, 270, 120, { x: 140, z: 60 }, 'Type 92 by the command bunker, toward Red 3', guns, hmg, posts);
-  inlandNest(b, 150, 176, { x: 60, z: 120 }, 'Type 92 by the command bunker, west', guns, hmg, posts);
-  inlandNest(b, -150, 100, { x: -120, z: 20 }, 'Type 92 behind Red 2, on the beachhead', guns, hmg, posts);
-
   // ======================== The garrison area by the ocean shore ========================
   for (const [x, z, yaw] of [[-40, 404, 0.05], [30, 418, -0.1], [150, 420, 0.1], [210, 396, -0.05], [-120, 420, 0.0], [-260, 410, 0.15], [330, 380, 0.2]] as const) {
     if (freeSpot(b, x, z, 6, 3) && onIsland(x, z, 6)) hutRuin(b, x, z, yaw);
@@ -911,6 +906,14 @@ export function buildTarawa(w: World): MapLayout {
     }
   }
 
+  // machine guns across the airstrip from its south side, and covering the bunker
+  inlandNest(b, -200, RUNWAY.z + 40, { x: -180, z: RUNWAY.z - 80 }, 'Type 92 across the airstrip from the south', guns, hmg, posts);
+  inlandNest(b, -60, RUNWAY.z + 42, { x: -110, z: RUNWAY.z - 80 }, 'Type 92 across the airstrip from the south', guns, hmg, posts);
+  inlandNest(b, -330, RUNWAY.z + 38, { x: -260, z: RUNWAY.z - 70 }, 'Type 92 along the airstrip', guns, hmg, posts);
+  inlandNest(b, 270, 120, { x: 140, z: 60 }, 'Type 92 by the command bunker, toward Red 3', guns, hmg, posts);
+  inlandNest(b, 150, 176, { x: 60, z: 120 }, 'Type 92 by the command bunker, west', guns, hmg, posts);
+  inlandNest(b, -150, 100, { x: -120, z: 20 }, 'Type 92 behind Red 2, on the beachhead', guns, hmg, posts);
+
   // ======================== Shell holes and the palms ========================
   for (let i = 0; i < 260; i++) {
     const x = b.rng.range(-780, 880), z = b.rng.range(-10, 500);
@@ -919,6 +922,8 @@ export function buildTarawa(w: World): MapLayout {
     b.col.crater(x, z, r * 1.9, 0.6 + 0.18 * r);
     b.cover.push({ x, y: b.ground(x, z), z, nx: 0, nz: -1, claimedBy: -1 });
   }
+  gunSpots.length = 0;
+  for (const g of guns) if (!tarawaNests.some((n) => Math.abs(n.x - g.x) < 1)) gunSpots.push({ x: g.x, z: g.z });
   palms(b);
 
   b.pruneCover();

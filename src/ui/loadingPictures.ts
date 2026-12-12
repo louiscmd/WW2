@@ -6,7 +6,7 @@ import type { MapId } from '../game/scenarios';
 
 /** Maps that have a picture in public/loading/. */
 export const LOADING_PICTURES: readonly MapId[] = [
-  'westerplatte', 'bzura', 'countryside', 'warsaw', 'kock', 'mokra', 'wizna', 'jordanow', 'mlawa', 'tomaszow', 'omaha', 'stalingrad',
+  'westerplatte', 'bzura', 'countryside', 'warsaw', 'kock', 'mokra', 'wizna', 'jordanow', 'mlawa', 'tomaszow', 'omaha', 'stalingrad', 'tarawa',
 ];
 
 /** Picture shown on the startup screen (before any battle); also referenced in index.html. */

@@ -492,9 +492,9 @@ export class Water {
   // (the texture's rows run with z; half a texel in so the edges sample the rim)
   float dep = (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) ? 8.0 : texture2D(uDepth, uv).r * 8.0;
   float sh = 1.0 - smoothstep(0.4, 5.0, dep);
-  vec3 sand = uShallow * vec3(1.18, 1.1, 1.0);
+  vec3 sand = uShallow * vec3(1.12, 1.08, 1.0);
   diffuseColor.rgb = mix(diffuseColor.rgb, uShallow, sh);
-  diffuseColor.rgb = mix(diffuseColor.rgb, sand, (1.0 - smoothstep(0.05, 0.6, dep)) * 0.5);
+  diffuseColor.rgb = mix(diffuseColor.rgb, sand, (1.0 - smoothstep(0.05, 0.5, dep)) * 0.35);
 }`);
       }
       shader.uniforms.uTime = this.uniforms.uTime;

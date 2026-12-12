@@ -19,6 +19,12 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-tarawa', date: '2026-12-12', title: 'New battle: Tarawa, November 1943',
+    text: 'The first battle in the Pacific. On Betio, a tiny coral island in the Tarawa Atoll, the 2nd Marine Division lands against the Japanese Special Naval Landing Forces. The tide is too low: the landing boats run aground on the reef far out, and the Marines have to wade hundreds of metres through turquoise water under fire from the bunkers behind a log sea wall. Fight your way along the long Central Pier, past burning amtracs and wrecked landing craft, take the sea wall, cross the airstrip and take the big concrete command bunker. You play the Japanese defenders by default, holding the bunkers and the 8-inch guns, or switch sides and storm the beach with the Marines. The island is built from the real map: Red Beach 1, 2 and 3, the pier, the Burns-Philp wharf, the airstrip, the shattered coconut palms and the coconut-log pillboxes.',
+    art: { word: 'TARAWA', tone: 'olive' },
+    action: { play: 'battle-tarawa' },
+  },
+  {
     id: '2026-12-12-stalingrad', date: '2026-12-12', title: "Stalingrad: Pavlov's House",
     text: "The Soviet Union has its first battle. October 1942, 9 January Square in the ruins of Stalingrad: the Germans attack across the square to take the forward trench, Pavlov's House and the gutted Gerhardt mill, with the Volga three hundred metres behind the defenders. The Red Army comes with its own soldiers, made new for it (khaki gymnastyorka, SSh-40 helmet or side cap with the red star, rolled greatcoat over the shoulder) and its own weapons: the Mosin-Nagant rifle and its sniper version, the PPSh-41 with its 71-round drum, the DP machine gun, the two-metre PTRD anti-tank rifle, the Tokarev pistol, F-1 and RGD-33 grenades and the Maxim machine gun. The Germans fight in their 1942 kit (MP 40, MG 34, no Panzerfaust yet). Every block is built from its own plan, and in Pavlov's House you can climb the stairwells floor by floor up to the roof.",
     art: { word: 'STALINGRAD', tone: 'red' }, action: { play: 'battle-stalingrad' },

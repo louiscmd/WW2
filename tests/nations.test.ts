@@ -140,12 +140,15 @@ describe('infantry country tabs', () => {
     const us = COUNTRY_TABS.find((t) => t.id === 'US')!;
     expect(us.planned[0].battle).toBe('d-day');
     expect(us.planned[0].name).toMatch(/Omaha/);
-    expect(tabScenarios('US', infantryBattles(all, false)).map((s) => s.id)).toEqual(['battle-omaha']);
-    expect(tabScenarios('US', infantryBattles(all, true)).map((s) => s.id)).toEqual(['battle-omaha', 'battle-omaha-test']);
+    expect(tabScenarios('US', infantryBattles(all, false)).map((s) => s.id)).toEqual(['battle-omaha', 'battle-tarawa']);
+    expect(tabScenarios('US', infantryBattles(all, true)).map((s) => s.id)).toEqual(['battle-omaha', 'battle-omaha-test', 'battle-tarawa']);
     // Omaha is playable now: no longer "coming soon" under the USA, still planned for the British beaches
     const usShown = tabScenarios('US', infantryBattles(all, false));
     expect(plannedBattles(us, usShown).map((p) => p.battle)).not.toContain('d-day');
     expect(plannedBattles(COUNTRY_TABS.find((t) => t.id === 'UK')!, []).map((p) => p.battle)).toContain('d-day');
+    // Tarawa is playable under both the USA and Japan, and no longer "coming soon" there
+    expect(tabScenarios('JP', infantryBattles(all, false)).map((s) => s.id)).toEqual(['battle-tarawa']);
+    expect(plannedBattles(us, usShown).map((p) => p.battle)).not.toContain('tarawa');
     // a battle shows under the tab of either team's nation (e.g. Japan as the Axis team)
     const pacific = { ...all.find((x) => x.id === 'battle-omaha-test')!, id: 'x-iwo', nations: { [PL]: 'US', [DE]: 'JP' } } as (typeof all)[number];
     expect(tabScenarios('JP', [pacific]).map((s) => s.id)).toEqual(['x-iwo']);
