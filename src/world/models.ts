@@ -122,10 +122,19 @@ let pacificLoading: Promise<void> | null = null;
 export const soldierAsset = (variant?: SoldierVariant): { scene: Group; animations: AnimationClip[] } | null =>
   (variant && PACIFIC_VARIANTS.has(variant) ? soldierPacific : soldier);
 
-/** Loads the soldier file of a battle's nations if it is not soldier.glb (the Pacific variants). Safe to repeat. */
+/**
+ * Loads the soldier files a battle's nations need beyond soldier.glb: the Pacific variants' own file, and the
+ * variants merged into soldier.glb's scene on demand (SOLDIER_VARIANT_FILES: the Red Army). Safe to repeat.
+ */
 export function loadSoldiersFor(sc: { nations?: Partial<SideNations> }): Promise<void> {
   const n = scenarioNations(sc);
-  if (![Faction.Poland, Faction.Germany].some((f) => PACIFIC_VARIANTS.has(soldierVariant(f, n)))) return Promise.resolve();
+  const variants = [Faction.Poland, Faction.Germany].map((f) => soldierVariant(f, n));
+  const jobs: Promise<void>[] = [];
+  for (const v of variants) {
+    const file = SOLDIER_VARIANT_FILES[v];
+    if (file) jobs.push(loadSoldierVariant(file));
+  }
+  if (!variants.some((v) => PACIFIC_VARIANTS.has(v))) return Promise.all(jobs).then(() => undefined);
   if (!pacificLoading) {
     pacificLoading = new GLTFLoader().loadAsync('/models/soldier_pacific.glb').then((g) => {
       soldierPacific = { scene: g.scene, animations: g.animations };
@@ -134,15 +143,32 @@ export function loadSoldiersFor(sc: { nations?: Partial<SideNations> }): Promise
       pacificLoading = null;
     });
   }
-  return pacificLoading;
+  jobs.push(pacificLoading);
+  return Promise.all(jobs).then(() => undefined);
 }
 let loading: Promise<void> | null = null;
 
 /**
  * Soldier variants exported in files of their own (tools/blender/soldier_su.py: the Red Army of 1942), with the
- * same skeleton and rest pose as soldier.glb: their skinned meshes are re-bound to soldier.glb's skeleton.
+ * same skeleton and rest pose as soldier.glb: their skinned meshes are re-bound to soldier.glb's skeleton. Only
+ * battles with that variant load them (loadSoldiersFor); once merged they stay in the soldier scene.
  */
-const SOLDIER_VARIANT_FILES = ['soldier_su'];
+export const SOLDIER_VARIANT_FILES: Partial<Record<SoldierVariant, string>> = { su: 'soldier_su' };
+const variantLoading = new Map<string, Promise<void>>();
+
+function loadSoldierVariant(file: string): Promise<void> {
+  let p = variantLoading.get(file);
+  if (!p) {
+    p = Promise.all([loadModels(), new GLTFLoader().loadAsync(`/models/${file}.glb`)]).then(([, g]) => {
+      if (soldier) mergeSoldierVariant(soldier.scene, g.scene);
+    }).catch((e) => {
+      console.warn('soldier variant failed', file, e);
+      variantLoading.delete(file); // try again with the next battle
+    });
+    variantLoading.set(file, p);
+  }
+  return p;
+}
 
 /**
  * Moves the skinned meshes of a variant file into the main soldier scene, bound to the main skeleton: each
@@ -200,24 +226,14 @@ export function loadModels(): Promise<void> {
       }
     });
   }).catch((e) => console.warn('model failed', f, e))).concat(
-    Promise.all([
-      loader.loadAsync('/models/soldier.glb'),
-      // nations built in files of their own (same body, skeleton and rest pose): their meshes join the soldier
-      ...SOLDIER_VARIANT_FILES.map((f) => loader.loadAsync(`/models/${f}.glb`).catch((e) => {
-        console.warn('soldier variant failed', f, e);
-        return null;
-      })),
-    ]).then(([g, ...variants]) => {
-      for (const v of variants) if (v) mergeSoldierVariant(g!.scene, v.scene);
-      soldier = { scene: g!.scene, animations: g!.animations };
+    loader.loadAsync('/models/soldier.glb').then((g) => {
+      soldier = { scene: g.scene, animations: g.animations };
     }).catch((e) => console.warn('soldier model failed', e)),
   )).then(() => undefined);
   return loading;
 }
 
 export const hasWeaponModel = (id: string): boolean => loaded.has(WEAPON_FILES[id] ?? '');
-
-const cache = new Map<string, WeaponModel>();
 
 /**
  * A fresh instance of a weapon model, re-framed for the game: the glTF has the bore along +X; here it
@@ -268,7 +284,6 @@ export function weaponModel(id: string): WeaponModel | null {
   };
   const length = Math.abs(points.muzzle.z) + 0.45;
   const wm: WeaponModel = { high, low, bolt, mags, points, length };
-  cache.set(id, wm);
   return wm;
 }
 
@@ -484,6 +499,16 @@ export function loadBuildingModels(): Promise<void> {
   }).catch((e) => console.warn('building model failed', id, e))))).then(() => undefined);
   return buildingsLoading;
 }
+
+/**
+ * Maps built without the building kit (no authored buildings, kit materials or textures): their battles skip
+ * loading it. Every other map loads it, so a new map gets the kit until it is listed here; tests/mapAssets.test.ts
+ * checks that the maps listed really use none of it.
+ */
+export const MAPS_WITHOUT_BUILDING_KIT: ReadonlySet<string> = new Set(['alamein', 'tarawa']);
+
+/** The building kit a battle on `map` needs (all of it, or none). */
+export const needsBuildingKit = (map: string): boolean => !MAPS_WITHOUT_BUILDING_KIT.has(map);
 
 /** A loaded building, or null (callers fall back to the procedural builder). */
 export const buildingAsset = (id: string): BuildingAsset | null => buildingAssets.get(id) ?? null;
