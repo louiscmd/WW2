@@ -12,6 +12,8 @@ export interface EngineHandle {
 }
 
 const SPEED_OF_SOUND = 343;
+/** A far report queued this long past its time is dropped rather than played late (seconds). */
+const STALE = 1;
 
 /**
  * Voice classes of the pre-rendered one-shots, each with its own cap on voices playing at once (a crowded beach
@@ -263,6 +265,19 @@ export class AudioSystem {
   private nearStepT = 0;
   /** End times of the ramp chains running (a dozen boats grounding at once would be thousands of nodes). */
   private ramps: number[] = [];
+  /** Sound loops the battle holds (engines, dive sirens): all stopped when the battle ends, whoever forgot one. */
+  private readonly loops = new Set<EngineHandle>();
+  /** The bus those loops play through (silent while a single-player battle is paused). */
+  private loopBus!: GainNode;
+  /** A single-player battle is paused: its loops and the distant-battle bed are silent. */
+  private paused = false;
+  /** Ambience (wind, far rumbles, birds): its level for this battle, whether it plays, and the run of its timers. */
+  private ambienceIntensity = 1;
+  private ambienceOn = false;
+  private ambienceGen = 0;
+  private ambienceBed: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
   /** No sound at all (the hidden warm-up run of a battle while loading). */
   quiet = false;
   /** Counters for profiling: voices played, dropped (cap or inaudible), stolen. */
@@ -357,6 +372,8 @@ export class AudioSystem {
     this.interior.frequency.value = 20000;
     this.sfx.connect(this.interior).connect(this.master);
     this.world.connect(this.sfx);
+    this.loopBus = this.ctx.createGain();
+    this.loopBus.connect(this.sfx);
     const t0 = performance.now();
     this.bank = buildSoundBank(this.ctx);
     this.bankMs = performance.now() - t0;
@@ -448,7 +465,7 @@ export class AudioSystem {
 
   /** Brings the bed to the activity (called every frame with the listener). */
   private updateBed(): void {
-    if (!this.ctx || !this.bedGain) return;
+    if (!this.ctx || !this.bedGain || this.paused) return;
     const now = performance.now() / 1000;
     const a = this.activity * Math.exp(-(now - this.activityT) / 4);
     // a slow, irregular swell (two unrelated periods), so even a battle at full pitch ebbs and surges
@@ -575,7 +592,9 @@ export class AudioSystem {
     let due: Pending[] | null = null;
     let j = 0;
     for (let i = 0; i < q.length; i++) {
-      if (q[i].t - now <= LOOKAHEAD) (due ??= []).push(q[i]);
+      // a report whose time went by long ago (the listener was not updated: a pause, a menu) is not heard late
+      if (q[i].t < now - STALE) this.stats.dropped++;
+      else if (q[i].t - now <= LOOKAHEAD) (due ??= []).push(q[i]);
       else q[j++] = q[i];
     }
     q.length = j;
@@ -979,6 +998,18 @@ export class AudioSystem {
     if (!panzerfaust) this.burst(out, t + 0.05, 'highpass', 2500, 0.5, 0.25, 0.05, 0.5);
   }
 
+  /**
+   * A knee mortar (Type 89 grenade discharger) firing: the propellant's short, hollow "thunk" out of the tube, a dull
+   * pop with a little ring of the barrel, no rocket's roar.
+   */
+  mortarLaunch(pos: Vector3): void {
+    if (!this.ctx) return;
+    const [out, t] = this.chain(pos, 6);
+    this.thump(out, t, 170, 65, 1.0, 0.14);
+    this.burst(out, t, 'bandpass', 650, 1.4, 0.7, 0.002, 0.06);
+    this.burst(out, t + 0.005, 'lowpass', 420, 0.6, 0.45, 0.01, 0.3);
+  }
+
   /** The M1 rifle's empty en-bloc clip flying out: the bright ringing "ping" of sprung steel. */
   clipPing(pos: Vector3): void {
     if (!this.ctx) return;
@@ -1142,7 +1173,7 @@ export class AudioSystem {
     const out = ctx.createGain();
     out.gain.value = 0;
     const p = this.panner(new Vector3(), kind === 'tank' ? 6 : 12);
-    out.connect(p).connect(this.sfx);
+    out.connect(p).connect(this.loopBus);
     const o1 = ctx.createOscillator();
     o1.type = 'sawtooth';
     const o2 = ctx.createOscillator();
@@ -1173,7 +1204,7 @@ export class AudioSystem {
     lfo.start();
     n.start();
     let stopped = false;
-    return {
+    return this.track({
       set: (pos: Vector3, rpm: number, load: number) => safeSound(() => {
         if (stopped || !Number.isFinite(pos.x + pos.y + pos.z + rpm + load)) return;
         const now = ctx.currentTime;
@@ -1195,7 +1226,7 @@ export class AudioSystem {
         out.gain.setTargetAtTime(0, now, 0.15);
         for (const s of [o1, o2, lfo, n]) s.stop(now + 0.8);
       }),
-    };
+    });
   }
 
   /**
@@ -1208,7 +1239,7 @@ export class AudioSystem {
     const out = ctx.createGain();
     out.gain.value = 0;
     const p = this.panner(new Vector3(), 60);
-    out.connect(p).connect(this.sfx);
+    out.connect(p).connect(this.loopBus);
     const o1 = ctx.createOscillator();
     o1.type = 'sawtooth';
     const o2 = ctx.createOscillator();
@@ -1232,7 +1263,7 @@ export class AudioSystem {
     o2.start();
     wob.start();
     let stopped = false;
-    return {
+    return this.track({
       set: (pos: Vector3, speed: number, gain: number) => safeSound(() => {
         if (stopped || !Number.isFinite(pos.x + pos.y + pos.z + speed + gain)) return;
         const now = ctx.currentTime;
@@ -1252,7 +1283,67 @@ export class AudioSystem {
         out.gain.setTargetAtTime(0, now, 0.6);
         for (const s of [o1, o2, wob]) s.stop(now + 3);
       }),
+    });
+  }
+
+  /** Keeps a loop on the list of live loops until it is stopped. */
+  private track(h: EngineHandle): EngineHandle {
+    const t: EngineHandle = {
+      set: (pos, a, b) => h.set(pos, a, b),
+      stop: () => {
+        this.loops.delete(t);
+        h.stop();
+      },
     };
+    this.loops.add(t);
+    return t;
+  }
+
+  /** Loops still sounding (for tests and profiling). */
+  get liveLoops(): number {
+    return this.loops.size;
+  }
+
+  /**
+   * A single-player battle paused (or resumed): the battle's loops (engines, dive sirens) and the distant-battle bed
+   * fall silent instead of holding their last note while nothing moves.
+   */
+  setBattlePaused(paused: boolean): void {
+    this.paused = paused;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    holdAt(this.loopBus.gain, now);
+    this.loopBus.gain.setTargetAtTime(paused ? 0 : 1, now, 0.08);
+    if (this.bedGain) {
+      holdAt(this.bedGain.gain, now);
+      if (paused) this.bedGain.gain.setTargetAtTime(0, now, 0.15);
+    }
+    this.bedSet = -1; // the bed comes back to the activity with the next listener update
+  }
+
+  /**
+   * The battle is over (end screen) or left (menu, restart): the distant-battle bed fades out, far reports still on
+   * their way are forgotten, every loop the battle left running (a dive siren, an engine) stops, and the ambience
+   * fades out (the next battle starts it again at its own level).
+   */
+  endBattle(): void {
+    this.pending.length = 0;
+    this.emitters.clear();
+    this.activity = 0;
+    this.bedSet = 0;
+    this.paused = false;
+    for (const h of [...this.loops]) h.stop();
+    this.loops.clear();
+    this.stopAmbience();
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (this.bedGain) {
+      holdAt(this.bedGain.gain, now);
+      this.bedGain.gain.setTargetAtTime(0, now, 0.3);
+    }
+    // the loop bus opens again once the stopped loops' tails are gone (it may have been closed by a pause)
+    holdAt(this.loopBus.gain, now);
+    this.loopBus.gain.setValueAtTime(1, now + 3.2);
   }
 
   private rainGain: GainNode | null = null;
@@ -1277,41 +1368,57 @@ export class AudioSystem {
     if (this.rainGain && this.ctx) this.rainGain.gain.setTargetAtTime(0.07 * level, this.ctx.currentTime, 1.5);
   }
 
-  /** Wind bed and occasional distant artillery rumbles. */
+  /**
+   * Wind bed and occasional distant artillery rumbles (and birds when it is quiet), at this battle's intensity. Called
+   * for every battle: the first call builds the nodes, later ones bring the level to the new battle's.
+   */
   startAmbience(intensity = 1): void {
-    if (!this.ctx || this.ambienceStarted) return;
-    this.ambienceStarted = true;
+    if (!this.ctx) return;
     const ctx = this.ctx;
-    const n = this.noiseSource();
-    const f = ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = 400;
-    const g = ctx.createGain();
-    g.gain.value = 0.05 * intensity;
-    n.connect(f).connect(g).connect(this.master);
-    n.start();
-    // Wind: noise through a slowly wandering band-pass, with gusts.
-    const wind = this.noiseSource();
-    const wf = ctx.createBiquadFilter();
-    wf.type = 'bandpass';
-    wf.frequency.value = 500;
-    wf.Q.value = 0.5;
-    const wg = ctx.createGain();
-    wg.gain.value = 0.02 * intensity;
-    wind.connect(wf).connect(wg).connect(this.master);
-    wind.start();
+    this.ambienceIntensity = intensity;
+    if (!this.ambienceStarted) {
+      this.ambienceStarted = true;
+      const n = this.noiseSource();
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 400;
+      this.ambienceBed = ctx.createGain();
+      this.ambienceBed.gain.value = 0;
+      n.connect(f).connect(this.ambienceBed).connect(this.master);
+      n.start();
+      // Wind: noise through a slowly wandering band-pass, with gusts.
+      const wind = this.noiseSource();
+      this.windFilter = ctx.createBiquadFilter();
+      this.windFilter.type = 'bandpass';
+      this.windFilter.frequency.value = 500;
+      this.windFilter.Q.value = 0.5;
+      this.windGain = ctx.createGain();
+      this.windGain.gain.value = 0;
+      wind.connect(this.windFilter).connect(this.windGain).connect(this.master);
+      wind.start();
+    }
+    const now = ctx.currentTime;
+    holdAt(this.ambienceBed!.gain, now);
+    this.ambienceBed!.gain.setTargetAtTime(0.05 * intensity, now, 0.5);
+    holdAt(this.windGain!.gain, now);
+    this.windGain!.gain.setTargetAtTime(0.02 * intensity, now, 0.5);
+    if (this.ambienceOn) return;
+    this.ambienceOn = true;
+    // the timers of an earlier run stop at their next turn (they check the run they belong to)
+    const run = ++this.ambienceGen;
+    const live = (): boolean => this.ctx !== null && this.ambienceOn && run === this.ambienceGen;
     const gust = (): void => {
-      if (!this.ctx) return;
+      if (!live()) return;
       const t = ctx.currentTime;
-      wg.gain.setTargetAtTime((0.012 + Math.random() * 0.035) * intensity, t, 1.5);
-      wf.frequency.setTargetAtTime(300 + Math.random() * 700, t, 2);
+      this.windGain!.gain.setTargetAtTime((0.012 + Math.random() * 0.035) * this.ambienceIntensity, t, 1.5);
+      this.windFilter!.frequency.setTargetAtTime(300 + Math.random() * 700, t, 2);
       window.setTimeout(gust, 2500 + Math.random() * 4000);
     };
-    gust();
+    window.setTimeout(gust, 2500);
     // Birds sing while nothing has been fired nearby for a while.
     const bird = (): void => {
-      if (!this.ctx) return;
-      if (performance.now() - this.lastLoud > 20000) {
+      if (!live()) return;
+      if (performance.now() - this.lastLoud > 20000) safeSound(() => {
         const t = ctx.currentTime;
         const base = 2600 + Math.random() * 1800;
         const notes = 2 + Math.floor(Math.random() * 5);
@@ -1332,20 +1439,35 @@ export class AudioSystem {
           o.start(t0);
           o.stop(t0 + 0.1);
         }
-      }
+      });
       window.setTimeout(bird, 1500 + Math.random() * 5000);
     };
     window.setTimeout(bird, 2000);
     const rumble = (): void => {
-      if (!this.ctx) return;
-      const t = ctx.currentTime;
-      const far = new Vector3(this.listener.x + (Math.random() - 0.5) * 6000, 0, this.listener.z + (Math.random() - 0.5) * 6000);
-      const [out] = this.chain(far, 400);
-      this.thump(out, t, 50, 20, 1.5, 1.6);
-      this.burst(out, t, 'lowpass', 200, 0.5, 0.8, 0.05, 2.5);
+      if (!live()) return;
+      safeSound(() => {
+        const t = ctx.currentTime;
+        const far = new Vector3(this.listener.x + (Math.random() - 0.5) * 6000, 0, this.listener.z + (Math.random() - 0.5) * 6000);
+        const [out] = this.chain(far, 400);
+        this.thump(out, t, 50, 20, 1.5, 1.6);
+        this.burst(out, t, 'lowpass', 200, 0.5, 0.8, 0.05, 2.5);
+      });
       window.setTimeout(rumble, 4000 + Math.random() * 14000);
     };
     window.setTimeout(rumble, 3000);
+  }
+
+  /** The ambience fades out and its timers stop (no rumbles or birds in the menu). */
+  stopAmbience(): void {
+    this.ambienceOn = false;
+    this.ambienceGen++;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const g of [this.ambienceBed, this.windGain]) {
+      if (!g) continue;
+      holdAt(g.gain, now);
+      g.gain.setTargetAtTime(0, now, 0.4);
+    }
   }
 }
 
@@ -1356,10 +1478,10 @@ export const audio = new AudioSystem();
 // frame: the public sound methods are wrapped so they can not throw into their callers, whichever file calls them.
 const GUARDED = ['bulletPass', 'impactOn', 'ricochet', 'setInterior', 'setListener', 'footstep', 'radio', 'shot', 'explosion',
   'impact', 'nearMiss', 'hitMarker', 'click', 'boltCycle', 'engineStart', 'setRain', 'startAmbience', 'navalGun', 'rampChain',
-  'rocketLaunch', 'clipPing', 'armourHit'] as const;
+  'rocketLaunch', 'mortarLaunch', 'clipPing', 'armourHit', 'endBattle', 'stopAmbience', 'setBattlePaused'] as const;
 /** Sounds of the battle itself: silent while the battle runs hidden during loading (audio.quiet). */
 const BATTLE_SOUNDS = new Set<string>(['bulletPass', 'impactOn', 'ricochet', 'footstep', 'radio', 'shot', 'explosion', 'impact',
-  'nearMiss', 'hitMarker', 'engineStart', 'navalGun', 'rampChain', 'rocketLaunch', 'clipPing', 'armourHit']);
+  'nearMiss', 'hitMarker', 'engineStart', 'navalGun', 'rampChain', 'rocketLaunch', 'mortarLaunch', 'clipPing', 'armourHit']);
 for (const name of GUARDED) {
   const f = (audio[name] as (...a: unknown[]) => void).bind(audio);
   const battle = BATTLE_SOUNDS.has(name);

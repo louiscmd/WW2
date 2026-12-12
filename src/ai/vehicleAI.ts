@@ -40,6 +40,9 @@ export class AircraftAI {
     this.role = role;
   }
 
+  /** The pilot leaves the battle (the aircraft is removed, taken over or the battle ends): let go of his sounds. */
+  dispose(): void {}
+
   private pickTarget(ctx: BattleContext): void {
     const me = this.a;
     const anchor = this.role === 'escort' && this.leader?.alive ? this.leader.pos : me.pos;

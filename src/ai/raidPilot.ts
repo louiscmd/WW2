@@ -260,6 +260,10 @@ export class RaidPilotAI extends AircraftAI {
     });
   }
 
+  override dispose(): void {
+    this.stopSiren();
+  }
+
   private stopSiren(): void {
     if (this.siren) safeSound(() => this.siren?.stop());
     this.siren = null;

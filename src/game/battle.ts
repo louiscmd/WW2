@@ -1663,6 +1663,7 @@ export class Battle implements BattleContext {
       if (target && a !== target) continue;
       if (!a.alive || a.faction !== s.faction || a.playerSeat >= 0 || !a.state.onGround || a.state.vel.length() > 3) continue;
       if (a.pos.distanceTo(s.pos) > a.spec.wingSpan * 0.6) continue;
+      this.planeAI.get(a)?.dispose();
       this.planeAI.delete(a);
       a.playerSeat = 0;
       s.inVehicle = true;
@@ -2072,6 +2073,7 @@ export class Battle implements BattleContext {
       const gone = a.tag === 'raid' && (a.pos.x < t.minX - 6000 || a.pos.x > t.maxX + 6000 || a.pos.z < t.minZ - 6000 || a.pos.z > t.maxZ + 6000);
       if (gone || (!a.alive && a.state.crashed && this.time - a.destroyedAt > 120 && a !== this.playerAircraft)) {
         this.world.scene.remove(a.model);
+        this.planeAI.get(a)?.dispose();
         this.planeAI.delete(a);
         this.aircraft.splice(i, 1);
       }
@@ -2326,6 +2328,10 @@ export class Battle implements BattleContext {
     setBattleTanks();
     this.net?.dispose();
     this.stopEngine();
+    for (const ai of this.planeAI.values()) ai.dispose();
+    this.planeAI.clear();
+    // the battle's sound goes with it: the far-battle bed, queued reports, any loop left running, the ambience
+    audio.endBattle();
     audio.setOccluder(null);
     audio.setInterior(0);
     this.crowd.dispose();

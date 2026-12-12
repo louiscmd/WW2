@@ -255,6 +255,8 @@ class Game {
     this.state = 'paused';
     this.input.enabled = false;
     this.input.unlock();
+    // a single-player battle stops: its engines, sirens and far-battle bed with it (an online one plays on)
+    if (!this.battle?.net) audio.setBattlePaused(true);
     this.ui.pause();
   }
 
@@ -318,6 +320,7 @@ class Game {
   resume(): void {
     if (!this.battle) return;
     this.ui.clear();
+    audio.setBattlePaused(false);
     this.state = 'playing';
     this.input.enabled = true;
     this.input.lock();
@@ -331,6 +334,7 @@ class Game {
     b.releasePlayerTank();
     if (b.playerAircraft) b.playerAircraft.playerSeat = -1;
     b.stopEngine();
+    audio.setBattlePaused(false);
     this.respawnAt = b.time + 3;
     this.state = 'deploy';
     this.input.enabled = false;
@@ -438,6 +442,8 @@ class Game {
         this.input.enabled = false;
         this.input.unlock();
         b.stopEngine();
+        // the battle stands still behind the end screen: so does its sound
+        audio.endBattle();
         this.ui.end(b, () => this.startMission(b.scenario, this.faction));
       }
     }
