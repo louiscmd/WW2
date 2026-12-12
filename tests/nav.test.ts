@@ -71,3 +71,19 @@ describe('navigation through doorways', () => {
     expect(Math.hypot(last.x - to.x, last.z - to.z)).toBeGreaterThan(5);
   });
 });
+
+describe('path goals in blocked cells', () => {
+  it('ends at the nearest free spot, never on a goal inside a blocked cell (a minefield, a wall)', () => {
+    const col = new CollisionWorld(flat);
+    const nav = new NavGrid(col, 2, 0.45, 0.6, []);
+    // a belt of mined cells around the goal, like the El Alamein minefields written into the grid
+    for (let x = 16; x <= 24; x += 2) for (let z = -4; z <= 4; z += 2) nav.blocked[nav.idx(x, z)] = 1;
+    const to = { x: 17, z: 0 };
+    expect(nav.isFree(to.x, to.z)).toBe(false);
+    const path = nav.findPath({ x: 0, z: 0 }, to)!;
+    expect(path.length).toBeGreaterThan(0);
+    const last = path[path.length - 1];
+    expect(nav.isFree(last.x, last.z)).toBe(true);
+    expect(Math.hypot(last.x - to.x, last.z - to.z)).toBeLessThan(4);
+  });
+});

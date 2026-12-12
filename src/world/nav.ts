@@ -297,7 +297,9 @@ export class NavGrid {
     const raw: NavPoint[] = [];
     for (let k = end; k !== -1 && raw.length < 20000; k = this.parent[k]) raw.push(this.center(k));
     raw.reverse();
-    if (end === goal) raw[raw.length - 1] = { x: to.x, z: to.z };
+    // the exact point asked for when a man can stand there, else the nearest free spot the search went to
+    // (a goal inside a wall or a minefield must not become the last waypoint)
+    if (end === goal) raw[raw.length - 1] = { x: t0.x, z: t0.z };
     // String pulling (greedy, linear in path length).
     const out: NavPoint[] = [];
     let anchor: NavPoint = { x: from.x, z: from.z };
