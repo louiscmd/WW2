@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-12-omaha-crackle', date: '2026-12-12', title: 'Omaha sound: no more crackling',
+    text: 'The crackle and choking on a busy beach are gone. The whole battle was mixed too hot and pushed through the safety limiter and clipper all the time, which bent every gunshot into a crunchy, breaking-up sound. It now sits at a proper level with room to spare, so close shots stay clean and only the very loudest blasts are held back. A machine-gun round cut short to make room for a louder one now fades out instead of popping, bursts stay on their rhythm even when a frame comes late, and the sound engine does about a third less work on Omaha, with a slightly larger buffer so it never runs dry while the beach is at its busiest. Distant gunfire still on its way to you (sound takes a few seconds to cross the beach) no longer sits ready in the sound engine the whole time, which halves what it carries at once, the loudest peaks now stay below the point where the clipper bends them, and every sound ends in a tiny fade instead of a click.',
+    art: { word: 'CLEAN', tone: 'steel' },
+  },
+  {
     id: '2026-12-12-omaha-sound-smooth', date: '2026-12-12', title: 'Clear sound on Omaha, smooth from the first second',
     text: 'Omaha no longer turns into a wall of distorted noise: far fire blends into a distant battle rumble, your own gun and the hits close by cut through, the MG 42 nests on the bluffs tear in fast bursts you can hear round by round all the way from the boats, and the warships boom from far offshore. Battles now take a little longer to load, because shaders, textures and the first seconds of the fight are prepared on the loading screen, so there is no stutter once you are in. A freeze of several seconds when a soldier aimed a Panzerfaust at a target out of reach is gone too.',
     art: { word: 'SMOOTH', tone: 'steel' },

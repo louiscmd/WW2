@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { admitVoice, bedLevel, MAX_VOICES } from '../src/core/audio';
+import { admitVoice, bedLevel, CLIP_KNEE, LIMITER_TRIM, MAX_VOICES, nearestSend, softClipCurve, stereoPan } from '../src/core/audio';
 import { findMunition, zeroElevation } from '../src/sim/ballistics';
 
 describe('voice limit', () => {
@@ -38,10 +38,65 @@ describe('distant battle bed', () => {
   });
 });
 
+describe('master clipper', () => {
+  it('is exactly linear below the knee and never passes 1', () => {
+    const c = softClipCurve(2049);
+    for (let i = 0; i < c.length; i++) {
+      const x = (i / (c.length - 1)) * 2 - 1;
+      if (Math.abs(x) <= CLIP_KNEE) expect(c[i]).toBeCloseTo(x, 6);
+      expect(Math.abs(c[i])).toBeLessThanOrEqual(1);
+    }
+    // monotonic: no fold-back
+    for (let i = 1; i < c.length; i++) expect(c[i]).toBeGreaterThanOrEqual(c[i - 1]);
+  });
+});
+
+describe('one-shot stereo panning', () => {
+  it('follows the equal-power panner law for a listener facing -z', () => {
+    expect(stereoPan(0, 0, 0, 0, -1, 10, 0, 0)).toBeCloseTo(1, 6); // right
+    expect(stereoPan(0, 0, 0, 0, -1, -10, 0, 0)).toBeCloseTo(-1, 6); // left
+    expect(stereoPan(0, 0, 0, 0, -1, 0, 0, -10)).toBeCloseTo(0, 6); // ahead
+    expect(stereoPan(0, 0, 0, 0, -1, 0, 5, 0)).toBe(0); // straight above
+    expect(stereoPan(0, 0, 0, 0, -1, 10, 0, -10)).toBeCloseTo(0.5, 6); // 45 degrees right
+    expect(stereoPan(0, 0, 0, 0, -1, 10, 0, 10)).toBeCloseTo(0.5, 6); // behind right: mirrored in front
+  });
+  it('turns with the listener', () => {
+    // facing +x: a sound at +z is on the right
+    expect(stereoPan(0, 0, 0, 1, 0, 0, 0, 10)).toBeCloseTo(1, 6);
+  });
+});
+
+describe('reverb send buses', () => {
+  it('picks the nearest bus', () => {
+    expect(nearestSend(0.0001)).toBe(0);
+    expect(nearestSend(100)).toBe(10);
+    expect(nearestSend(0.5)).toBe(5);
+    expect(nearestSend(0.55)).toBe(5);
+  });
+});
+
 describe('sight setting for a range out of reach', () => {
   it('returns at once for a slow rocket aimed far beyond its range', () => {
     const t = performance.now();
     zeroElevation(findMunition('pzf30'), 30, 600, 0.75);
     expect(performance.now() - t).toBeLessThan(500);
+  });
+});
+
+describe('sound bank tails', () => {
+  it('every one-shot ends at exactly zero, the body untouched', async () => {
+    const { fadeTail } = await import('../src/core/soundbank');
+    const a = fadeTail(new Float32Array(2000).fill(0.5));
+    expect(a[a.length - 1]).toBe(0);
+    expect(a[0]).toBe(0.5);
+    expect(a[1000]).toBe(0.5);
+    for (let i = 1800; i < 1999; i++) expect(Math.abs(a[i + 1] - a[i])).toBeLessThan(0.01);
+  });
+});
+
+describe('master ceiling', () => {
+  it('the limiter output (about 0.9 peak with Chrome make-up gain, measured) stays under the clipper knee', () => {
+    expect(0.9 * LIMITER_TRIM).toBeLessThan(CLIP_KNEE);
+    expect(LIMITER_TRIM).toBeGreaterThan(0.8);
   });
 });

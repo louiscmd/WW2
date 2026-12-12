@@ -41,10 +41,38 @@ interface Voice {
   g: GainNode;
 }
 
+/** How far ahead of its start a voice gets its nodes (a voice due later waits as a plain record). */
+const LOOKAHEAD = 0.25;
+
+/** A voice worked out but not yet in the audio graph (a far report still on its way). */
+interface Pending {
+  buf: AudioBuffer;
+  t: number;
+  end: number;
+  lvl: number;
+  cat: VoiceCat;
+  rate: number;
+  /** Low-pass corner, level at the listener (distance and occlusion in), cut short or not. */
+  f: number;
+  level: number;
+  cut: boolean;
+  own: boolean;
+  hrtf: boolean;
+  x: number;
+  y: number;
+  z: number;
+  ref: number;
+  /** Index of the shared reverb send bus. */
+  send: number;
+}
+
 /** One gun (or a gun position) as heard: for telling a burst from single shots, and caching its occlusion. */
 interface Emitter {
   t: number;
   n: number;
+  /** The gun's cadence (smoothed seconds between rounds) and the context time its last round was put at. */
+  cad: number;
+  v: number;
   occT: number;
   occ: boolean;
 }
@@ -103,6 +131,74 @@ export function bedLevel(activity: number): number {
   return 0.18 * Math.tanh((0.025 * Math.sqrt(Math.max(0, activity))) / 0.18);
 }
 
+/** Level of the whole mix going into the master compressor and limiter (about -3 dB). */
+export const MIX_TRIM = 0.7;
+/** Reverb send amounts of the shared send buses (a voice joins the nearest). */
+const SEND_LEVELS = [0.05, 0.08, 0.13, 0.2, 0.32, 0.5, 0.8, 1.3, 2, 3.2, 5];
+/** Index of the send bus nearest (in dB) to a wanted send amount. */
+export function nearestSend(amount: number): number {
+  let best = 0, bd = Infinity;
+  const la = Math.log(Math.max(1e-4, amount));
+  for (let i = 0; i < SEND_LEVELS.length; i++) {
+    const d = Math.abs(Math.log(SEND_LEVELS[i]) - la);
+    if (d < bd) {
+      bd = d;
+      best = i;
+    }
+  }
+  return best;
+}
+/** Gain after the master limiter, taking its output ceiling (about 0.88 with Chrome's make-up gain) under CLIP_KNEE. */
+export const LIMITER_TRIM = 0.86;
+/** Below this the master clipper passes the signal untouched. */
+export const CLIP_KNEE = 0.8;
+
+/**
+ * Curve of the master safety clipper (exported for tests): exactly linear up to CLIP_KNEE, then a tanh shoulder that
+ * reaches 1 only at the extreme. The old curve, tanh over the whole range, bent every sample (harmonic distortion on
+ * everything louder than a whisper).
+ */
+export function softClipCurve(n = 2049): Float32Array<ArrayBuffer> {
+  const c = new Float32Array(n);
+  const room = 1 - CLIP_KNEE;
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1, a = Math.abs(x);
+    const y = a <= CLIP_KNEE ? a : CLIP_KNEE + room * Math.tanh((a - CLIP_KNEE) / room);
+    c[i] = Math.sign(x) * y;
+  }
+  return c;
+}
+
+/**
+ * Stereo position of a sound for a listener (exported for tests): -1 hard left, +1 hard right, the same law as an
+ * equal-power PannerNode (the azimuth in the listener's horizontal plane over 90 degrees; a sound behind is mirrored in
+ * front).
+ * One-shots use this with a cheap StereoPannerNode instead of a PannerNode each: a third of the audio thread's time on
+ * a busy beach went into the panners.
+ */
+export function stereoPan(lx: number, ly: number, lz: number, fx: number, fz: number, px: number, py: number, pz: number): number {
+  void ly;
+  void py;
+  const dx = px - lx, dz = pz - lz;
+  const fl = Math.hypot(fx, fz);
+  if (fl < 1e-6) return 0;
+  // right of the forward vector (up is +y): (-fz, fx)
+  const rx = -fz / fl, rz = fx / fl;
+  const r = dx * rx + dz * rz, f = dx * (fx / fl) + dz * (fz / fl);
+  const h = Math.hypot(r, f);
+  return h < 1e-6 ? 0 : Math.asin(Math.max(-1, Math.min(1, r / h))) / (Math.PI / 2);
+}
+
+/** Freezes an AudioParam's automation at time t at the value it has then (no jump). */
+function holdAt(p: AudioParam, t: number): void {
+  if (typeof p.cancelAndHoldAtTime === 'function') p.cancelAndHoldAtTime(t);
+  else {
+    const v = p.value;
+    p.cancelScheduledValues(t);
+    p.setValueAtTime(v, t);
+  }
+}
+
 let soundErrors = 0;
 /** Runs a sound call so that a Web Audio error can never stop a game frame (it is logged a few times, then dropped). */
 export function safeSound(fn: () => void): void {
@@ -137,12 +233,21 @@ export class AudioSystem {
   private space: Space | null = null;
   /** Milliseconds it took to render the bank (for profiling). */
   bankMs = 0;
+  /** Master glue compressor and limiter (their gain reduction is the mix's headroom meter). */
+  glue!: DynamicsCompressorNode;
+  trim!: GainNode;
+  lim!: DynamicsCompressorNode;
+  /** Shared reverb sends (a few fixed amounts instead of a gain node per voice). */
+  private sends: GainNode[] = [];
   /** Everything not the listener's own (ducked under his own weapon). */
   private world!: GainNode;
   /** The final output after the limiter (also where a level meter listens). */
   out!: GainNode;
   /** One-shot voices playing (or scheduled to). */
   private voices: Voice[] = [];
+  /** Voices on their way, not yet built (see LOOKAHEAD). */
+  private pending: Pending[] = [];
+  private readonly vpos = new Vector3();
   private readonly emitters = new Map<string, Emitter>();
   private emitterSweep = 0;
   /** Distant battle: one looped bed whose level follows how much far fire there is (instead of hundreds of far one-shots). */
@@ -154,6 +259,8 @@ export class AudioSystem {
   /** Footsteps allowed now (token bucket: a column of men on a road is not a hundred footsteps a second). */
   private stepTokens = 8;
   private stepT = 0;
+  private nearStepTokens = 4;
+  private nearStepT = 0;
   /** End times of the ramp chains running (a dozen boats grounding at once would be thousands of nodes). */
   private ramps: number[] = [];
   /** No sound at all (the hidden warm-up run of a battle while loading). */
@@ -182,8 +289,10 @@ export class AudioSystem {
     // The sound bank (and the reverb impulses) are rendered at 44.1 kHz, and a ConvolverNode refuses
     // a buffer whose rate differs from its context's. Most Windows devices run at 48 kHz, so ask for
     // 44.1 kHz explicitly; the browser resamples to the device.
+    // A 20 ms render buffer instead of the 10 ms of 'interactive': twice the room before the audio thread, competing
+    // with the renderer for the CPU, runs dry (an underrun is a crackle). Output latency goes from about 40 to 56 ms.
     try {
-      this.ctx = new Ctx({ sampleRate: SOUND_BANK_RATE });
+      this.ctx = new Ctx({ sampleRate: SOUND_BANK_RATE, latencyHint: 0.02 });
     } catch {
       this.ctx = new Ctx();
     }
@@ -208,32 +317,39 @@ export class AudioSystem {
       if (this.ctx && muted() && this.ctx.state === 'running') void this.ctx.suspend();
     }, 300);
     if (document.hidden || muted()) void this.ctx.suspend();
-    // Master chain: a gentle glue compressor, a fast limiter, then a soft clipper as the last safety, so a
-    // beach full of guns gets louder up to a point and never hard-clips into distortion.
+    // Master chain. The old clipper was tanh over its whole range (every sample bent, +4 dB of gain into it) and a
+    // beach full of guns arrived about 10 dB hot, so on Omaha a quarter of all samples were audibly distorted: the
+    // crackle and choking. Now a slow glue compressor (attack 12 ms, release 0.35 s: it levels a busy beach a few dB
+    // without bending the waveform), a limiter with a release long enough not to bend low frequencies, and a clipper
+    // that is straight (no distortion at all) up to 0.8 and only rounds off the rare peak that gets past the limiter.
     const ctx = this.ctx;
-    const glue = ctx.createDynamicsCompressor();
-    glue.threshold.value = -20;
-    glue.knee.value = 10;
-    glue.ratio.value = 3;
-    glue.attack.value = 0.004;
-    glue.release.value = 0.25;
     const trim = ctx.createGain();
-    trim.gain.value = 0.85;
+    trim.gain.value = MIX_TRIM;
+    this.trim = trim;
+    const glue = ctx.createDynamicsCompressor();
+    glue.threshold.value = -22;
+    glue.knee.value = 12;
+    glue.ratio.value = 3;
+    glue.attack.value = 0.012;
+    glue.release.value = 0.35;
     const lim = ctx.createDynamicsCompressor();
-    lim.threshold.value = -4;
+    lim.threshold.value = -3;
     lim.knee.value = 0;
     lim.ratio.value = 20;
-    lim.attack.value = 0.001;
-    lim.release.value = 0.08;
+    lim.attack.value = 0.002;
+    lim.release.value = 0.25;
+    // Chrome's compressor adds its own make-up gain (for -3 dB, ratio 20: about +1.7 dB), so the limiter's real
+    // ceiling is about 0.88, not 0.71: past the clipper's straight part (0.8), and on a loud beach a few thousand
+    // samples a second went through its shoulder. Brought back under it.
+    const ceil = ctx.createGain();
+    ceil.gain.value = LIMITER_TRIM;
     const clip = ctx.createWaveShaper();
-    const curve = new Float32Array(1025);
-    for (let i = 0; i < curve.length; i++) {
-      const x = (i / (curve.length - 1)) * 2 - 1;
-      curve[i] = Math.tanh(1.5 * x) / Math.tanh(1.5);
-    }
-    clip.curve = curve;
+    clip.curve = softClipCurve();
+    clip.oversample = '2x';
+    this.glue = glue;
+    this.lim = lim;
     this.out = ctx.createGain();
-    this.master.connect(glue).connect(trim).connect(lim).connect(clip).connect(this.out).connect(ctx.destination);
+    this.master.connect(trim).connect(glue).connect(lim).connect(ceil).connect(clip).connect(this.out).connect(ctx.destination);
     this.sfx = this.ctx.createGain();
     this.world = this.ctx.createGain();
     this.interior = this.ctx.createBiquadFilter();
@@ -249,6 +365,12 @@ export class AudioSystem {
     const wet = this.ctx.createGain();
     wet.gain.value = 0.55;
     this.reverbIn.connect(this.reverb).connect(wet).connect(this.interior);
+    this.sends = SEND_LEVELS.map((l) => {
+      const s = this.ctx!.createGain();
+      s.gain.value = l;
+      s.connect(this.reverbIn);
+      return s;
+    });
     this.setSpace('field');
     const len = this.ctx.sampleRate * 2;
     this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -338,10 +460,11 @@ export class AudioSystem {
   }
 
   /** The listener's own weapon fired: the battle around dips for a moment so his shot stays clear. */
-  private duck(depth: number): void {
-    const now = this.ctx!.currentTime;
+  private duck(depth: number, delay = 0): void {
+    const now = this.ctx!.currentTime + delay;
     const p = this.world.gain;
-    p.cancelScheduledValues(now);
+    // held at the level it has reached before the new dip (a fast own MG ducks a dozen times a second)
+    holdAt(p, now);
     p.setTargetAtTime(depth, now, 0.006);
     p.setTargetAtTime(1, now + 0.09, 0.22);
   }
@@ -359,7 +482,7 @@ export class AudioSystem {
     const key = `${kind}:${Math.round(pos.x / 4)}:${Math.round(pos.y / 4)}:${Math.round(pos.z / 4)}`;
     let e = this.emitters.get(key);
     if (!e) {
-      e = { t: -1e9, n: 0, occT: -1e9, occ: false };
+      e = { t: -1e9, n: 0, cad: 0, v: -1e9, occT: -1e9, occ: false };
       this.emitters.set(key, e);
     }
     return e;
@@ -398,41 +521,8 @@ export class AudioSystem {
       return false;
     }
     const now = ctx.currentTime;
-    this.prune(now);
-    const cat = opts.cat ?? 'impact';
     const t = this.at(now + (opts.delay === false ? 0 : Math.min(3, dist / SPEED_OF_SOUND)) + 0.005 + (opts.jitter ?? 0));
-    const rate = opts.rate ?? 1;
-    const full = buf.duration / rate;
-    // the contest is with the voices sounding when this one starts (a report still on its way from a far gun does not
-    // take a near one's place, nor the other way round)
-    const rivals = this.voices.filter((v) => v.start <= t + 0.02 && v.end > t);
-    const a = admitVoice(rivals, cat, lvl);
-    if (a === 'drop') {
-      this.stats.dropped++;
-      return false;
-    }
-    if (typeof a === 'number') {
-      const v = rivals[a];
-      this.voices.splice(this.voices.indexOf(v), 1);
-      this.stats.stolen++;
-      try {
-        v.g.gain.cancelScheduledValues(now);
-        if (v.start > now) v.src.stop(now); // not started yet: it never sounds
-        else {
-          v.g.gain.setTargetAtTime(0, now, 0.008);
-          v.src.stop(now + 0.05);
-        }
-      } catch {
-        // already stopped
-      }
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.playbackRate.value = rate;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
     let f = opts.lp ?? Math.max(700, 18000 / (1 + dist / 150));
-    const g = ctx.createGain();
     let level = gain;
     if (this.occluder && dist > 3 && dist < 700) {
       // one ray per emitter per 0.3 s (a machine gun's burst, a mortar pit), one per sound otherwise
@@ -451,23 +541,118 @@ export class AudioSystem {
         level *= 0.5;
       }
     }
-    lp.frequency.value = f;
-    let end = t + full;
-    if (opts.dur && opts.dur < full) {
-      end = t + opts.dur;
-      g.gain.setValueAtTime(level, t);
-      g.gain.setValueAtTime(level, Math.max(t, end - 0.03));
+    const hrtf = opts.hrtf === true;
+    const dg = hrtf ? 1 : Math.min(1, ref / Math.max(ref, dist));
+    const rate = opts.rate ?? 1;
+    const full = buf.duration / rate;
+    const end = opts.dur && opts.dur < full ? t + opts.dur : t + full;
+    // the reverb as before (taken ahead of the distance law), but falling off beyond ten reference distances
+    const send = ((opts.send ?? 0.25) * Math.min(1, 0.35 + dist / 300)) / Math.max(dg, 0.1);
+    const p: Pending = {
+      buf, t, end, lvl, cat: opts.cat ?? 'impact', rate, f, level: level * dg, cut: end < t + full,
+      own: opts.own === true, hrtf, x: pos.x, y: pos.y, z: pos.z, ref, send: nearestSend(send),
+    };
+    // a far report on its way (sound takes up to 3 s to come) waits as a plain record and gets its nodes only just
+    // before it sounds: on Omaha some 300 were in flight at once, each with its source, gain, panner and filter
+    // already in the audio graph, against some 40 actually sounding
+    this.flush(now);
+    if (t - now > LOOKAHEAD) {
+      // (a suspended context's clock stands still: never let the queue grow without bound)
+      if (this.pending.length >= 512) {
+        this.stats.dropped++;
+        return false;
+      }
+      this.pending.push(p);
+      return true;
+    }
+    return this.build(p, now);
+  }
+
+  /** Builds the voices whose start has come within the look-ahead (called every frame and with every new voice). */
+  private flush(now: number): void {
+    const q = this.pending;
+    if (q.length === 0) return;
+    let due: Pending[] | null = null;
+    let j = 0;
+    for (let i = 0; i < q.length; i++) {
+      if (q[i].t - now <= LOOKAHEAD) (due ??= []).push(q[i]);
+      else q[j++] = q[i];
+    }
+    q.length = j;
+    if (!due) return;
+    due.sort((a, b) => a.t - b.t);
+    for (const p of due) this.build(p, now);
+  }
+
+  /** Admits a voice against the voices sounding when it starts, and puts its nodes into the graph. */
+  private build(p: Pending, now: number): boolean {
+    const ctx = this.ctx!;
+    this.prune(now);
+    // a report held back past its time by a long frame starts now rather than throwing
+    const t = Math.max(p.t, now);
+    const end = p.end + (t - p.t);
+    // the contest is with the voices sounding when this one starts (a report still on its way from a far gun does not
+    // take a near one's place, nor the other way round)
+    const rivals = this.voices.filter((v) => v.start <= t + 0.02 && v.end > t);
+    const a = admitVoice(rivals, p.cat, p.lvl);
+    if (a === 'drop') {
+      this.stats.dropped++;
+      return false;
+    }
+    if (typeof a === 'number') {
+      const v = rivals[a];
+      this.voices.splice(this.voices.indexOf(v), 1);
+      this.stats.stolen++;
+      try {
+        if (v.start > now + 0.003) v.src.stop(now); // not started yet: it never sounds
+        else {
+          // held where it is, then faded out over a few ms (cancelScheduledValues alone threw a burst round caught in its
+          // cut-off fade back up to full level, a jump of half the scale: a pop on many of the 25-65 voices stolen a
+          // second on Omaha)
+          holdAt(v.g.gain, now);
+          v.g.gain.setTargetAtTime(0, now, 0.006);
+          v.src.stop(now + 0.04);
+        }
+      } catch {
+        // already stopped
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = p.buf;
+    src.playbackRate.value = p.rate;
+    const g = ctx.createGain();
+    // a few nodes per voice: source, low-pass (only when it darkens anything), gain and a stereo panner; the distance
+    // law is in the gain (a one-shot does not move), the reverb send is one of the shared buses. A close bullet crack
+    // keeps its full 3-D (HRTF) panner, the only voices that do.
+    let head: AudioNode = src;
+    if (p.f < 15000) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = p.f;
+      head = src.connect(lp);
+    }
+    if (p.cut) {
+      g.gain.setValueAtTime(p.level, t);
+      g.gain.setValueAtTime(p.level, Math.max(t, end - 0.03));
       g.gain.linearRampToValueAtTime(0.0001, end);
-    } else g.gain.value = level;
-    const p = this.panner(pos, ref);
-    if (opts.hrtf) p.panningModel = 'HRTF';
-    src.connect(lp).connect(g).connect(p).connect(opts.own ? this.sfx : this.world);
-    const send = ctx.createGain();
-    send.gain.value = (opts.send ?? 0.25) * Math.min(1, 0.35 + dist / 300);
-    g.connect(send).connect(this.reverbIn);
+    } else g.gain.value = p.level;
+    head.connect(g);
+    const bus = p.own ? this.sfx : this.world;
+    const pos = this.vpos.set(p.x, p.y, p.z);
+    if (p.hrtf) {
+      const pn = this.panner(pos, p.ref);
+      pn.panningModel = 'HRTF';
+      g.connect(pn).connect(bus);
+    } else {
+      const sp = ctx.createStereoPanner();
+      const l = this.listener, fw = this.listenerFwd;
+      sp.pan.value = stereoPan(l.x, l.y, l.z, fw.x, fw.z, p.x, p.y, p.z);
+      g.connect(sp).connect(bus);
+    }
+    g.connect(this.sends[p.send]);
     src.start(t);
-    if (opts.dur) src.stop(end + 0.01);
-    this.voices.push({ start: t, end, lvl, cat, src, g });
+    if (p.cut) src.stop(end + 0.01);
+    this.voices.push({ start: t, end, lvl: p.lvl, cat: p.cat, src, g });
     this.stats.played++;
     return true;
   }
@@ -524,7 +709,7 @@ export class AudioSystem {
 
   setVolume(v: number): void {
     this.volume = v;
-    if (this.ctx) this.master.gain.value = v;
+    if (this.ctx) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.03);
   }
 
   setListener(pos: Vector3, forward: Vector3): void {
@@ -533,6 +718,7 @@ export class AudioSystem {
     this.listenerFwd.copy(forward);
     if (!this.ctx) return;
     this.updateBed();
+    this.flush(this.ctx.currentTime);
     // forget guns not heard for a few seconds
     const now = this.ctx.currentTime;
     if (now - this.emitterSweep > 2) {
@@ -626,14 +812,20 @@ export class AudioSystem {
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     let freq = Math.max(500, 16000 / (1 + dist / 120));
-    const p = this.panner(pos, ref);
+    // distance law in a gain and a stereo panner (cheap; these sounds are short and do not move)
+    const g = ctx.createGain();
+    let level = Math.min(1, ref / Math.max(ref, dist));
     // Occlusion: a wall or a hill in between takes the edge off and lowers the level.
-    if (this.occluder && dist > 3 && dist < 700 && this.occluder(this.listener, pos)) {
+    const occ = this.occluder && dist > 3 && dist < 700 && this.occluder(this.listener, pos);
+    if (occ) {
       freq = Math.max(280, freq * 0.22);
-      const g = ctx.createGain();
-      g.gain.value = 0.55;
-      lp.connect(g).connect(p).connect(this.world);
-    } else lp.connect(p).connect(dist < 2.5 ? this.sfx : this.world);
+      level *= 0.55;
+    }
+    g.gain.value = level;
+    const sp = ctx.createStereoPanner();
+    const l = this.listener, fw = this.listenerFwd;
+    sp.pan.value = stereoPan(l.x, l.y, l.z, fw.x, fw.z, pos.x, pos.y, pos.z);
+    lp.connect(g).connect(sp).connect(!occ && dist < 2.5 ? this.sfx : this.world);
     lp.frequency.value = freq;
     return [lp, ctx.currentTime + delay + 0.005];
   }
@@ -643,12 +835,18 @@ export class AudioSystem {
     if (!this.ctx) return;
     const d = pos.distanceTo(this.listener);
     if (d > 35) return;
+    const now = this.ctx.currentTime;
     if (d > 2.5) {
-      const now = this.ctx.currentTime;
       this.stepTokens = Math.min(8, this.stepTokens + (now - this.stepT) * 24);
       this.stepT = now;
       if (this.stepTokens < 1) return;
       this.stepTokens--;
+    } else {
+      // a boat's well packed with thirty men is all "close": your own steps and a few of theirs, not all of them
+      this.nearStepTokens = Math.min(4, this.nearStepTokens + (now - this.nearStepT) * 10);
+      this.nearStepT = now;
+      if (this.nearStepTokens < 1) return;
+      this.nearStepTokens--;
     }
     const [out, t] = this.chain(pos, 1.2);
     const g = gain * (0.85 + Math.random() * 0.3);
@@ -710,12 +908,22 @@ export class AudioSystem {
       const rapid = gap < 0.14;
       em.n = rapid ? em.n + 1 : 0;
       em.t = now;
+      // the rounds of a burst arrive a frame at a time: after a late frame two or three come at once and the burst
+      // stutters. A round that comes bunched up with the one before is put back on the gun's cadence (at most 0.1 s).
+      if (rapid && gap > 0.025) em.cad = em.cad > 0 ? em.cad * 0.7 + gap * 0.3 : gap;
+      let shift = 0;
+      if (rapid && em.cad > 0) {
+        const due = em.v + em.cad * 0.8;
+        if (due > now && due - now < 0.1) shift = due - now;
+      }
+      em.v = now + shift;
+      const step = rapid && em.cad > 0 ? Math.max(gap, em.cad) : gap;
       if (dist > 180) this.feed(loud * far * (big ? 2 : 1));
-      if (own) this.duck(big ? 0.45 : 0.62);
+      if (own) this.duck(big ? 0.45 : 0.62, shift);
       if (rapid && !own && !key && dist > 200 && em.n % 3 !== 0) return;
-      const dur = rapid && em.n % 4 !== 0 ? Math.min(0.16, Math.max(0.045, gap * 1.5)) : undefined;
+      const dur = rapid && em.n % 4 !== 0 ? Math.min(0.16, Math.max(0.045, step * 1.5)) : undefined;
       const rate = (rapid ? 0.97 : 0.94) + Math.random() * 0.12;
-      const jitter = own ? 0 : Math.random() * 0.006;
+      const jitter = (own ? 0 : Math.random() * 0.006) + shift;
       const prio = key ? 3 : 1;
       // a key gun's cut-short rounds far off are one voice each (the distant report carries them), so a nest's whole
       // burst fits in the voices a single smeared layer would take
@@ -723,8 +931,8 @@ export class AudioSystem {
       if (nearLayer) this.play(this.pick(this.bank.gun[kind]), pos, loud * near, big ? 12 : 6, { send: 0.3, rate, cat: 'gun', own, em, dur, jitter, prio });
       // a key gun's distant rounds stay short (each one a crack of its own, a few voices per gun, not a smear)
       // (a little quieter each: with every round heard, a beach of nests sums several times louder than before)
-      const farDur = key ? (rapid ? Math.min(0.12, Math.max(0.05, gap * 1.3)) : 0.6) : dur && dur * 3;
-      if (far > 0.01) this.play(this.pick(this.bank.gunFar[kind]), pos, loud * far * (key ? 0.5 : 1), big ? 60 : 30, { send: 0.6, rate, lp: big ? 900 : 1400, cat: key ? 'farMg' : 'far', em, jitter: jitter + Math.random() * 0.02, dur: farDur, prio });
+      const farDur = key ? (rapid ? Math.min(0.12, Math.max(0.05, step * 1.3)) : 0.6) : dur && dur * 3;
+      if (far > 0.01) this.play(this.pick(this.bank.gunFar[kind]), pos, loud * far * (key ? 0.5 : 1), big ? 60 : 30, { send: 0.6, rate, lp: big ? 900 : 1400, cat: key ? 'farMg' : 'far', em, jitter: jitter + Math.random() * (rapid ? 0.003 : 0.02), dur: farDur, prio });
       return;
     }
     const [out, t] = this.chain(pos, kind === 'pistol' || kind === 'smg' ? 3 : 6);

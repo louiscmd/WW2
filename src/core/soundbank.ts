@@ -318,8 +318,16 @@ export interface SoundBank {
   space: Record<Space, AudioBuffer>;
 }
 
+/** Fades the last 5 ms of a one-shot to exactly zero (a sample cut off mid-wave, like a ricochet's ring, ends in a click). */
+export function fadeTail(a: Float32Array, ms = 5): Float32Array {
+  const n = Math.min(a.length, Math.round((SR * ms) / 1000));
+  for (let i = 0; i < n; i++) a[a.length - 1 - i] *= 0.5 - 0.5 * Math.cos((Math.PI * i) / n);
+  return a;
+}
+
 export function buildSoundBank(ctx: BaseAudioContext): SoundBank {
   const buf = (a: Float32Array): AudioBuffer => {
+    fadeTail(a);
     const b = ctx.createBuffer(1, a.length, SR);
     b.copyToChannel(a as Float32Array<ArrayBuffer>, 0);
     return b;
