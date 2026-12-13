@@ -124,16 +124,15 @@ export const soldierAsset = (variant?: SoldierVariant): { scene: Group; animatio
 
 /**
  * Loads the soldier files a battle's nations need beyond soldier.glb: the Pacific variants' own file, and the
- * variants merged into soldier.glb's scene on demand (SOLDIER_VARIANT_FILES: the Red Army). Safe to repeat.
+ * variants merged into soldier.glb's scene on demand (SOLDIER_VARIANT_FILES: the Red Army, El Alamein's British and
+ * Afrikakorps). Safe to repeat.
  */
 export function loadSoldiersFor(sc: { nations?: Partial<SideNations> }): Promise<void> {
   const n = scenarioNations(sc);
   const variants = [Faction.Poland, Faction.Germany].map((f) => soldierVariant(f, n));
   const jobs: Promise<void>[] = [];
-  for (const v of variants) {
-    const file = SOLDIER_VARIANT_FILES[v];
-    if (file) jobs.push(loadSoldierVariant(file));
-  }
+  // one load per file (the British and the Afrikakorps share soldier_desert.glb)
+  for (const file of new Set(variants.map((v) => SOLDIER_VARIANT_FILES[v]))) if (file) jobs.push(loadSoldierVariant(file));
   if (!variants.some((v) => PACIFIC_VARIANTS.has(v))) return Promise.all(jobs).then(() => undefined);
   if (!pacificLoading) {
     pacificLoading = new GLTFLoader().loadAsync('/models/soldier_pacific.glb').then((g) => {
@@ -149,11 +148,12 @@ export function loadSoldiersFor(sc: { nations?: Partial<SideNations> }): Promise
 let loading: Promise<void> | null = null;
 
 /**
- * Soldier variants exported in files of their own (tools/blender/soldier_su.py: the Red Army of 1942), with the
+ * Soldier variants exported in files of their own (tools/blender/soldier_su.py: the Red Army of 1942;
+ * tools/blender/soldier.py's second file: El Alamein's British Eighth Army and Afrikakorps, kit only), with the
  * same skeleton and rest pose as soldier.glb: their skinned meshes are re-bound to soldier.glb's skeleton. Only
  * battles with that variant load them (loadSoldiersFor); once merged they stay in the soldier scene.
  */
-export const SOLDIER_VARIANT_FILES: Partial<Record<SoldierVariant, string>> = { su: 'soldier_su' };
+export const SOLDIER_VARIANT_FILES: Partial<Record<SoldierVariant, string>> = { su: 'soldier_su', uk: 'soldier_desert', dak: 'soldier_desert' };
 const variantLoading = new Map<string, Promise<void>>();
 
 function loadSoldierVariant(file: string): Promise<void> {

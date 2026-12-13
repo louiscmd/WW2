@@ -202,11 +202,11 @@ export const nationRank = (f: Faction, cls: number, n: SideNations = active): st
 export const sideLabel = (f: Faction, n: SideNations = active): string => profileOf(f, n).label;
 
 /**
- * Soldier model variant of a team (mesh groups in public/models/soldier.glb): 'pl' and 'de' the 1939 soldiers,
+ * Soldier model variant of a team (mesh groups in public/models/soldier.glb unless noted): 'pl' and 'de' the 1939 soldiers,
  * 'us' the US Army of June 1944, 'de44' the German infantry of 1944 (M43 blouse, M42 helmet, gaiters), 'su' the Red Army
  * of 1942 (soldier_su.glb), 'uk' the British Eighth Army of October 1942 (battledress, 37 pattern webbing, Brodie
  * Mk II) and 'dak' the Deutsches Afrikakorps of 1942 (tropical tunic, lace-up tropical boots, sand-painted M35, pith
- * helmet or tropical cap). Germany wears its M36 look against Poland and the Soviet Union (Stalingrad, 1942), its
+ * helmet or tropical cap), both in soldier_desert.glb. Germany wears its M36 look against Poland and the Soviet Union (Stalingrad, 1942), its
  * desert look against Britain (El Alamein, the only British battle so far; a British battle in Europe will need a
  * scenario setting here) and its 1944 look against anyone else.
  */

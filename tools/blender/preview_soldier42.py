@@ -1,8 +1,8 @@
-"""Renders the 1942 soldiers of soldier.glb (El Alamein) dressed as the game dresses them: British corporal (Mk II,
+"""Renders the 1942 soldiers (El Alamein: soldier_desert.glb on soldier.glb's body) dressed as the game dresses them: British corporal (Mk II,
 small pack), British lance corporal (Mk II with net), British private in khaki drill; Afrikakorps Unteroffizier
 (sand M35), Gefreiter (Tropenhelm, bread bag) and Schuetze (tropical side cap, pack). Front, back, 3/4 and side
 views plus close-ups.
-Usage: blender -b --factory-startup --python tools/blender/preview_soldier42.py -- out_prefix [glb]"""
+Usage: blender -b --factory-startup --python tools/blender/preview_soldier42.py -- out_prefix [glb [desert_glb]]"""
 import os
 import sys
 
@@ -14,6 +14,8 @@ import preview_lib as PL  # noqa: E402
 argv = sys.argv[sys.argv.index('--') + 1:]
 out = argv[0]
 GLB = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'models', 'soldier.glb')
+# the British and Afrikakorps kit, headgear and levels of detail (same skeleton; the body is soldier.glb's)
+DESERT = argv[2] if len(argv) > 2 else os.path.join(os.path.dirname(GLB), 'soldier_desert.glb')
 # the game's colours (src/entities/riggedSoldier.ts VARIANT_COLOURS)
 TINT = {
     'pl': {'uniform': 0x6b6a45, 'skin': 0xd9a585, 'legwear': 0x5d5a3c, 'boots': 0x3a2414, 'helmet': 0x5a5c42, 'leather': 0x4a2e1a, 'canvas': 0x6b6547, 'metal_paint': 0x58593f},
@@ -50,6 +52,7 @@ figs = {}
 for tint, nat, dx, extra in FIGS:
     before = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=GLB)
+    bpy.ops.import_scene.gltf(filepath=DESERT)
     new = [o for o in bpy.data.objects if o not in before]
     figs[dx] = new
     for r in [o for o in new if o.parent is None]:

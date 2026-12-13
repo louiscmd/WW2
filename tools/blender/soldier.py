@@ -1,6 +1,13 @@
-"""Builds the rigged, animated infantry soldier and exports public/models/soldier.glb.
+"""Builds the rigged, animated infantry soldier and exports public/models/soldier.glb and soldier_desert.glb.
 
 Run: blender -b --factory-startup --python tools/blender/soldier.py
+  -> public/models/soldier.glb (body, skeleton, animations, the 1939 and 1944 variants) and
+     public/models/soldier_desert.glb (El Alamein 1942: the 'uk' and 'dak' kit, headgear, insignia and levels of
+     detail only, on the same skeleton and rest pose, no body or animations). The game loads the desert file only
+     for battles with those variants and binds its meshes to soldier.glb's skeleton by bone name
+     (src/world/models.ts SOLDIER_VARIANT_FILES), as soldier_su.glb. Never bake 'uk'/'dak' into soldier.glb: every
+     battle loads it. SOLDIER_DESERT_OUT overrides the desert file's path.
+Pacific file: SOLDIER_NATIONS=jp,usmc SOLDIER_OUT=public/models/soldier_pacific.glb (no desert file is written).
 
 - Body: Blender Studio's CC0 realistic male base mesh (soldier_body.py), 1.75 m, hands closed in a grip.
   Only visible skin is kept (head, neck, hands); short hair and eyes with irises.
@@ -32,6 +39,7 @@ Character faces -Y (Blender front); left = +X.
 """
 import math
 import os
+import re
 import sys
 
 sys.path.append(os.path.dirname(__file__))
@@ -52,8 +60,14 @@ FPS = 30
 # Tarawa 1943 are built into their own file (the game loads it only for those battles):
 #   SOLDIER_NATIONS=jp,usmc SOLDIER_OUT=public/models/soldier_pacific.glb
 # jp: Japanese Special Naval Landing Force (Rikusentai); usmc: US Marines, 2nd Marine Division.
-# uk: British Eighth Army and dak: Afrikakorps, El Alamein 1942 (soldier_desert.py), in the main file.
+# uk: British Eighth Army and dak: Afrikakorps, El Alamein 1942 (soldier_desert.py): built here with the rest (the
+# tropical tunic and boots share the German cut) but exported to their own file, DESERT_OUT (main() below).
 NATIONS = tuple(os.environ.get('SOLDIER_NATIONS', 'de,pl,us,de44,uk,dak').split(','))
+DESERT_OUT = os.environ.get('SOLDIER_DESERT_OUT') or os.path.join(os.path.dirname(OUT), 'soldier_desert.glb')
+# the meshes that go to DESERT_OUT: uk_kit, uk_patch_hd, uk_rank_*, dak_kit, dak_rank_*, pack_uk, the Brodie, the
+# sand M35 and the Tropenhelm (with their nets), lod1/lod2_uk and _dak. cap_de, pack and breadbag (worn by the
+# Afrikakorps too) stay in the main file.
+DESERT_PART = re.compile(r'^(uk_|dak_|lod[12]_(uk|dak)$|pack_uk$|helmet_(brodie|dak|tropen)(_net)?$)')
 J = {}
 HANDLE = {}
 
@@ -1899,18 +1913,26 @@ def build():
     return rig, meshes
 
 
-def main():
-    rig, meshes = build()
+def export(path, rig, meshes, animations):
     for o in bpy.context.scene.objects:
         o.select_set(False)
     for o in [rig] + meshes:
         o.select_set(True)
     bpy.context.view_layer.objects.active = rig
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', use_selection=True, export_animation_mode='NLA_TRACKS',
-                              export_yup=True, export_apply=False, export_skins=True,
-                              export_image_format='JPEG', export_jpeg_quality=90)
-    print('EXPORTED soldier', [(m.name, len(m.data.polygons), len(m.data.materials)) for m in meshes])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    anim = {'export_animation_mode': 'NLA_TRACKS'} if animations else {'export_animations': False}
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
+                              export_skins=True, export_image_format='JPEG', export_jpeg_quality=90, **anim)
+    print('EXPORTED', os.path.basename(path), [(m.name, len(m.data.polygons), len(m.data.materials)) for m in meshes])
+
+
+def main():
+    rig, meshes = build()
+    desert = [m for m in meshes if DESERT_PART.match(m.name)]
+    export(OUT, rig, [m for m in meshes if m not in desert], True)
+    # El Alamein's variants in their own file (kit only, the main file's skeleton): see the header
+    if desert:
+        export(DESERT_OUT, rig, desert, False)
 
 
 if __name__ == '__main__':
