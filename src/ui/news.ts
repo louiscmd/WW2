@@ -19,6 +19,11 @@ export interface NewsItem {
 
 export const NEWS: NewsItem[] = [
   {
+    id: '2026-12-13-lighter-soldiers', date: '2026-12-13', title: 'Faster loading for every battle',
+    text: 'The British Eighth Army and Afrika Korps soldiers now have their own file, loaded only for El Alamein. Every other battle downloads about 3.7 MB less before it starts. Your first-person arms also always match the army you play in that battle.',
+    art: { word: 'FASTER', tone: 'steel' },
+  },
+  {
     id: '2026-12-12-fixes', date: '2026-12-12', title: 'Fixes: sharper soldiers, cleaner battles',
     text: 'A big round of fixes. Riflemen, anti-tank riflemen and bazooka men no longer fall silent after one shot, and soldiers no longer walk into minefields or walls at the end of a route. The reload bar starts from zero. Soldiers are lighter to draw, the last battle is cleared from memory when a new one starts, and some battles load faster. Stalingrad: Soviet reinforcements now arrive behind Pavlov\'s House and the wire in front of it has wider gaps. El Alamein: the British spawn after the strongpoint is closer to Miteirya Ridge. Tarawa: the Japanese sea-wall spawn sits further back. Omaha: no more doubled MG nests on the bluffs. Battle sounds, the Stuka siren and the ambience now stop when you leave a battle, pause is quiet in single player, and the Type 89 knee mortar sounds like a mortar. Cloud saves merge properly, never mix two accounts and retry failed uploads. Back on a briefing returns where you came from, and a battle that fails to load now takes you back to the menu.',
     art: { word: 'FIXES', tone: 'steel' },

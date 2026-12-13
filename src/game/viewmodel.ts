@@ -1,5 +1,6 @@
 // First-person weapon and hands, rendered in a separate scene on top of the world so the weapon never
 // clips into walls. Procedural animation: sway, bob, recoil, bolt cycling, reloading, sprinting, ADS.
+import { soldierVariant } from '../sim/nations';
 import {
   AmbientLight, BoxGeometry, CylinderGeometry, DirectionalLight, Group, HemisphereLight, Mesh, Object3D, PerspectiveCamera, Quaternion, Scene, TorusGeometry, Vector3,
 } from 'three';
@@ -342,7 +343,7 @@ export class ViewModel {
   update(dt: number, s: Soldier, aspect: number, fov: number): void {
     const w = s.weapon;
     // Rigged first-person arms (same mesh and skeleton as the soldier, arms only).
-    const ak = `${s.faction}:${s.look.uniform}:${s.look.face}`;
+    const ak = `${soldierVariant(s.faction)}:${s.faction}:${s.look.uniform}:${s.look.face}`;
     if (soldierAsset() && ak !== this.armsKey) {
       if (this.arms) this.camera.remove(this.arms.root);
       this.arms = new RiggedSoldier(s.faction, s.look, true);
